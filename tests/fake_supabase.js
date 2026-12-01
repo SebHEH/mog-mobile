@@ -60,11 +60,20 @@ function vendorContactClean(p) {
   return out;
 }
 
+// schema_v29.sql mog.vendor_me_name_clean: a vendor's MarginEdge name, trimmed
+// (mog.js_trim is JS trim), '' = none, longer than 200 characters throws.
+function vendorMeNameClean(p) {
+  const v = p === undefined || p === null ? '' : String(p).trim();
+  if (v.length > 200) throw new Error('MarginEdge name is longer than 200 characters');
+  return v;
+}
+
 // schema_v4.sql's catalog tables: mog.replace_catalog_tables' input checks and
 // the table rules (checks, primary keys, case-insensitive unique names,
 // foreign keys). Throws the first broken rule; returns clean copies. A
-// vendor keeps its contact (v10) only when it has one, as mog.tables_json
-// reads it.
+// vendor keeps its contact (v10) and its MarginEdge name (meName, v29) only
+// when it has one, as mog.tables_json reads it (meName before contact: jsonb's
+// key order).
 const HHMM = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 function checkCatalogTables(t) {
   const isArr = k => t && Array.isArray(t[k]);
@@ -90,6 +99,8 @@ function checkCatalogTables(t) {
     const cutoff = (e.cutoff === undefined || e.cutoff === null || e.cutoff === '') ? null : e.cutoff;
     if (cutoff !== null && !HHMM.test(cutoff)) throw new Error('vendors_cutoff_check');
     const v = { name: name(e.name, 100, 'vendor'), mults: mults.slice(), cutoff };
+    const meName = vendorMeNameClean(e.meName);
+    if (meName) v.meName = meName;
     const contact = vendorContactClean(e.contact);
     if (Object.keys(contact).length) v.contact = contact;
     return v;
@@ -434,7 +445,7 @@ class FakeSupabase {
         if (s.editorDirect) return err('EDITOR_DIRECT');
         let next;
         try { next = checkCatalogTables(p.p_tables); } catch (e) { return err('SEED_REJECTED: ' + e.message); }
-        for (const v of next.vendors) delete v.contact;   // replace_catalog_tables names its columns: no contact
+        for (const v of next.vendors) { delete v.contact; delete v.meName; }   // replace_catalog_tables names its columns: no contact, no MarginEdge name
         for (const it of next.items) delete it.lto;       // nor an item's LTO (v14)
         const pr = (p.p_tables && p.p_tables.profile) || {};
         for (const k of ['timeZone', 'location', 'abbr', 'concept']) if (pr[k] != null) s.profile[k] = String(pr[k]);
@@ -988,13 +999,15 @@ function recipientsCheck(stored, list, gmEdit) {
 }
 const EDITOR_FIELDS = {
   items: ['name', 'primaryVendor', 'pack', 'par', 'active', 'useMult', 'notes', 'sku', 'category', 'eligible', 'lto', 'whProduct', 'whPlace', 'whVendor'],
-  pickRows: ['area', 'shelfOrder'], vendors: ['mults', 'cutoff', 'contact'], areas: ['ord']
+  pickRows: ['area', 'shelfOrder'], vendors: ['mults', 'cutoff', 'contact', 'meName'], areas: ['ord']
 };
 const editorIdent = (t, r) => (t === 'items' ? r.id : t === 'pickRows' ? r.vendor + ' / ' + r.id : r.name);
-// v10: a contact is compared clean, and an empty one is the same as none.
+// v10: a contact is compared clean, and an empty one is the same as none;
+// v29: a MarginEdge name too (trimmed, '' = none).
 function editorSame(t, cur, want) {
   const v = (x, f) => {
     if (f === 'contact') { x = vendorContactClean(x); if (!Object.keys(x).length) x = null; }
+    if (f === 'meName') x = vendorMeNameClean(x) || null;
     return JSON.stringify(x === undefined || x === null || x === '' ? null : x);
   };
   return EDITOR_FIELDS[t].every(f => v(cur[f], f) === v(want[f], f));
@@ -2622,7 +2635,8 @@ FakeSupabase.prototype.handleInvoicesPut = function (p) {
 // covers, together, oldest first), an order takes the earliest invoice not yet taken from that
 // vendor, dated from its day up to and including the same store's next order from that vendor,
 // 14 days at most; a credit never counts. Orders up to 14 days before the window go first, and
-// orders up to 14 days after it still end its last orders' days.
+// orders up to 14 days after it still end its last orders' days. v29: an order also takes an
+// invoice under its store vendor's MarginEdge name (meName).
 FakeSupabase.prototype.invoicesFor = function (slug, from, to, today) {
   const me = this.me;
   const units = Array.from(new Set(me.units.filter(u => u.slug === slug).map(u => u.unit)));
@@ -2637,9 +2651,15 @@ FakeSupabase.prototype.invoicesFor = function (slug, from, to, today) {
     for (const r of st.log) {
       if (!(Number(r.qty) > 0) || !r.vendor || r.cycleDate < lo || r.cycleDate > hi) continue;
       const vkey = vendorKey(r.vendor), k = sl + '\u0001' + r.cycleDate + '\u0001' + vkey;
+      // v29: the store's own vendor by the order's vendor name, and its MarginEdge name's key.
+      const sv = ((st.tables && st.tables.vendors) || []).find(v => v.name === r.vendor);
+      const mkey = (sv && sv.meName && vendorKey(sv.meName)) || null;
       const e = byKey.get(k);
-      if (!e) byKey.set(k, { slug: sl, date: r.cycleDate, vendor: r.vendor, vkey });
-      else if (r.vendor < e.vendor) e.vendor = r.vendor;
+      if (!e) byKey.set(k, { slug: sl, date: r.cycleDate, vendor: r.vendor, vkey, mkey });
+      else {
+        if (r.vendor < e.vendor) e.vendor = r.vendor;
+        if (mkey !== null && (e.mkey === null || mkey > e.mkey)) e.mkey = mkey;
+      }
     }
   }
   const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -2649,7 +2669,8 @@ FakeSupabase.prototype.invoicesFor = function (slug, from, to, today) {
   for (const o of orders) {
     const next = orders.filter(n => n.slug === o.slug && n.vkey === o.vkey && n.date > o.date).map(n => n.date).sort()[0];
     const lastDay = next && next < addDays(o.date, 14) ? next : addDays(o.date, 14);
-    const keys = new Set([o.vkey].concat(me.aliases.filter(a => vendorKey(a.vendor) === o.vkey).map(a => vendorKey(a.meVendor))));
+    const keys = new Set([o.vkey].concat(o.mkey ? [o.mkey] : [],
+                                         me.aliases.filter(a => vendorKey(a.vendor) === o.vkey).map(a => vendorKey(a.meVendor))));
     const pick = invoices.filter(i => !used.has(i.id) && keys.has(i.vendorKey) && i.date >= o.date && i.date <= lastDay)
       .sort((a, b) => cmp(a.date, b.date) || cmp(a.id, b.id))[0] || null;
     if (pick) used.add(pick.id);
