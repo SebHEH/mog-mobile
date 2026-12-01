@@ -265,6 +265,20 @@
       const h = await history(f.dateFrom, f.dateTo);
       return historyRowsFiltered_(h.rows, f).rows;
     },
+    // Order History's Invoices tab (schema_v28.sql): each vendor order and the MarginEdge
+    // invoice it was matched to, or none. Before v28 runs, installed: false.
+    getInvoices: async function (args) {
+      const f = args[0] || {};
+      let r;
+      try {
+        r = await rpc('mog_invoices', { p_token: H.token, p_from: f.dateFrom || null, p_to: f.dateTo || null });
+      } catch (e) {
+        if (/HTTP 404/.test(String(e && e.message))) return { installed: false };
+        throw e;
+      }
+      if (!r.ok) throw new Error(r.error === 'SESSION_EXPIRED' ? 'SESSION_EXPIRED' : String(r.error));
+      return Object.assign({ installed: true }, r.data);
+    },
     getStoreHealthReport: async function () {
       const r = await rpc('mog_editor_status', { p_token: H.token });
       if (!r.ok) throw new Error(r.error === 'SESSION_EXPIRED' ? 'SESSION_EXPIRED' : String(r.error));
