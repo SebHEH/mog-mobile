@@ -22,8 +22,9 @@
 // The store is never part of this file: the tables it gets are one store's,
 // and mog_editor_apply takes the store from the sign-in token.
 //
-// tables = { vendors:  [{ name, mults, cutoff, contact? }]   (contact only
-//                                                            when it has one)
+// tables = { vendors:  [{ name, mults, cutoff, meName?, contact? }]   (each only
+//                                                            when it has one;
+//                                                            meName: schema v29)
 //            areas:    [{ name, ord }],
 //            items:    [{ id, name, primaryVendor, pack, par, active, useMult,
 //                         notes, sku, category, eligible, seq, lto? }],   (lto: the
@@ -221,6 +222,16 @@
     return keys.length ? JSON.stringify(keys.map(k => [k, c[k]])) : null;
   }
 
+  // ---- A vendor's MarginEdge name (schema v29) --------------------------------
+  // The name its invoices carry in MarginEdge, when it differs from the
+  // store's: trimmed, '' = none, 200 characters at most, the rule
+  // mog.vendor_me_name_clean applies. Order history's Invoices matches on it.
+  function cleanMeName(s) {
+    const v = s_(s);
+    if (v.length > 200) throw new Error('MarginEdge name: 200 characters at most.');
+    return v;
+  }
+
   // The Vendors page: every vendor A to Z with its days, cutoff and contact,
   // and the counts the phone's vendor card shows (the catalog's itemCounts and
   // backupCounts: active items it's the main vendor of, and active items on
@@ -232,7 +243,7 @@
       const backups = new Set(t.pickRows.filter(r => r.vendor === v.name && active.has(r.id) &&
                                                      active.get(r.id).primaryVendor !== v.name).map(r => r.id));
       return { name: v.name, mults: (v.mults || []).slice(0, 7).map(x => Number(x) || 0), cutoffTime: v.cutoff || null,
-               contact: v.contact ? clone(v.contact) : {},
+               meName: v.meName || '', contact: v.contact ? clone(v.contact) : {},
                itemCount: t.items.filter(it => it.active && it.primaryVendor === v.name).length,
                backupCount: backups.size };
     });
@@ -1004,9 +1015,10 @@
   }
 
   // The Vendors page's one save: a new vendor, or an existing one's name,
-  // days, cutoff and contact together. p = { mode: 'add' | 'edit', name,
-  // newName (edit: a rename, schema v15), mults (7), cutoff ('HH:MM',
-  // 'H:MM AM/PM' or ''), contact }. A rename is a rename step (`renames`), so
+  // days, cutoff, MarginEdge name and contact together. p = { mode: 'add' |
+  // 'edit', name, newName (edit: a rename, schema v15), mults (7), cutoff
+  // ('HH:MM', 'H:MM AM/PM' or ''), meName (schema v29), contact }. A rename
+  // is a rename step (`renames`), so
   // the database carries the vendor's items, lists, counts and HQ's
   // remembered name along; a name another vendor has is refused (merging two
   // vendors is not a rename).
@@ -1014,6 +1026,7 @@
     p = p || {};
     const add = p.mode === 'add';
     const contact = cleanContact(p.contact);
+    const meName = cleanMeName(p.meName);
     if (p.cutoff && normalizeCutoff(p.cutoff) === null) {
       throw new Error('Cutoff time format not recognized. Use "HH:MM" (24h) or "H:MM AM/PM".');
     }
@@ -1033,8 +1046,9 @@
     if (add) addVendor(w, name, p.mults, p.cutoff);
     else updateVendor(w, name, p.mults, p.cutoff);
     const v = findVendor(w, name);
+    if (meName) v.meName = meName; else delete v.meName;
     if (contact) v.contact = contact; else delete v.contact;
-    const out = { ok: true, mode: add ? 'add' : 'edit', name: v.name, cutoffTime: v.cutoff, contact: contact || {} };
+    const out = { ok: true, mode: add ? 'add' : 'edit', name: v.name, cutoffTime: v.cutoff, meName: meName, contact: contact || {} };
     if (renamedFrom) out.renamedFrom = renamedFrom;
     return out;
   }
@@ -1696,13 +1710,14 @@
   // The fields a row's "before" must still match for a change to apply. The
   // order fields (seq) are not part of it: they only place a row.
   const USER_FIELDS = {
-    vendors:  ['mults', 'cutoff', 'contact'],
+    vendors:  ['mults', 'cutoff', 'contact', 'meName'],
     areas:    ['ord'],
     items:    ['name', 'primaryVendor', 'pack', 'par', 'active', 'useMult', 'notes', 'sku', 'category', 'eligible', 'lto', 'whProduct', 'whPlace', 'whVendor'],
     pickRows: ['area', 'shelfOrder']
   };
   function matches(t, row, want) {
-    const v = (f, x) => (f === 'contact' ? contactKey(x) : JSON.stringify(x === undefined ? null : x));
+    const v = (f, x) => (f === 'contact' ? contactKey(x) : f === 'meName' ? JSON.stringify(s_(x) || null)
+                         : JSON.stringify(x === undefined ? null : x));
     return USER_FIELDS[t].every(f => v(f, row[f]) === v(f, want[f]));
   }
 
@@ -1833,7 +1848,8 @@
       return 'HQ' + (result.label ? ' "' + result.label + '"' : '') + (parts.length ? ': ' + parts.join('; ') : '');
     }
     if (fn === 'commitSaveVendor' && result.mode === 'add') {
-      return 'Added vendor "' + result.name + '"' + (Object.keys(result.contact).length ? ' with its contact' : '');
+      const withs = (result.meName ? ['its MarginEdge name'] : []).concat(Object.keys(result.contact).length ? ['its contact'] : []);
+      return 'Added vendor "' + result.name + '"' + (withs.length ? ' with ' + withs.join(' and ') : '');
     }
     if (fn === 'commitSaveVendor') {
       const before = findVendor(base, result.renamedFrom || result.name), after = findVendor(work, result.name);
@@ -1842,6 +1858,9 @@
         parts.push('day multipliers ' + before.mults.join(' ') + ' → ' + after.mults.join(' '));
       }
       if (before && after && before.cutoff !== after.cutoff) parts.push('cutoff ' + fmt(before.cutoff) + ' → ' + fmt(after.cutoff));
+      if (before && after && (before.meName || '') !== (after.meName || '')) {
+        parts.push('MarginEdge name ' + (before.meName ? '"' + before.meName + '"' : 'none') + ' → ' + (after.meName ? '"' + after.meName + '"' : 'none'));
+      }
       const was = (before && before.contact) || {}, now = (after && after.contact) || {};
       const changed = CONTACT_KEYS.filter(k => (was[k] || '') !== (now[k] || '')).map(k => CONTACT_LABEL[k]);
       if (changed.length) parts.push('contact (' + changed.join(', ') + ')');
