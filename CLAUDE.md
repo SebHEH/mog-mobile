@@ -10,7 +10,7 @@ If sources conflict, items higher in this list win for "what's currently in flig
 
 @docs/MOG_CurrentState.md
 
-Project facts and gotchas live in `docs/MOG_ProjectNotes.md`. It is not auto-loaded: read the section before working in that area. Sections: Direction, Stores, Deploys and rollout, Supabase (including the mail relay), HQ control, LTOs, Happy Supply (the warehouse), Local previews and the browser pane, CI and tests, Worktree sessions and pull requests, Google Drive connector, Claude on Windows. The full file inventory is `docs/MOG_FileInventory.md`.
+Project facts and gotchas live in `docs/MOG_ProjectNotes.md`. It is not auto-loaded: read the section before working in that area. Sections: Direction, Stores, Deploys and rollout, Supabase (including the mail relay), HQ control, LTOs, Invoices from MarginEdge, Happy Supply (the warehouse), Local previews and the browser pane, CI and tests, Worktree sessions and pull requests, Google Drive connector, Claude on Windows. The full file inventory is `docs/MOG_FileInventory.md`.
 
 ## Latest session handoff
 

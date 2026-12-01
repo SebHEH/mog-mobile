@@ -11,6 +11,30 @@ const F = require('./fake_apps_script.js');
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const clone = v => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 
+// ---- schema_v28.sql's helpers: MarginEdge invoices ----
+const sha256hex = s => require('crypto').createHash('sha256').update(String(s)).digest('hex');
+const addDays = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+// jsonb ->> then btrim: a JSON value's text (a number's digits, an object's JSON), spaces trimmed.
+const meText = x => (x === null || x === undefined ? '' : typeof x === 'string' ? x : JSON.stringify(x)).replace(/^ +| +$/g, '');
+// mog.vendor_key: lower case, punctuation as spaces, the/inc/llc/co/... left out.
+function vendorKey(name) {
+  return String(name == null ? '' : name).toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\b(the|inc|incorporated|llc|ltd|co|corp|corporation|company|com)\b/g, ' ')
+    .replace(/ +/g, ' ').replace(/^ | $/g, '');
+}
+// mog.me_date: a real YYYY-MM-DD day, or null.
+function meDate(v) {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+  const t = Date.parse(v + 'T00:00:00Z');
+  return !isNaN(t) && new Date(t).toISOString().slice(0, 10) === v ? v : null;
+}
+// mog.me_num: a number, or null.
+function meNum(v) {
+  const s = meText(v);
+  return /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(s) ? Number(s) : null;
+}
+
 // mog.to_onhand: numbers pass, numeric strings parse, anything else is a cleared count.
 function toOnHand(v) {
   if (typeof v === 'number') return v;
@@ -165,10 +189,23 @@ class FakeSupabase {
     this.backupWatch = { watchFrom: nowMs, alertTo: null, staleHours: 30, lastAlertAt: null, lastAlertOk: null,
                          lastAlertDetail: null, lastTestAt: null, lastTestOk: null, lastTestDetail: null };
     this.backupBeats = [];
+    // schema_v28.sql: MarginEdge invoices (mog.me_invoices by orderId), which stores each
+    // MarginEdge location covers (mog.me_units), the aliases, Grok Bot's key hash.
+    this.me = { units: [], invoices: new Map(), aliases: [], keyHash: null, lastPut: null };
   }
 
   // UTC date of "now": the fixtures' dates are UTC and so is the fake formatDate.
   today() { return new Date(this.nowMs).toISOString().slice(0, 10); }
+
+  // schema_v28.sql's set-up, for a test: mog.me_intake_new_key (the key; its hash kept),
+  // a row of supabase/me_units.sql, a row of mog.me_vendor_aliases.
+  meNewKey() {
+    const key = require('crypto').randomBytes(32).toString('hex');
+    this.me.keyHash = sha256hex(key);
+    return key;
+  }
+  meLink(unit, slug, name) { this.me.units.push({ unit: Number(unit), slug, name: name || '' }); }
+  meAlias(meVendor, vendor) { this.me.aliases.push({ meVendor, vendor }); }
 
   provision(slug) {
     const key = (slug + 'k'.repeat(64)).slice(0, 64).replace(/[^0-9a-f]/g, 'a');
@@ -325,6 +362,7 @@ class FakeSupabase {
     if (EDITOR_FNS[fn]) return this.handleEditor(fn, p);
     if (HQ_FNS[fn]) return this.handleHq(fn, p);
     if (WH_FNS[fn]) return this.handleWh(fn, p);
+    if (fn === 'mog_invoices_put') return this.handleInvoicesPut(p);
     const s = this.stores.get(p.p_slug);
     const ok = data => ({ ok: true, data });
     const err = error => ({ ok: false, error });
@@ -912,7 +950,7 @@ const PHONE_FNS = { mog_login: 1, mog_snapshot: 1, mog_save_counts: 1, mog_set_o
 // test checks one against the other.
 const EDITOR_FNS = { mog_editor_login: 1, mog_editor_get: 1, mog_editor_apply: 1, mog_editor_undo: 1, mog_editor_review: 1,
                      mog_history: 1, mog_recipients_get: 1, mog_recipients_save: 1, mog_editor_status: 1,
-                     mog_editor_clear_lockout: 1 };
+                     mog_editor_clear_lockout: 1, mog_invoices: 1 };
 
 // mog.recipients_check (schema_v9.sql), written from the SQL (the recipients
 // gate checks it against Recap.gs api_saveRecipients_): { ok, list } or
@@ -2410,6 +2448,14 @@ FakeSupabase.prototype.handleEditor = function (fn, p) {
                              id: r.id, name: r.name, pack: r.pack, area: r.area, onHandPrev: r.onHandPrev, qty: r.qty })),
       truncated: inRange.length > 50000 });
   }
+  // schema_v28.sql: the store's expected invoices, each matched to a scanned one or none.
+  if (fn === 'mog_invoices') {
+    const today = this.today();
+    const to = p.p_to || today;
+    const from = p.p_from || addDays(to, -90);
+    if (from > to) return err('REJECTED: the start date is after the end date');
+    return ok(this.invoicesFor(slug, from, to, today));
+  }
   if (fn === 'mog_recipients_get') return ok({ recipients: clone(s.recipients || []) });
   if (fn === 'mog_recipients_save') {
     const chk = recipientsCheck(s.recipients || [], p.p_recipients, !!p.p_gm_edit);
@@ -2541,5 +2587,84 @@ function compileStep4(srcOf) {
     ['apps-script/OrderMath.gs', 'apps-script/Sync.gs', 'apps-script/DbApi.gs']);
 }
 
+// ---- schema_v28.sql: MarginEdge invoices -------------------------------------
+// mog_invoices_put: Grok Bot's intake, with the SQL's refusals in its order.
+FakeSupabase.prototype.handleInvoicesPut = function (p) {
+  const ok = data => ({ ok: true, data });
+  const err = error => ({ ok: false, error });
+  const me = this.me;
+  if (!me.keyHash || meText(p.p_key) === '' || sha256hex(p.p_key) !== me.keyHash) return err('BAD_INTAKE_KEY');
+  const unit = p.p_unit == null ? null : Number(p.p_unit);
+  if (unit === null || !me.units.some(u => u.unit === unit)) return err('UNKNOWN_UNIT');
+  if (!Array.isArray(p.p_invoices)) return err('REJECTED: invoices must be a list');
+  if (p.p_invoices.length > 2000) return err('REJECTED: at most 2000 invoices per call');
+  let inserted = 0, updated = 0;
+  const skipped = [];
+  for (const one of p.p_invoices) {
+    if (!one || typeof one !== 'object' || Array.isArray(one)) { skipped.push({ orderId: null, reason: 'not an invoice' }); continue; }
+    const id = meText(one.orderId).slice(0, 80), vendor = meText(one.vendorName).slice(0, 200), day = meDate(one.invoiceDate);
+    if (!id || !vendor || !day) {
+      skipped.push({ orderId: id || null, reason: !id ? 'no orderId' : !vendor ? 'no vendorName' : 'no invoiceDate' });
+      continue;
+    }
+    if (me.invoices.has(id)) updated++; else inserted++;
+    me.invoices.set(id, { id, unit, vendor, vendorKey: vendorKey(vendor), vendorId: meText(one.vendorId).slice(0, 80) || null,
+                          number: meText(one.invoiceNumber).slice(0, 80) || null, date: day, added: meDate(one.createdDate),
+                          status: meText(one.status).slice(0, 40), total: meNum(one.orderTotal), updatedAt: this.nowMs });
+  }
+  const name = meText(p.p_unit_name).slice(0, 120);
+  if (name) me.units.forEach(u => { if (u.unit === unit) u.name = name; });
+  me.lastPut = { at: this.nowMs, unit, count: inserted + updated };
+  return ok({ inserted, updated, skipped });
+};
+
+// mog_invoices' answer for one store: at its MarginEdge location (the orders of every store it
+// covers, together, oldest first), an order takes the earliest invoice not yet taken from that
+// vendor, dated from its day up to and including the same store's next order from that vendor,
+// 14 days at most; a credit never counts. Orders up to 14 days before the window go first, and
+// orders up to 14 days after it still end its last orders' days.
+FakeSupabase.prototype.invoicesFor = function (slug, from, to, today) {
+  const me = this.me;
+  const units = Array.from(new Set(me.units.filter(u => u.slug === slug).map(u => u.unit)));
+  const out = { linked: units.length > 0, from, to, today, asOf: null, expected: 0, scanned: 0, orders: [] };
+  if (!units.length) return out;
+  const slugs = new Set(me.units.filter(u => units.indexOf(u.unit) >= 0).map(u => u.slug));
+  const lo = addDays(from, -14), hi = addDays(to, 14);
+  const byKey = new Map();
+  for (const sl of slugs) {
+    const st = this.stores.get(sl);
+    if (!st) continue;
+    for (const r of st.log) {
+      if (!(Number(r.qty) > 0) || !r.vendor || r.cycleDate < lo || r.cycleDate > hi) continue;
+      const vkey = vendorKey(r.vendor), k = sl + '\u0001' + r.cycleDate + '\u0001' + vkey;
+      const e = byKey.get(k);
+      if (!e) byKey.set(k, { slug: sl, date: r.cycleDate, vendor: r.vendor, vkey });
+      else if (r.vendor < e.vendor) e.vendor = r.vendor;
+    }
+  }
+  const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  const orders = Array.from(byKey.values()).sort((a, b) => cmp(a.date, b.date) || cmp(a.slug, b.slug) || cmp(a.vkey, b.vkey));
+  const invoices = Array.from(me.invoices.values()).filter(i => units.indexOf(i.unit) >= 0 && !(i.total !== null && i.total < 0));
+  const used = new Set();
+  for (const o of orders) {
+    const next = orders.filter(n => n.slug === o.slug && n.vkey === o.vkey && n.date > o.date).map(n => n.date).sort()[0];
+    const lastDay = next && next < addDays(o.date, 14) ? next : addDays(o.date, 14);
+    const keys = new Set([o.vkey].concat(me.aliases.filter(a => vendorKey(a.vendor) === o.vkey).map(a => vendorKey(a.meVendor))));
+    const pick = invoices.filter(i => !used.has(i.id) && keys.has(i.vendorKey) && i.date >= o.date && i.date <= lastDay)
+      .sort((a, b) => cmp(a.date, b.date) || cmp(a.id, b.id))[0] || null;
+    if (pick) used.add(pick.id);
+    if (o.slug !== slug || o.date < from || o.date > to) continue;
+    out.expected++;
+    if (pick) out.scanned++;
+    out.orders.push({ date: o.date, vendor: o.vendor,
+                      invoice: pick ? { number: pick.number, date: pick.date, added: pick.added, status: pick.status,
+                                        total: pick.total, vendor: pick.vendor } : null });
+  }
+  out.orders.sort((a, b) => cmp(b.date, a.date) || cmp(a.vendor, b.vendor));
+  const last = me.invoices.size ? Math.max.apply(null, Array.from(me.invoices.values()).filter(i => units.indexOf(i.unit) >= 0).map(i => i.updatedAt).concat([-Infinity])) : -Infinity;
+  out.asOf = isFinite(last) ? new Date(last).toISOString().replace('T', ' ').slice(0, 16) : null;
+  return out;
+};
+
 module.exports = { FakeSupabase, fakeScriptApp, fakeContentService, toOnHand, compileStep4, FAKE_GRANT_URL,
-  checkCatalogTables, catalogFromTables, recipientsCheck, whAvgAfter };
+  checkCatalogTables, catalogFromTables, recipientsCheck, whAvgAfter, vendorKey };
