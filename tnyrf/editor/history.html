@@ -301,6 +301,10 @@
     .col-qty    { font-weight: bold; color: var(--brand-green); }
     .col-onhand { color: #888; }
     .col-pack   { color: #555; font-size: 12px; }
+    /* The Invoices tab (schema v28): an order whose invoice isn't scanned yet. */
+    .inv-missing-tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
+                       background: #fdecea; color: #b3261e; }
+    .inv-status { color: #666; font-size: 12px; }
 
     /* ── Item History: per-item accordion ── */
     .ih-group {
@@ -2217,6 +2221,9 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
       <div class="top-tab" onclick="switchTab('summary')">
         <span class="en">Vendor Summary</span><span class="es">Resumen por Proveedor</span>
       </div>
+      <div class="top-tab" onclick="switchTab('invoices')">
+        <span class="en">Invoices</span><span class="es">Facturas</span>
+      </div>
     </div>
     <div class="lang-group">
       <button class="help-btn" onclick="toggleHelp(true)" title="Help" aria-label="Help">?</button>
@@ -2349,6 +2356,21 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
       </div>
     </div>
 
+    <div class="tab-panel" id="panel-invoices">
+      <div class="result-bar" id="invoices-result-bar" style="display:none">
+        <span id="invoices-count" class="result-count"></span>
+        <span id="invoices-desc" class="result-desc"></span>
+        <span class="log-start-note" id="invoices-note"></span>
+      </div>
+      <div class="table-wrap">
+        <div class="state-box" id="invoices-loading" style="display:none">
+          <div class="state-icon">⏳</div>
+          <div class="state-msg" id="lmsg-invoices"></div>
+        </div>
+        <div id="invoices-content"></div>
+      </div>
+    </div>
+
   </div>
 
   <div class="modal-footer">
@@ -2385,7 +2407,12 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
       today:'Today', yesterday:'Yesterday',
       highTip:'On Hand was high — par may be over-set',
       exportHeader:'ORDER SUMMARY — ', dateRange:'Date range: ',
-      to:' to ', allDates:'All'
+      to:' to ', allDates:'All',
+      colOrdered:'Ordered', colInvoice:'Invoice', colInvDate:'Invoice Date', colStatus:'Status',
+      invExpected:' expected', invScanned:' scanned', invMissing:' not scanned yet', notScanned:'Not scanned yet',
+      invNotSetUp:'Invoices aren\'t set up yet', invNotSetUpSub:'Supabase needs schema v28 first.',
+      invNotLinked:'Not linked to MarginEdge', invNotLinkedSub:'This store isn\'t linked to a MarginEdge location yet.',
+      invNoOrders:'No orders in this range', invAsOf:'MarginEdge data as of ', invNoData:'No MarginEdge data yet'
     },
     es: {
       allVendors:'Todos los Proveedores', last7:'Últimos 7 Días', last30:'Últimos 30 Días',
@@ -2408,7 +2435,12 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
       today:'Hoy', yesterday:'Ayer',
       highTip:'En Stock fue alto — el par puede estar demasiado alto',
       exportHeader:'RESUMEN DE PEDIDOS — ', dateRange:'Rango de fechas: ',
-      to:' a ', allDates:'Todo'
+      to:' a ', allDates:'Todo',
+      colOrdered:'Pedido', colInvoice:'Factura', colInvDate:'Fecha de Factura', colStatus:'Estado',
+      invExpected:' esperadas', invScanned:' escaneadas', invMissing:' sin escanear', notScanned:'Sin escanear',
+      invNotSetUp:'Las facturas aún no están configuradas', invNotSetUpSub:'Supabase necesita primero el esquema v28.',
+      invNotLinked:'Sin vínculo con MarginEdge', invNotLinkedSub:'Esta tienda aún no está vinculada a una ubicación de MarginEdge.',
+      invNoOrders:'No hay pedidos en este rango', invAsOf:'Datos de MarginEdge al ', invNoData:'Aún no hay datos de MarginEdge'
     }
   };
 
@@ -2474,8 +2506,8 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
       en: { title: 'Filter what you see', body: 'Narrow by vendor and date range — 7 / 30 / 90 days, All Time, or custom. 🖨 Print exports whatever’s on screen.' },
       es: { title: 'Filtra lo que ves', body: 'Acota por proveedor y rango de fechas — 7 / 30 / 90 días, Todo o personalizado. 🖨 Imprimir exporta lo que está en pantalla.' } },
     { sel: '#recent-list',
-      en: { title: 'Open a day’s orders', body: 'Recent shows vendor cards by date — click one for that order’s detail. The tabs up top add Item History (one item’s entries) and Vendor Summary (totals per item).' },
-      es: { title: 'Abre los pedidos de un día', body: 'Recientes muestra tarjetas por proveedor por fecha — toca una para ver el detalle. Las pestañas de arriba agregan Historial por Artículo (los registros de un artículo) y Resumen por Proveedor (totales por artículo).' } },
+      en: { title: 'Open a day’s orders', body: 'Recent shows vendor cards by date — click one for that order’s detail. The tabs up top add Item History (one item’s entries), Vendor Summary (totals per item) and Invoices (which orders’ invoices are scanned into MarginEdge).' },
+      es: { title: 'Abre los pedidos de un día', body: 'Recientes muestra tarjetas por proveedor por fecha — toca una para ver el detalle. Las pestañas de arriba agregan Historial por Artículo (los registros de un artículo), Resumen por Proveedor (totales por artículo) y Facturas (qué pedidos tienen su factura escaneada en MarginEdge).' } },
     { sel: null,
       en: { title: 'You’re all set', body: 'History starts the day logging began — nothing before that, and nothing here changes your data. Tap the ? up top anytime to replay this.' },
       es: { title: 'Listo', body: 'El historial empieza el día en que comenzó el registro — nada antes, y nada aquí cambia tus datos. Toca el ? de arriba para repetir esto.' } }
@@ -2564,7 +2596,7 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
 
   function switchTab(tab) {
     currentTab = tab;
-    ['recent','item','summary'].forEach(function(t,i){
+    ['recent','item','summary','invoices'].forEach(function(t,i){
       document.querySelectorAll('.top-tab')[i].classList.toggle('active', t===tab);
       document.getElementById('panel-'+t).classList.toggle('active', t===tab);
     });
@@ -2597,6 +2629,7 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
     if (currentTab==='recent')  loadRecent();
     if (currentTab==='item')    loadItemHistory();
     if (currentTab==='summary') loadSummary();
+    if (currentTab==='invoices') loadInvoices();
   }
 
   // Re-renders the current tab from cached data — used by setLang to avoid a server call.
@@ -2604,6 +2637,7 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
     if (currentTab==='recent')  { if (document.getElementById('recent-content').innerHTML)  loadRecent();        }
     if (currentTab==='item')    { if (rawHistory.length)   filterItemHistory(); else loadItemHistory();          }
     if (currentTab==='summary') { if (summaryData.length)  renderSummary(summaryData); else loadSummary();       }
+    if (currentTab==='invoices') { if (invoicesData) renderInvoices(invoicesData); else loadInvoices();          }
   }
 
   /* ══ TAB 1 ══ */
@@ -2949,6 +2983,75 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
       data.length+(data.length===1?t('vendor'):t('vendors'));
     document.getElementById('summary-desc').textContent=
       '· '+gItems+(gItems===1?t('item'):t('items'));
+  }
+
+  /* ══ TAB 4: INVOICES ══ */
+  // One expected invoice per vendor ordered from on a day, each with the
+  // MarginEdge invoice it was matched to, or none (schema_v28.sql
+  // mog_invoices, through host.js getInvoices; Grok Bot sends MarginEdge's
+  // invoices). The vendor filter applies here; the dates go to the server.
+  var invoicesData = null;   // the last answer, for a language switch
+
+  function loadInvoices() {
+    showLoading('invoices');
+    MIRPC()
+      .withSuccessHandler(function(res) { invoicesData = res || null; renderInvoices(invoicesData); })
+      .withFailureHandler(function(e) { showError('invoices', e); })
+      .getInvoices(getFilters());
+  }
+
+  // The orders shown and their counts.
+  function invoiceRows(data, vendorFilter) {
+    var orders = (data && data.orders) || [];
+    if (vendorFilter && vendorFilter !== 'ALL') orders = orders.filter(function(o) { return o.vendor === vendorFilter; });
+    var scanned = orders.filter(function(o) { return !!o.invoice; }).length;
+    return { orders: orders, expected: orders.length, scanned: scanned, missing: orders.length - scanned };
+  }
+
+  // MarginEdge's status as words: IMAGE_PENDING is "Image pending".
+  function invStatus(s) {
+    var w = String(s || '').toLowerCase().replace(/_/g, ' ');
+    return w ? w.charAt(0).toUpperCase() + w.slice(1) : '—';
+  }
+
+  function invoicesTableHtml(orders) {
+    var html = '<table><thead><tr>';
+    [t('colOrdered'), t('colVendor'), t('colInvoice'), t('colInvDate'), t('colStatus')]
+      .forEach(function(h) { html += '<th>' + esc(h) + '</th>'; });
+    html += '</tr></thead><tbody>';
+    orders.forEach(function(o) {
+      var inv = o.invoice;
+      html += '<tr class="' + (inv ? 'inv-scanned' : 'inv-missing') + '">';
+      html += '<td class="col-date">' + esc(fmtDateDisplay(o.date)) + '</td>';
+      html += '<td class="col-vendor">' + esc(o.vendor) + '</td>';
+      if (inv) {
+        html += '<td>' + esc(inv.number || '—') + '</td>';
+        html += '<td class="col-date">' + esc(fmtDateDisplay(inv.date)) + '</td>';
+        html += '<td class="inv-status">' + esc(invStatus(inv.status)) + '</td>';
+      } else {
+        html += '<td colspan="3"><span class="inv-missing-tag">' + esc(t('notScanned')) + '</span></td>';
+      }
+      html += '</tr>';
+    });
+    return html + '</tbody></table>';
+  }
+
+  function renderInvoices(data) {
+    hideLoading('invoices');
+    var content = document.getElementById('invoices-content');
+    var rbar = document.getElementById('invoices-result-bar');
+    rbar.style.display = 'none';
+    content.innerHTML = '';
+    if (!data || data.installed === false) { showEmpty('invoices', t('invNotSetUp'), t('invNotSetUpSub')); return; }
+    if (!data.linked) { showEmpty('invoices', t('invNotLinked'), t('invNotLinkedSub')); return; }
+    var r = invoiceRows(data, getFilters().vendorFilter);
+    if (!r.orders.length) { showEmpty('invoices', t('invNoOrders'), t('noOrdersSub')); return; }
+    content.innerHTML = invoicesTableHtml(r.orders);
+    rbar.style.display = 'flex';
+    document.getElementById('invoices-count').textContent = r.expected + t('invExpected');
+    document.getElementById('invoices-desc').textContent =
+      '· ' + r.scanned + t('invScanned') + (r.missing ? ' · ' + r.missing + t('invMissing') : '');
+    document.getElementById('invoices-note').textContent = data.asOf ? t('invAsOf') + data.asOf : t('invNoData');
   }
 
   /* ══ PRINT ══ */

@@ -815,6 +815,26 @@
     .history-meta { font-size: 12px; color: var(--text-2); margin-top: 2px; }
     .history-arrow { color: var(--text-3); font-size: 18px; }
 
+    /* History's switch (orders | invoices) and its Invoices view (schema v28). */
+    .hist-tabs { display: flex; gap: 4px; padding: 3px; margin-bottom: 16px; border-radius: var(--r-md); background: var(--bg-soft); }
+    .hist-tab { flex: 1; padding: 8px 10px; border: none; border-radius: var(--r-sm); background: none;
+      font-size: 14px; font-weight: 600; color: var(--text-2); cursor: pointer; }
+    .hist-tab.active { background: var(--bg); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
+    .inv-summary { display: flex; gap: 8px; margin-bottom: 8px; }
+    .inv-stat { flex: 1; padding: 10px 12px; border-radius: var(--r-md); border: 0.5px solid var(--border); background: var(--bg); }
+    .inv-stat.ok .inv-num { color: var(--green-dark); }
+    .inv-stat.missing { background: var(--amber-light); border-color: transparent; }
+    .inv-stat.missing .inv-num { color: var(--amber-dark); }
+    .inv-num { display: block; font-size: 22px; font-weight: 700; line-height: 1.1; }
+    .inv-lbl { display: block; font-size: 12px; color: var(--text-2); margin-top: 2px; }
+    .inv-asof { font-size: 12px; color: var(--text-3); margin: 0 0 4px; }
+    .inv-row { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 0; border-bottom: 0.5px solid var(--border); }
+    .inv-vendor { font-size: 14px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+    .inv-state { flex-shrink: 0; font-size: 12px; font-weight: 600; color: var(--amber-dark); }
+    .inv-state.ok { color: var(--green-dark); font-weight: 500; }
+    .inv-state i { margin-right: 3px; }
+
     /* Count screen */
     .count-progress {
       background: var(--bg-soft);
@@ -3146,6 +3166,8 @@ function parFlagCutoff_(today) {
     countContext: null, // { vendor, items, dirty: { itemId: value } }
     // True once a Manage page opens; the next Today load fetches fresh (afterManage_).
     manageVisited: false,
+    // History shows the orders or their invoices (the switch at its top, schema v28).
+    historyMode: 'orders',
     cache: {
       dashboard: null,
       // Order History is loaded in two cheap chunks (dates, then vendors-per-date).
@@ -3154,6 +3176,8 @@ function parFlagCutoff_(today) {
       // events the old `history` cache did (signOut, reset, recap-send, etc.).
       historyDates: null,
       historyVendors: {},
+      // History's Invoices (schema v28): the last answer, for a language change.
+      invoices: null,
       recap: null,
       // Vendor items keyed by vendor name. Populated by the background
       // prefetch that runs after the dashboard loads, and by openCount
@@ -3628,6 +3652,18 @@ function parFlagCutoff_(today) {
       noVendorsSub:     { en: "Nothing scheduled for today.", es: 'No hay entregas programadas hoy.' },
       noHistory:        { en: 'No orders yet', es: 'Aún no hay pedidos' },
       noHistorySub:     { en: 'Past orders will appear here.', es: 'Los pedidos aparecerán aquí.' },
+      histOrders:       { en: 'Orders', es: 'Pedidos' },
+      histInvoices:     { en: 'Invoices', es: 'Facturas' },
+      invExpected:      { en: 'expected', es: 'esperadas' },
+      invScanned:       { en: 'scanned', es: 'escaneadas' },
+      invMissing:       { en: 'not scanned yet', es: 'sin escanear' },
+      invNotScanned:    { en: 'Not scanned yet', es: 'Sin escanear' },
+      invScannedOne:    { en: 'Scanned', es: 'Escaneada' },
+      invAsOf:          { en: 'Last 30 days · MarginEdge data as of {t}', es: 'Últimos 30 días · Datos de MarginEdge al {t}' },
+      invNoData:        { en: 'Last 30 days · no MarginEdge data yet', es: 'Últimos 30 días · aún no hay datos de MarginEdge' },
+      invNotSetUp:      { en: 'Invoices aren\'t set up yet.', es: 'Las facturas aún no están configuradas.' },
+      invNotLinked:     { en: 'This store isn\'t linked to MarginEdge yet.', es: 'Esta tienda aún no está vinculada a MarginEdge.' },
+      invNoOrders:      { en: 'No orders in the last 30 days.', es: 'No hay pedidos en los últimos 30 días.' },
       loading:          { en: 'Loading…', es: 'Cargando…' },
       retry:            { en: 'Retry', es: 'Reintentar' },
       cantLoad:         { en: "Couldn't load", es: 'No se pudo cargar' },
@@ -4501,6 +4537,17 @@ function parFlagCutoff_(today) {
       case 'joinPerson':
         data = await directCall_('mog_people_join', { p_name: payload.name });
         break;
+      // History's Invoices (schema_v28.sql): each vendor order and the MarginEdge invoice
+      // it was matched to, or none. Before v28 runs, installed: false.
+      case 'getInvoices':
+        try {
+          data = Object.assign({ installed: true },
+            await directCall_('mog_invoices', { p_from: payload.dateFrom || null, p_to: payload.dateTo || null }));
+        } catch (e) {
+          if (!/HTTP 404/.test(String(e && e.message))) throw e;
+          data = { installed: false };
+        }
+        break;
       default:
         throw new Error('Unknown action: ' + action);
     }
@@ -4841,6 +4888,7 @@ function parFlagCutoff_(today) {
     setDashboardFetchedAt_(null);
     state.cache.historyDates = null;
     state.cache.historyVendors = {};
+    state.cache.invoices = null;
     state.cache.recap = null;
     state.cache.vendorItems = {};
     state.cache.recipients = null;
@@ -7998,16 +8046,17 @@ function parFlagCutoff_(today) {
     const view = $('view-history');
     if (!data || !data.dates || !data.dates.length) {
       view.innerHTML =
-        '<p class="hero-day">' + escapeHtml(t('orderHistory')) + '</p>' +
+        '<p class="hero-day">' + escapeHtml(t('orderHistory')) + '</p>' + historyTabsHtml_() +
         '<div class="empty-state">' +
           '<div class="empty-icon"><i class="ti ti-clock" aria-hidden="true"></i></div>' +
           '<p class="empty-title">' + escapeHtml(t('noHistory')) + '</p>' +
           '<p class="empty-sub">' + escapeHtml(t('noHistorySub')) + '</p>' +
         '</div>';
+      wireHistoryTabs_(view);
       return;
     }
 
-    let html = '<p class="hero-day" style="margin-bottom:18px">' + escapeHtml(t('orderHistory')) + '</p>';
+    let html = '<p class="hero-day" style="margin-bottom:12px">' + escapeHtml(t('orderHistory')) + '</p>' + historyTabsHtml_();
     for (const d of data.dates) {
       const meta = d.vendorCount + ' ' + t('vendors');
       html += '<div class="history-row" data-date="' + escapeHtml(d.date) + '">' +
@@ -8023,9 +8072,96 @@ function parFlagCutoff_(today) {
     view.querySelectorAll('.history-row').forEach(row => {
       row.addEventListener('click', () => openHistoryDateCard(row.getAttribute('data-date')));
     });
+    wireHistoryTabs_(view);
+  }
+
+  // History's switch between the orders and their invoices (schema v28).
+  function historyTabsHtml_() {
+    const tab = (mode, key) => '<button type="button" class="hist-tab' + (state.historyMode === mode ? ' active' : '') +
+      '" data-hist-mode="' + mode + '" aria-pressed="' + (state.historyMode === mode) + '">' + escapeHtml(t(key)) + '</button>';
+    return '<div class="hist-tabs">' + tab('orders', 'histOrders') + tab('invoices', 'histInvoices') + '</div>';
+  }
+
+  function wireHistoryTabs_(view) {
+    view.querySelectorAll('.hist-tab').forEach(b => b.addEventListener('click', () => {
+      const mode = b.getAttribute('data-hist-mode');
+      if (mode === state.historyMode) return;
+      state.historyMode = mode;
+      loadHistory();
+    }));
+  }
+
+  // History drawn again from what it holds (a language change): its orders or its invoices.
+  function rerenderHistory_() {
+    if (state.historyMode === 'invoices') { if (state.cache.invoices) renderInvoicesView_(state.cache.invoices); }
+    else if (state.cache.historyDates) renderHistoryDates(state.cache.historyDates);
+  }
+
+  // History's Invoices (schema_v28.sql): the last 30 days' vendor orders, each an expected
+  // invoice, with the MarginEdge invoice it was matched to or "Not scanned yet". Read fresh
+  // each time it opens (a small answer); kept only for a language change.
+  async function loadInvoices_() {
+    const view = $('view-history');
+    renderLoading(view);
+    try {
+      const today = new Date();
+      const data = await api('getInvoices', {
+        dateFrom: new Date(today.getTime() - 30 * 86400000).toISOString().slice(0, 10),
+        dateTo:   today.toISOString().slice(0, 10)
+      });
+      state.cache.invoices = data;
+      if (state.historyMode === 'invoices') renderInvoicesView_(data);
+    } catch (err) {
+      console.error('loadInvoices_ error:', err);
+      if (isNetworkError_(err)) showToast(t('offlineRetry'), 'error');
+      renderError(view, loadInvoices_);
+    }
+  }
+
+  function renderInvoicesView_(data) {
+    const view = $('view-history');
+    view.innerHTML = invoicesViewHtml_(data);
+    wireHistoryTabs_(view);
+  }
+
+  // The Invoices view: the switch, the counts (expected, scanned, not scanned yet), then each
+  // order newest first under its day. Nothing in it can be tapped but the switch.
+  function invoicesViewHtml_(data) {
+    let html = '<p class="hero-day" style="margin-bottom:12px">' + escapeHtml(t('orderHistory')) + '</p>' + historyTabsHtml_();
+    const empty = key => html +
+      '<div class="empty-state">' +
+        '<div class="empty-icon"><i class="ti ti-file-invoice" aria-hidden="true"></i></div>' +
+        '<p class="empty-title">' + escapeHtml(t(key)) + '</p>' +
+      '</div>';
+    if (!data || data.installed === false) return empty('invNotSetUp');
+    if (!data.linked) return empty('invNotLinked');
+    const orders = data.orders || [];
+    if (!orders.length) return empty('invNoOrders');
+    const scanned = orders.filter(o => o.invoice).length, missing = orders.length - scanned;
+    const stat = (n, key, cls) => '<div class="inv-stat' + (cls ? ' ' + cls : '') + '"><span class="inv-num">' + n + '</span>' +
+      '<span class="inv-lbl">' + escapeHtml(t(key)) + '</span></div>';
+    html += '<div class="inv-summary">' + stat(orders.length, 'invExpected') + stat(scanned, 'invScanned', 'ok') +
+      stat(missing, 'invMissing', missing ? 'missing' : '') + '</div>' +
+      '<p class="inv-asof">' + escapeHtml(data.asOf ? t('invAsOf').replace('{t}', data.asOf) : t('invNoData')) + '</p>';
+    let lastDate = null;
+    for (const o of orders) {
+      if (o.date !== lastDate) {
+        html += '<div class="area-header">' + formatHistoryDate(o.date) + '</div>';
+        lastDate = o.date;
+      }
+      html += '<div class="inv-row' + (o.invoice ? '' : ' missing') + '">' +
+        '<span class="inv-vendor">' + escapeHtml(o.vendor) + '</span>' +
+        (o.invoice
+          ? '<span class="inv-state ok"><i class="ti ti-check" aria-hidden="true"></i>' +
+              escapeHtml(o.invoice.number ? '#' + o.invoice.number : t('invScannedOne')) + '</span>'
+          : '<span class="inv-state">' + escapeHtml(t('invNotScanned')) + '</span>') +
+      '</div>';
+    }
+    return html;
   }
 
   async function loadHistory() {
+    if (state.historyMode === 'invoices') return loadInvoices_();
     const view = $('view-history');
     // Fast path: dates list is cached. Invalidated on the same events as
     // the old single-fetch history cache (recap-send / reset / signOut /
@@ -9003,7 +9139,7 @@ function parFlagCutoff_(today) {
   function renderSettings() {
     const view = $('view-settings');
     const initials = (state.location || 'L').split(' ').map(s => s[0]).join('').slice(0, 2).toUpperCase();
-    const versionStr = '0.35.2';
+    const versionStr = '0.36.0';
     const langLabel = state.lang === 'en' ? 'English' : 'Español';
 
     view.innerHTML =
@@ -9071,7 +9207,7 @@ function parFlagCutoff_(today) {
       setLang(state.lang === 'en' ? 'es' : 'en');
       renderSettings();
       if (state.cache.dashboard) renderToday(state.cache.dashboard);
-      if (state.cache.historyDates) renderHistoryDates(state.cache.historyDates);
+      rerenderHistory_();
     });
     $('settings-recipients').addEventListener('click', openRecipients);
     if ($('settings-people')) $('settings-people').addEventListener('click', openPeople_);
@@ -9810,7 +9946,7 @@ function parFlagCutoff_(today) {
   $('lang-btn').addEventListener('click', () => {
     setLang(state.lang === 'en' ? 'es' : 'en');
     if (state.cache.dashboard) renderToday(state.cache.dashboard);
-    if (state.cache.historyDates) renderHistoryDates(state.cache.historyDates);
+    rerenderHistory_();
     if (state.currentView === 'settings') renderSettings();
     if (state.currentView === 'count') renderCount();
     if (state.currentView === 'review') renderReview();
