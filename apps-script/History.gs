@@ -180,6 +180,13 @@ function getOrderHistory_(filters, opts) {
   return buildHistoryRows_(data, filters, opts, fmtDate).rows;
 }
 
+// Serves Tab 4 (Invoices). The invoices scanned into MarginEdge live only in
+// Supabase (schema_v28.sql mog_invoices, answered by the app's host.js), so a
+// page served from the Sheet says they aren't set up.
+function getInvoices_(filters) {
+  return { installed: false };
+}
+
 
 
 

@@ -275,6 +275,29 @@ function signIn(who) {
   wh('mog_wh_count', { p_count: { locationId: H, lines: [{ productId: sh, cases: 30, reason: 'Added inventory' }] } });
 }
 
+// v28's sample (MarginEdge invoices): the app's store linked to a MarginEdge location, an
+// order a day for the last 9 days across three of its vendors, and Grok Bot's invoices for
+// all but every third (dated the day after), so Order history's Invoices shows both.
+{
+  const s = sb.stores.get(APP);
+  const day = n => new Date(sb.nowMs - n * 86400000).toISOString().slice(0, 10);
+  const vendors = s.tables.vendors.map(v => v.name).filter(v => v !== 'Elpis').slice(0, 3);
+  const item = s.tables.items[0];
+  const invoices = [];
+  for (let ago = 9; ago >= 1; ago--) {
+    const vendor = vendors[ago % vendors.length];
+    s.log.push({ cycleDate: day(ago), seq: 950, vendor, id: item.id, name: item.name, pack: item.pack, area: '', onHandPrev: 0, qty: 1, loggedAt: null });
+    if (ago % 3 !== 0) {
+      invoices.push({ orderId: 'pv28-' + ago, vendorName: vendor, vendorId: String(100 + ago), invoiceNumber: 'INV-' + (5000 + ago),
+                      invoiceDate: day(ago - 1), createdDate: day(Math.max(ago - 2, 0)), status: ago % 4 === 1 ? 'IMAGE_PENDING' : 'CLOSED',
+                      orderTotal: 120 + ago });
+    }
+  }
+  sb.meLink(9000001, APP, 'Roll Play - Rosslyn (TEST)');
+  const r = sb.handle('mog_invoices_put', { p_key: sb.meNewKey(), p_unit: 9000001, p_unit_name: 'Roll Play - Rosslyn (TEST)', p_invoices: invoices });
+  if (!r.ok) throw new Error('mog_invoices_put: ' + JSON.stringify(r));
+}
+
 // ---- The server ------------------------------------------------------------------
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon' };

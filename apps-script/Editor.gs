@@ -375,6 +375,7 @@ function webeditDispatch_(name, tier) {
     // Order History (read-only)
     case 'getOrderHistoryBootstrap':         return getOrderHistoryBootstrap_;
     case 'getOrderHistory':                  return getOrderHistory_;
+    case 'getInvoices':                      return getInvoices_;
     // Storage Areas + Shelf to Sheet (getStorageAreaList listed above)
     case 'commitStorageAreasDraft':          return commitStorageAreasDraft_;
     case 'getPickPathForSidebar':            return getPickPathForSidebar_;

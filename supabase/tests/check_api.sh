@@ -239,6 +239,17 @@ check "v26 helper: is_manager_pin not exposed"      404 ''   -X POST "${J[@]}" -
 check "v27 close_cycle: bad key before close_direct" 200 'BAD_SYNC_KEY' -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_closing":"2026-01-01","p_new_cycle":"2026-01-02","p_new_dow":"Fri","p_rows":[],"p_todays_log":[]}' "$(rpc mog_sync_close_cycle)"
 check "v27 set_recap_sent: bad key before close_direct" 200 'BAD_SYNC_KEY' -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_cycle":"2026-01-01"}' "$(rpc mog_sync_set_recap_sent)"
 
+# schema v28 (MarginEdge invoices: Grok Bot's intake and the matched read; a bogus key or token only)
+check "v28 me_invoices table: not reachable"        404 ''   "$URL/rest/v1/me_invoices"
+check "v28 me_units table: not reachable"           404 ''   "$URL/rest/v1/me_units"
+check "v28 me_vendor_aliases table: not reachable"  404 ''   "$URL/rest/v1/me_vendor_aliases"
+check "v28 me_intake table: not reachable"          404 ''   "$URL/rest/v1/me_intake"
+check "v28 invoices_put: bad key refused"           200 'BAD_INTAKE_KEY' -X POST "${J[@]}" -d '{"p_key":"bogus","p_unit":1,"p_unit_name":"x","p_invoices":[]}' "$(rpc mog_invoices_put)"
+check "v28 invoices: bad token refused"             200 'SESSION_EXPIRED' -X POST "${J[@]}" -d '{"p_token":"bogus","p_from":null,"p_to":null}' "$(rpc mog_invoices)"
+check "v28 helper: me_intake_new_key not exposed"   404 ''   -X POST "${J[@]}" -d '{}' "$(rpc me_intake_new_key)"
+check "v28 helper: vendor_key not exposed"          404 ''   -X POST "${J[@]}" -d '{"p_name":"x"}' "$(rpc vendor_key)"
+check "v28 helper: me_date not exposed"             404 ''   -X POST "${J[@]}" -d '{"p":"2026-01-01"}' "$(rpc me_date)"
+
 echo "---"
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

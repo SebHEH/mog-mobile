@@ -109,6 +109,18 @@ Facts and gotchas every Claude session in this repo needs, whoever is running it
 - **Rollouts sent before v14 aren't LTOs.** They have no record and their items no link; a store undoes them in its own Changes (decided 2026-11-02: no backfill).
 - **Try an LTO on the TEST store first** (Rosslyn FOH (TEST)), then Roll back. Sebastian's first rollouts went to Rosslyn, Founders and Tysons BOH and were deleted by hand at each store.
 
+## Invoices from MarginEdge (schema v28)
+
+- **What it answers:** for each vendor a store ordered from on a day, is that delivery's invoice scanned into MarginEdge yet? Order history's Invoices tab (Manage, on a computer) and History → Invoices (the phone) show it. Built 2026-12-01 on Donny's picks; nothing reaches the live database until v28 runs.
+- **MarginEdge keeps one location per place, for BOH and FOH together.** `mog.me_units` says which stores each location covers (`supabase/me_units.sql`, run once after v28; Founders = "Roll Play - Falls Church", Teas'n You Tysons = "Teas'n You"). The match runs over all of a location's orders together, so BOH and FOH never count one invoice twice.
+- **Grok Bot writes the invoices, nothing else.** One call per MarginEdge location, with its own key:
+  - `POST https://mnfwqmrstdeuczveyykv.supabase.co/rest/v1/rpc/mog_invoices_put`, headers `apikey: <the publishable key>` and `Content-Type: application/json` (the key and URL are in `apps-script/Sync.gs`, public by design);
+  - body `{"p_key": "<intake key>", "p_unit": <MarginEdge restaurantUnitId>, "p_unit_name": "<its name>", "p_invoices": [ ... ]}`, each invoice in MarginEdge's own field names: `orderId`, `vendorName`, `vendorId`, `invoiceNumber`, `invoiceDate` (YYYY-MM-DD), `createdDate`, `status`, `orderTotal`; at most 2000 per call;
+  - it answers `{ ok, data: { inserted, updated, skipped } }`; sending an invoice again updates it, so a scrape can resend the last few weeks every time.
+- **The intake key:** a maintainer runs `select mog.me_intake_new_key();` in the SQL Editor once and puts the result straight into Grok Bot's settings. Only its hash is kept; running it again replaces the key. Never paste it into a chat or the repo.
+- **Vendor names:** matched ignoring case, punctuation and endings like Inc., LLC, Co. and .com (`mog.vendor_key`). A name that still differs gets a row in `mog.me_vendor_aliases` (MarginEdge's spelling → the store's), added in the SQL Editor for now. An order that shows "Not scanned yet" while MarginEdge has the invoice usually needs one.
+- **MarginEdge's API has the same fields** (the claude.ai MarginEdge connector's `Get_orders`), so the scrape could be swapped for it later without changing where the data lives.
+
 ## Happy Supply, the warehouse (schema v13)
 
 - **Roles:** every HQ person has `hq`, `warehouse` or both (`mog.hq_users.roles`). Everyone invited before v13 has both. HQ's catalog pages answer only `hq`; the Happy Supply pages only `warehouse`. The HQ page shows each person the sections their roles open.
