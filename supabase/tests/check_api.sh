@@ -250,6 +250,9 @@ check "v28 helper: me_intake_new_key not exposed"   404 ''   -X POST "${J[@]}" -
 check "v28 helper: vendor_key not exposed"          404 ''   -X POST "${J[@]}" -d '{"p_name":"x"}' "$(rpc vendor_key)"
 check "v28 helper: me_date not exposed"             404 ''   -X POST "${J[@]}" -d '{"p":"2026-01-01"}' "$(rpc me_date)"
 
+# schema v29 (a vendor's MarginEdge name: no new entry point; its clean rule stays closed)
+check "v29 helper: vendor_me_name_clean not exposed" 404 ''  -X POST "${J[@]}" -d '{"p":"x"}' "$(rpc vendor_me_name_clean)"
+
 echo "---"
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

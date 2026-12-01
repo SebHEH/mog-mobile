@@ -15,7 +15,8 @@
   <!-- Vendors in the app (mockup "Manage Items and Vendors redesign",
        screens 5-6): one list with each vendor's delivery days, when its
        order is due, its items and its contact; a vendor panel beside it for
-       the days, the cutoff and the contact (schema v10), saved together.
+       the name, its MarginEdge name (schema v29), the days, the cutoff and
+       the contact (schema v10), saved together.
        Only in the app's editor: the Sheet dialog and the /exec editor keep
        apps-script/ManageVendors.html. Every save goes through host.js to
        catalogEdit.js: getVendorsPage, commitSaveVendor, commitRemoveVendor. -->
@@ -2010,13 +2011,13 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
       var c = {};
       CONTACT.forEach(function (f) { c[f.k] = (v.contact && v.contact[f.k]) || ''; });
       var mults = v.mults.map(Number);
-      return { name: v.name, mults: mults, days: daysFromMults(mults), cutoff: v.cutoffTime || '', noCutoff: !v.cutoffTime,
+      return { name: v.name, meName: v.meName || '', mults: mults, days: daysFromMults(mults), cutoff: v.cutoffTime || '', noCutoff: !v.cutoffTime,
                contact: c };
     }
     function emptyDraft() {
       var c = {};
       CONTACT.forEach(function (f) { c[f.k] = ''; });
-      return { name: '', mults: [0, 0, 0, 0, 0, 0, 0], days: [false, false, false, false, false, false, false], cutoff: '', noCutoff: true,
+      return { name: '', meName: '', mults: [0, 0, 0, 0, 0, 0, 0], days: [false, false, false, false, false, false, false], cutoff: '', noCutoff: true,
                contact: c };
     }
     function markDirty() {
@@ -2111,6 +2112,13 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
           esc(T('Saving renames it on every item, count list and today’s counts here. Past orders keep the old name.',
                 'Al guardar se cambia el nombre en cada artículo, lista de conteo y en los conteos de hoy. Los pedidos pasados conservan el nombre anterior.')) + '</div>';
       }
+      // Its name on MarginEdge's invoices (schema v29): Order history's
+      // Invoices matches them to this vendor's orders on it.
+      h += '<label class="pn-field">' + esc(T('MarginEdge name', 'Nombre en MarginEdge')) +
+        '<input type="text" id="pn-mename" maxlength="200" value="' + esc(d.meName) + '" placeholder="' +
+          esc(T('e.g. Baldor Specialty Foods Inc.', 'ej. Baldor Specialty Foods Inc.')) + '" autocomplete="off"></label>' +
+        '<div class="pn-help" style="margin-top:-8px">' + esc(T('Its name on MarginEdge invoices, if it’s different. Order history’s Invoices uses it to match them.',
+          'Su nombre en las facturas de MarginEdge, si es distinto. La pestaña Facturas del historial de pedidos lo usa para emparejarlas.')) + '</div>';
 
       h += '<fieldset class="pn-section"><legend>' + esc(T('Delivery days', 'Días de entrega')) + '</legend><div class="pn-week">' +
         DAY3.map(function (n, i) {
@@ -2164,7 +2172,8 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
     }
 
     // ---- Saving ----
-    // One save for the days, the cutoff and the contact. Resolves true when it saved.
+    // One save for the name, the MarginEdge name, the days, the cutoff and the
+    // contact. Resolves true when it saved.
     function save() {
       var d = S.draft, edit = S.panel.mode === 'edit';
       var name = edit ? S.panel.name : d.name.trim(), newName = d.name.trim();
@@ -2179,7 +2188,8 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
       }
       var contact = {};
       CONTACT.forEach(function (f) { contact[f.k] = String(d.contact[f.k] || '').trim(); });
-      var payload = { mode: edit ? 'edit' : 'add', name: name, mults: d.mults.map(Number), cutoff: d.noCutoff ? '' : d.cutoff, contact: contact };
+      var payload = { mode: edit ? 'edit' : 'add', name: name, mults: d.mults.map(Number), cutoff: d.noCutoff ? '' : d.cutoff,
+                      meName: String(d.meName || '').trim(), contact: contact };
       if (edit && newName !== name) payload.newName = newName;
       S.busy = true; markDirty(); setStatus(T('Saving…', 'Guardando…'));
       return call('commitSaveVendor', payload).then(function (res) {
@@ -2253,6 +2263,7 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
           var note = document.getElementById('pn-rename-note');
           if (note) note.hidden = d.name.trim() === S.panel.name;
         }
+        else if (t.id === 'pn-mename') d.meName = t.value;
         else if (t.getAttribute('data-contact')) d.contact[t.getAttribute('data-contact')] = t.value;
         else if (t.getAttribute('data-mult') !== null) {
           var i = Number(t.getAttribute('data-mult'));

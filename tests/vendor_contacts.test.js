@@ -306,7 +306,7 @@ else console.log('PASS  vendor contacts: saved clean through Supabase, one save 
 
 const CONTROLS = [
   { name: 'a stale contact is not a conflict in the editor',
-    find: "    vendors:  ['mults', 'cutoff', 'contact'],", replace: "    vendors:  ['mults', 'cutoff']," },
+    find: "    vendors:  ['mults', 'cutoff', 'contact', 'meName'],", replace: "    vendors:  ['mults', 'cutoff', 'meName']," },
   { name: 'a contact is stored untrimmed',
     find: "      const v = c[k].trim(), max = k === 'notes' ? 500 : 200;", replace: "      const v = c[k], max = k === 'notes' ? 500 : 200;" },
   { name: 'a cleared contact stays',
