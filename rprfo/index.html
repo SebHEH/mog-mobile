@@ -924,6 +924,20 @@
     .else-help { font-size: 12px; color: var(--text-3); margin: -2px 0 4px; }
     .item.item-else { opacity: .55; }
     .else-count { min-width: 44px; text-align: center; font-size: 15px; font-weight: 600; color: var(--text-2); }
+    /* Backup items whose main vendor is ordered today too (backupSectionHtml_):
+       a box per main vendor at the bottom of the list, each row with Order
+       here, or the count it has on another list today. */
+    .bk-sec { margin-top: 28px; border: 1px solid var(--warn-border); border-radius: var(--r-lg); overflow: hidden; }
+    .bk-sec-head { background: var(--warn-fill); padding: 12px 14px; border-bottom: 1px solid var(--warn-border); }
+    .bk-sec-title { font-size: 14px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--amber-dark); margin: 0; }
+    .bk-sec-help { font-size: 12.5px; line-height: 1.45; color: var(--warn-text); margin: 4px 0 0; }
+    .bk-sec-row { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-bottom: 0.5px solid var(--border); }
+    .bk-sec-row:last-child { border-bottom: none; }
+    .bk-here { flex-shrink: 0; min-height: 40px; background: var(--bg); border: 1px solid var(--teal-border); color: var(--teal-dark);
+      border-radius: var(--r-md); padding: 0 12px; font-size: 13px; font-weight: 600; }
+    .bk-here:active { background: var(--teal-light); }
+    .bk-sec-done { flex-shrink: 0; font-size: 12px; color: var(--text-2); text-align: right; line-height: 1.3; }
+    .bk-sec-done b { display: block; font-size: 15px; color: var(--text); }
 
     .stepper {
       display: flex;
@@ -1089,6 +1103,7 @@
     /* Quick edits (one-app Phase 3): today-only badges, the item sheet, the
        add-an-item picker. The sheets reuse .name-backdrop / .name-sheet. */
     .vend-badge.vb-today { color: var(--teal-dark); background: var(--teal-light); border: 0.5px solid var(--teal-border); }
+    .vend-badge.vb-backup { color: var(--amber-dark); background: var(--amber-light); border: 0.5px solid var(--warn-border); }
     .item-info.qe-tap { cursor: pointer; }
     .item-meta .qe-par-today { color: var(--teal-dark); font-weight: 600; }
     .qe-add-btn { display: block; width: 100%; margin-top: 14px; padding: 11px; border-radius: var(--r-md);
@@ -3691,6 +3706,12 @@ function parFlagCutoff_(today) {
       bkToggle:         { en: 'Other vendors for this item', es: 'Otros proveedores de este artículo' },
       bkMain:           { en: 'Main vendor:', es: 'Proveedor principal:' },
       bkBackups:        { en: 'Backups:', es: 'Respaldos:' },
+      bkSecTitle:       { en: 'Usually from {v} · {n}', es: 'Normalmente de {v} · {n}' },
+      bkSecHelp:        { en: "{v} is ordered today too. Tap Order here only for what {v} can't send: the item moves up into this list and is ordered from {here}.",
+                          es: '{v} también se pide hoy. Toca Pedir aquí solo para lo que {v} no pueda enviar: el artículo sube a esta lista y se pide a {here}.' },
+      bkOrderHere:      { en: 'Order here', es: 'Pedir aquí' },
+      bkOnList:         { en: "on {v}'s list", es: 'en la lista de {v}' },
+      bkTodayBadge:     { en: 'Backup today', es: 'Respaldo hoy' },
       elseCounted:      { en: "Counted on {v}'s list today", es: 'Contado hoy en la lista de {v}' },
       elseHelp:         { en: 'To count one here, clear its count on that list.', es: 'Para contarlo aquí, borra su conteo en esa lista.' },
       counted:          { en: 'counted', es: 'contados' },
@@ -3775,8 +3796,6 @@ function parFlagCutoff_(today) {
       qeAddHelp:        { en: "It's on this list for today's order only.", es: 'Queda en esta lista solo para el pedido de hoy.' },
       qeSearch:         { en: 'Search items', es: 'Buscar artículos' },
       qeNoMatches:      { en: 'No items to add.', es: 'No hay artículos para agregar.' },
-      qeBackupsHere:    { en: 'Backup items for this vendor', es: 'Artículos de respaldo de este proveedor' },
-      qeOtherItems:     { en: 'Other items', es: 'Otros artículos' },
       qeUsually:        { en: 'usually from', es: 'normalmente de' },
       qeShownHere:      { en: '{item} is on this list now. Counting it here orders it from {v}.', es: '{item} ya está en esta lista. Si lo cuentas aquí, se pide a {v}.' },
       qeConfirmToday:   { en: 'Use this par just for today?', es: '¿Usar este par solo por hoy?' },
@@ -6606,10 +6625,9 @@ function parFlagCutoff_(today) {
     });
   }
 
-  // Active items not on this vendor's list (today's adds included), A to Z,
-  // with a search box. This vendor's backup items, which its list hides
-  // (shownItems_), come first: picking one shows it here on this phone with
-  // nothing saved (bkKept_), so counting it here orders it from this vendor.
+  // Active items this vendor doesn't carry (not on its list, today's adds
+  // included), A to Z, with a search box. This vendor's backup items aren't
+  // here: they're on the count screen itself (backupSectionHtml_, 2026-12-02).
   function openAddItemSheet_() {
     const ctx = state.countContext;
     const cat = direct.catalog;
@@ -6620,12 +6638,6 @@ function parFlagCutoff_(today) {
       .map(r => String(r[1] || '').trim()));
     ctx.items.forEach(i => onList.add(i.id));
     const items = cat.items || {};
-    // Rows at the bottom (counted on another list today) are on screen already.
-    const split = listSplit_(ctx);
-    const shownIds = new Set(split.shown.map(i => i.id).concat(split.elsewhere.map(e => e.item.id)));
-    const backups = ctx.items.filter(i => !shownIds.has(i.id))
-      .map(i => ({ id: i.id, name: i.name, pack: i.pack, primary: i.primaryVendor, backup: true }))
-      .sort((a, b) => a.name.localeCompare(b.name));
     const cands = Object.keys(items)
       .filter(id => items[id].active === true && items[id].name && !onList.has(id))
       .map(id => ({ id: id, name: items[id].name, pack: items[id].pack, primary: items[id].primaryVendor }))
@@ -6636,24 +6648,16 @@ function parFlagCutoff_(today) {
       '<input class="name-input" id="qe-search" type="search" autocomplete="off" placeholder="' + escapeHtml(t('qeSearch')) + '">' +
       '<div class="qe-list" id="qe-list"></div>' +
       '<button class="cta-secondary" id="qe-cancel">' + escapeHtml(t('cancel')) + '</button>');
-    const pickHtml = c => '<button class="qe-pick" data-id="' + escapeHtml(c.id) + '"' + (c.backup ? ' data-backup="1"' : '') + '>' +
-      escapeHtml(c.name) + '<small>' +
-      escapeHtml([c.pack, c.backup && c.primary ? t('qeUsually') + ' ' + c.primary : c.primary].filter(Boolean).join(' · ')) +
-      '</small></button>';
+    const pickHtml = c => '<button class="qe-pick" data-id="' + escapeHtml(c.id) + '">' +
+      escapeHtml(c.name) + '<small>' + escapeHtml([c.pack, c.primary].filter(Boolean).join(' · ')) + '</small></button>';
     const paint = () => {
       const q = $('qe-search').value.trim().toLowerCase();
-      const match = c => !q || c.name.toLowerCase().indexOf(q) >= 0;
-      const b = backups.filter(match);
-      const o = cands.filter(match).slice(0, 200);
+      const o = cands.filter(c => !q || c.name.toLowerCase().indexOf(q) >= 0).slice(0, 200);
       const list = $('qe-list');
-      let html = '';
-      if (b.length) html += '<div class="qe-group">' + escapeHtml(t('qeBackupsHere')) + '</div>' + b.map(pickHtml).join('');
-      if (o.length) html += (b.length ? '<div class="qe-group">' + escapeHtml(t('qeOtherItems')) + '</div>' : '') + o.map(pickHtml).join('');
-      list.innerHTML = html || '<div class="qe-empty">' + escapeHtml(t('qeNoMatches')) + '</div>';
+      list.innerHTML = o.length ? o.map(pickHtml).join('') : '<div class="qe-empty">' + escapeHtml(t('qeNoMatches')) + '</div>';
       list.querySelectorAll('.qe-pick').forEach(btn => btn.addEventListener('click', async () => {
         const id = btn.getAttribute('data-id');
         closeQeSheet_();
-        if (btn.hasAttribute('data-backup')) { showBackupHere_(ctx, id); return; }
         if (!(await showConfirm({ title: t('qeConfirmAdd'), msg: items[id].name + ' → ' + ctx.vendor + '. ' + t('qeConfirmAddMsg'),
                                   confirmLabel: t('qeJustToday'), kind: 'warn', icon: 'plus' }))) return;
         runQuickEdit_('quickEdit', { kind: 'add_today', vendor: ctx.vendor, id: id });
@@ -6664,8 +6668,9 @@ function parFlagCutoff_(today) {
     paint();
   }
 
-  // A backup item brought back on this list (openAddItemSheet_): kept for the
-  // day (bkKept_), drawn, and put in view with the live-count highlight.
+  // A backup item brought up into this list (Order here, backupSectionHtml_):
+  // kept for the day on this phone (bkKept_), drawn, and put in view with the
+  // live-count highlight.
   function showBackupHere_(ctx, id) {
     bkKept_(ctx.vendor).add(id);
     if (state.countContext !== ctx || state.currentView !== 'count') return;
@@ -6729,29 +6734,39 @@ function parFlagCutoff_(today) {
   // row still shows when it was added to this list for today, has a count
   // here (nothing that will be ordered is hidden), or is kept on this phone
   // (bkKept_). Counting a backup here orders it from this vendor, as it
-  // always has (OrderMath.gs): only what the list shows changed.
+  // always has (OrderMath.gs): only what the list shows changed. The backups
+  // a list doesn't count today are in a section at its bottom with Order
+  // here (backupSectionHtml_, 2026-12-02), not in "Add an item".
   function shownItems_(ctx) {
     return listSplit_(ctx).shown;
   }
 
   // shown: the rows this list counts. elsewhere: [{ item, vendor, onHand }],
-  // the rows counted on another list today, in list order.
+  // the rows counted on another list today, in list order. backups:
+  // [{ item, home, other }], the rest (backups whose home list is ordered
+  // today too), other being { vendor, onHand } when another list ordered
+  // today has counted it. away: the ids of shown rows that are such backups,
+  // kept or counted here (their "Backup today" badge).
   function listSplit_(ctx) {
     const here = String(ctx.vendor || '').toLowerCase();
     const kept = bkKept_(ctx.vendor);
     const day = listDay_(ctx.vendor);
-    const shown = [], elsewhere = [];
+    const shown = [], elsewhere = [], backups = [], away = new Set();
     for (const it of ctx.items) {
       if (it.onHand !== null && it.onHand !== '' && it.onHand !== undefined) { shown.push(it); continue; }
       const home = homeList_(it);
       const belongs = it.todayOnly || kept.has(it.id) || home === null || home.toLowerCase() === here ||
         (day !== null && !day.ordered(home));
-      if (!belongs) continue;
+      if (!belongs) { backups.push({ item: it, home: home, other: day !== null ? day.countedOn.get(it.id) : undefined }); continue; }
       const other = day !== null ? day.countedOn.get(it.id) : undefined;
       if (other) elsewhere.push({ item: it, vendor: other.vendor, onHand: other.onHand });
       else shown.push(it);
     }
-    return { shown: shown, elsewhere: elsewhere };
+    for (const it of shown) {
+      const home = it.todayOnly ? null : homeList_(it);
+      if (home !== null && home.toLowerCase() !== here && (day === null || day.ordered(home))) away.add(it.id);
+    }
+    return { shown: shown, elsewhere: elsewhere, backups: backups, away: away };
   }
 
   // Today across the store's lists, for listSplit_: which vendors are ordered
@@ -6826,6 +6841,49 @@ function parFlagCutoff_(today) {
   // What the bottom section shows, to tell when a live refresh changed it.
   function elseSig_(elsewhere) {
     return elsewhere.map(e => e.item.id + '\u0002' + e.vendor + '\u0002' + e.onHand).join('\u0001');
+  }
+
+  // The backups this list doesn't count today (listSplit_'s backups: their
+  // main vendor is ordered today too), at the very bottom of the count screen,
+  // one box per main vendor in list order (Sebastian, 2026-12-02: in "Add an
+  // item" they were too easy to miss). Order here brings one up into the list
+  // for the day (showBackupHere_); one counted on another list today shows
+  // that count instead, so it's ordered once (R35).
+  function backupSectionHtml_(backups, vendor) {
+    if (!backups.length) return '';
+    const byHome = new Map();   // one box per main vendor, whatever its spelling on an item
+    for (const b of backups) {
+      const k = String(b.home).toLowerCase();
+      if (!byHome.has(k)) byHome.set(k, { home: b.home, rows: [] });
+      byHome.get(k).rows.push(b);
+    }
+    let html = '';
+    for (const { home, rows } of byHome.values()) {
+      html += '<div class="bk-sec">' +
+        '<div class="bk-sec-head">' +
+          '<p class="bk-sec-title">' + escapeHtml(t('bkSecTitle').replace('{v}', () => home).replace('{n}', String(rows.length))) + '</p>' +
+          '<p class="bk-sec-help">' + escapeHtml(t('bkSecHelp').replace(/\{v\}/g, () => home).replace('{here}', () => vendor)) + '</p>' +
+        '</div>';
+      for (const b of rows) {
+        html += '<div class="bk-sec-row" data-bk="' + escapeHtml(b.item.id) + '">' +
+          '<div class="item-info">' +
+            '<p class="item-name">' + escapeHtml(b.item.name) + '</p>' +
+            '<p class="item-meta">' + escapeHtml([b.item.pack, b.item.storageArea].filter(Boolean).join(' · ')) + '</p>' +
+          '</div>' +
+          (b.other
+            ? '<span class="bk-sec-done"><b>' + escapeHtml(fmtQty_(b.other.onHand)) + '</b>' +
+                escapeHtml(t('bkOnList').replace('{v}', () => b.other.vendor)) + '</span>'
+            : '<button type="button" class="bk-here" data-bk-here="' + escapeHtml(b.item.id) + '">' + escapeHtml(t('bkOrderHere')) + '</button>') +
+        '</div>';
+      }
+      html += '</div>';
+    }
+    return html;
+  }
+
+  // What the backup section shows, to tell when a live refresh changed it.
+  function bkSig_(backups) {
+    return backups.map(b => b.item.id + '\u0002' + (b.other ? b.other.vendor + '\u0002' + b.other.onHand : '')).join('\u0001');
   }
 
   // Each item's lists (the store's vendors whose count list has it), in the
@@ -6973,7 +7031,9 @@ function parFlagCutoff_(today) {
       const pillTxt = sug == null ? '—' : sug;
       const bkLine = backupLineFor_(it, ctx.vendor);
       const bkOpen = !!(bkLine && ctx.bkOpen && ctx.bkOpen.has(it.id));
+      const bkAway = split.away.has(it.id);
       const badge = (it.todayOnly ? ' <span class="vend-badge vb-today">' + escapeHtml(t('qeTodayOnly')) + '</span>' : '') +
+        (bkAway ? ' <span class="vend-badge vb-backup">' + escapeHtml(t('bkTodayBadge')) + '</span>' : '') +
         (bkLine ? '<button type="button" class="bk-toggle" aria-expanded="' + bkOpen + '" aria-label="' +
             escapeHtml(t('bkToggle')) + '"><i class="ti ti-chevron-down" aria-hidden="true"></i></button>' : '');
       // Quick edits (Supabase stores): the par shows in the meta line, and
@@ -6987,6 +7047,9 @@ function parFlagCutoff_(today) {
           : escapeHtml(t('qePar')) + ' ' + escapeHtml(fmtQty_(it.par));
         meta = (meta ? meta + ' &middot; ' : '') + parTxt;
       }
+      // A backup brought up from the section at the bottom, or counted here
+      // while its main vendor is ordered too: whose it usually is.
+      if (bkAway) meta = (meta ? meta + ' &middot; ' : '') + escapeHtml(t('qeUsually') + ' ' + homeList_(it));
       // Happy Supply (schema v16): what the warehouse can still send; Elpis
       // (v17): what's left of HEH's own stock there.
       const hsAv = hsHere ? hsAvailable_(it.id) : null;
@@ -7012,6 +7075,9 @@ function parFlagCutoff_(today) {
     // Counted on another list today: at the bottom, read-only (listSplit_).
     html += elsewhereHtml_(split.elsewhere);
     ctx._elseSig = elseSig_(split.elsewhere);
+    // This vendor's backups whose main vendor is ordered today too: Order here.
+    html += backupSectionHtml_(split.backups, ctx.vendor);
+    ctx._bkSig = bkSig_(split.backups);
 
     if (direct.mode === 'direct') {
       html += '<button class="qe-add-btn" id="qe-add-btn">' + escapeHtml(t('qeAddItem')) + '</button>';
@@ -7058,6 +7124,9 @@ function parFlagCutoff_(today) {
       el.addEventListener('click', () => openItemSheet_(el.closest('.item').getAttribute('data-id')));
     });
     if ($('qe-add-btn')) $('qe-add-btn').addEventListener('click', openAddItemSheet_);
+    view.querySelectorAll('.bk-here').forEach(btn => {
+      btn.addEventListener('click', () => showBackupHere_(ctx, btn.getAttribute('data-bk-here')));
+    });
     renderLiveBanner_();
 
     // Override day-picker wiring (chips only exist while override is on).
@@ -7292,10 +7361,12 @@ function parFlagCutoff_(today) {
     if (changed.length) paintProgress_();
     // A backup counted on another phone joins this list (shownItems_), and one
     // cleared there leaves it; an item counted on another list moves to the
-    // bottom, or back. Redraw when the list isn't what's drawn, unless
-    // someone is typing (the next tick tries again).
+    // bottom, or back; a backup in the section at the bottom counted on its
+    // main vendor's list loses its Order here. Redraw when the list isn't
+    // what's drawn, unless someone is typing (the next tick tries again).
     const split = listSplit_(ctx);
-    if (!focusedRow && (drawnItemIds_() !== ids(split.shown) || ctx._elseSig !== elseSig_(split.elsewhere))) { renderCount(); return; }
+    if (!focusedRow && (drawnItemIds_() !== ids(split.shown) || ctx._elseSig !== elseSig_(split.elsewhere) ||
+                        ctx._bkSig !== bkSig_(split.backups))) { renderCount(); return; }
     renderLiveBanner_();
   }
 
@@ -9139,7 +9210,7 @@ function parFlagCutoff_(today) {
   function renderSettings() {
     const view = $('view-settings');
     const initials = (state.location || 'L').split(' ').map(s => s[0]).join('').slice(0, 2).toUpperCase();
-    const versionStr = '0.36.0';
+    const versionStr = '0.37.0';
     const langLabel = state.lang === 'en' ? 'English' : 'Español';
 
     view.innerHTML =

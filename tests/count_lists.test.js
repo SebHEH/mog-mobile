@@ -28,6 +28,14 @@
 //   - the Today card's number (shownCountFor_) is the count screen's
 //   - the bottom section: one header per list, the count shown, no count box
 //   - Emergency Override: every vendor is ordered today
+//   - the backup section (2026-12-02): every row a list neither counts nor
+//     shows at the bottom is in it, under its main vendor, with Order here,
+//     or with the count it has on another list today instead; Order here
+//     keeps it on the list with a "Backup today" badge; a backup counted or
+//     kept here while its main vendor is ordered too has that badge, and no
+//     other row does (a main vendor's day off is unchanged); "Add an item"
+//     no longer offers this vendor's backups
+// The backup section and the badge came with app v0.37.0.
 // Each has a planted-defect control.
 //
 // Run bare: node tests/count_lists.test.js
@@ -58,13 +66,20 @@ function mulberry32(a) {
 // The real list code, lifted out with slices(), next to the real OrderMath.gs.
 // The page's module-level lets and its Map are plain globals here; this
 // phone's unsaved counts (loadDraft) come from ctx.drafts.
+const STRINGS = {
+  elseCounted: "Counted on {v}'s list today",
+  bkSecTitle: 'Usually from {v} · {n}',
+  bkSecHelp: "{v} is ordered today too. Tap Order here only for what {v} can't send: the item moves up into this list and is ordered from {here}.",
+  bkOnList: "on {v}'s list",
+  bkOrderHere: 'Order here'
+};
 function load(html) {
   const ctx = {
     direct: { catalog: null },
     itemListsCat_: null, itemListsMap_: null, bkKeptByList_: new Map(),
     drafts: new Map(),
     cycle: CYCLE,
-    t: k => (k === 'elseCounted' ? "Counted on {v}'s list today" : k),
+    t: k => (Object.prototype.hasOwnProperty.call(STRINGS, k) ? STRINGS[k] : k),
     escapeHtml: s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;')
   };
@@ -73,7 +88,8 @@ function load(html) {
   vm.createContext(ctx);
   vm.runInContext(SRC(ORDER_MATH), ctx, { filename: 'orderMath.js' });
   vm.runInContext(slices(html, ['shownItems_', 'listSplit_', 'listDay_', 'elsewhereHtml_', 'elseSig_', 'fmtQty_',
-                                'itemLists_', 'homeList_', 'bkKept_', 'backupLineFor_', 'shownCountFor_']), ctx);
+                                'itemLists_', 'homeList_', 'bkKept_', 'backupLineFor_', 'shownCountFor_',
+                                'backupSectionHtml_', 'bkSig_']), ctx);
   return ctx;
 }
 
@@ -193,6 +209,9 @@ function problems(html) {
   const bad = (what, detail) => { if (out.length < 6) out.push(what + (detail ? ' (' + detail + ')' : '')); };
   let ctx;
   try { ctx = load(html); } catch (e) { return ['the list code did not load: ' + e.message]; }
+  // "Add an item" is for items this vendor doesn't carry: its backups are on
+  // the count screen (backupSectionHtml_), never in the sheet (2026-12-02).
+  if (/showBackupHere_|data-backup|backups/.test(slices(html, ['openAddItemSheet_']))) bad('"Add an item" offers this vendor\'s backups again');
   // This phone holds the day (Supabase), or doesn't (Apps Script: no catalog).
   const use = (snap, withDay) => {
     ctx.direct = withDay ? { mode: 'direct', snap: snap, catalog: snap.catalog } : { mode: 'exec', catalog: null };
@@ -201,7 +220,7 @@ function problems(html) {
   const listFor = (snap, v) => {
     const items = ctx.vendorItemsFromSnapshot_(ctx.orderInputsFromSnapshot_(snap), v).items;
     const split = ctx.listSplit_({ vendor: v, items });
-    return { items, shown: split.shown, elsewhere: split.elsewhere };
+    return { items, shown: split.shown, elsewhere: split.elsewhere, backups: split.backups, away: split.away };
   };
 
   for (let seed = 1; seed <= STORES; seed++) {
@@ -212,10 +231,12 @@ function problems(html) {
     ctx.bkKeptByList_.clear();
     const seen = new Map();
     for (const v of bare.catalog.vendorList) {
-      const { items, shown, elsewhere } = listFor(bare, v);
+      const { items, shown, elsewhere, backups } = listFor(bare, v);
       for (const it of shown) seen.set(it.id, (seen.get(it.id) || []).concat(v));
       const want = idsOf(items.filter(it => same(homeOf(bare, it.id), v)));
       if (idsOf(shown) !== want) bad('a list shows the wrong items', 'seed ' + seed + ', ' + v + ': ' + idsOf(shown) + ' vs ' + want);
+      const wantBk = idsOf(items.filter(it => !same(homeOf(bare, it.id), v)));
+      if (idsOf(backups.map(b => b.item)) !== wantBk) bad('the backup section is not the rows the list hides', 'seed ' + seed + ', ' + v + ': ' + idsOf(backups.map(b => b.item)) + ' vs ' + wantBk);
       if (elsewhere.length) bad('a bottom section with nothing counted', 'seed ' + seed + ', ' + v);
       for (const it of items) {
         const main = bare.catalog.items[it.id].primaryVendor || '';
@@ -260,7 +281,7 @@ function problems(html) {
     const day = makeStore(seed, false, 0.4);
     for (const v of day.catalog.vendorList) {
       use(day, true);
-      const { items, shown, elsewhere } = listFor(day, v);
+      const { items, shown, elsewhere, backups, away } = listFor(day, v);
       const ids = new Set(shown.map(i => i.id));
       for (const c of day.counts) if (same(c.vendor, v) && !ids.has(c.id) && items.some(i => i.id === c.id)) bad('a counted row is hidden', 'seed ' + seed + ', ' + c.id + ' on ' + v);
       for (const e of elsewhere) if (ids.has(e.item.id)) bad('a row both on the list and at the bottom', 'seed ' + seed + ', ' + e.item.id + ' on ' + v);
@@ -268,11 +289,40 @@ function problems(html) {
       if (idsOf(shown) !== idsOf(want.shown)) bad('a list with counts shows the wrong items', 'seed ' + seed + ', ' + v + ': ' + idsOf(shown) + ' vs ' + idsOf(want.shown));
       if (elseOf(elsewhere) !== elseOf(want.elsewhere)) bad('the bottom section is wrong', 'seed ' + seed + ', ' + v + ': ' + elseOf(elsewhere) + ' vs ' + elseOf(want.elsewhere));
 
+      // The backup section: every other row, under its main vendor (another
+      // list, ordered today), with the count it has on another list today.
+      const elseIds = new Set(elsewhere.map(e => e.item.id));
+      const wantBk = items.filter(it => !ids.has(it.id) && !elseIds.has(it.id));
+      if (idsOf(backups.map(b => b.item)) !== idsOf(wantBk)) bad('the backup section is not every row the list hides', 'seed ' + seed + ', ' + v + ': ' + idsOf(backups.map(b => b.item)) + ' vs ' + idsOf(wantBk));
+      for (const b of backups) {
+        if (!same(b.home, homeOf(day, b.item.id)) || same(b.home, v) || !orderedToday(day, b.home))
+          bad('a backup in the section under the wrong main vendor', 'seed ' + seed + ', ' + b.item.id + ' on ' + v + ' under ' + b.home);
+        const o = countedOnOf(day, b.item.id, v);
+        const got = b.other ? b.other.vendor + '=' + b.other.onHand : '', wantO = o ? o.vendor + '=' + o.onHand : '';
+        if (!same(got, wantO)) bad('a backup in the section shows the wrong count from another list', 'seed ' + seed + ', ' + b.item.id + ' on ' + v + ': "' + got + '" vs "' + wantO + '"');
+      }
+      for (const it of shown) {
+        const home = it.todayOnly ? null : homeOf(day, it.id);
+        const should = home !== null && !same(home, v) && orderedToday(day, home);
+        if (away.has(it.id) !== should) bad(should ? 'a backup counted here has no Backup today badge' : 'a Backup today badge on a row that is not one', 'seed ' + seed + ', ' + it.id + ' on ' + v);
+      }
+      for (const id of away) if (!ids.has(id)) bad('a Backup today badge on a row the list does not count', 'seed ' + seed + ', ' + id + ' on ' + v);
+      // As drawn: one box per main vendor (any spelling), every row in one, a
+      // row counted on another list without Order here.
+      const sec = ctx.backupSectionHtml_(backups, v);
+      const homes = new Set(backups.map(b => String(b.home).toLowerCase()));
+      if ((sec.match(/class="bk-sec"/g) || []).length !== homes.size) bad('the backup section has the wrong number of boxes', 'seed ' + seed + ', ' + v + ': ' + (sec.match(/class="bk-sec"/g) || []).length + ' vs ' + homes.size);
+      if ((sec.match(/data-bk="/g) || []).length !== backups.length) bad('the backup section draws the wrong rows', 'seed ' + seed + ', ' + v);
+      if ((sec.match(/data-bk-here="/g) || []).length !== backups.filter(b => !b.other).length) bad('Order here on the wrong rows', 'seed ' + seed + ', ' + v);
+
       const onScreen = new Set([...ids, ...elsewhere.map(e => e.item.id)]);
       const hiddenFree = items.find(it => !onScreen.has(it.id) && !countedOnOf(day, it.id, v));
       if (hiddenFree) {
         ctx.bkKept_(v).add(hiddenFree.id);
         if (!ctx.shownItems_({ vendor: v, items }).some(i => i.id === hiddenFree.id)) bad('a kept row is hidden', 'seed ' + seed + ', ' + hiddenFree.id + ' on ' + v);
+        const sk = ctx.listSplit_({ vendor: v, items });
+        if (sk.backups.some(b => b.item.id === hiddenFree.id)) bad('a row brought up with Order here is still in the backup section', 'seed ' + seed + ', ' + hiddenFree.id + ' on ' + v);
+        if (!sk.away.has(hiddenFree.id)) bad('a row brought up with Order here has no Backup today badge', 'seed ' + seed + ', ' + hiddenFree.id + ' on ' + v);
         ctx.cycle = '2026-11-04';
         if (ctx.shownItems_({ vendor: v, items }).some(i => i.id === hiddenFree.id)) bad('a kept row carried to the next day', 'seed ' + seed + ', ' + hiddenFree.id + ' on ' + v);
         ctx.cycle = CYCLE;
@@ -342,6 +392,8 @@ function scenario(ctx, use, listFor) {
 
   let l = view('B&T');
   if (!has(l, 'BOK') || !has(l, 'SPR')) out.push("scenario: Chef Center's items missing on B&T when Chef Center isn't ordered today");
+  // A main vendor's day off is unchanged (Sebastian, 2026-12-02): no section, no badge.
+  if (l.backups.length || l.away.size) out.push("scenario: Chef Center off today, yet B&T has a backup section or a Backup today badge");
   if (!has(view('Capital'), 'BOK') || !has(view('Sysco'), 'BOK')) out.push('scenario: bok choy missing on another backup ordered today');
   if (has(view('Capital'), 'RICE')) out.push("scenario: rice on Capital while its main vendor, Sysco, is ordered today");
 
@@ -373,6 +425,23 @@ function scenario(ctx, use, listFor) {
   snap.counts = [{ vendor: 'Sysco', id: 'RICE', onHand: 5 }];
   l = view('Capital');
   if (has(l, 'RICE') || at(l, 'RICE')) out.push("scenario: rice counted on Sysco shows on Capital, a backup it doesn't need");
+  // ...except in Capital's backup section: Sysco's count instead of Order here.
+  let sec = ctx.backupSectionHtml_(l.backups, 'Capital');
+  if (!/data-bk="RICE"/.test(sec)) out.push('scenario: rice, counted on Sysco, missing from the backup section on Capital');
+  if (/data-bk-here="RICE"/.test(sec)) out.push('scenario: rice, counted on Sysco, still offers Order here on Capital');
+  if (sec.indexOf('on Sysco&#39;s list') < 0 || sec.indexOf('<b>5</b>') < 0) out.push("scenario: the backup section doesn't show Sysco's count of rice: " + sec.slice(0, 240));
+  const sigCounted = ctx.bkSig_(l.backups);
+  snap.counts = [];
+  l = view('Capital');
+  sec = ctx.backupSectionHtml_(l.backups, 'Capital');
+  if (!/data-bk-here="RICE"/.test(sec)) out.push('scenario: rice, counted nowhere, has no Order here on Capital');
+  if ((sec.match(/class="bk-sec"/g) || []).length !== 1 || sec.indexOf('Usually from Sysco · 1') < 0) out.push('scenario: the backup section header is wrong: ' + sec.slice(0, 240));
+  if (ctx.bkSig_(l.backups) === sigCounted) out.push('scenario: a count on the main list changed the backup section, its signature did not (no live redraw)');
+  ctx.bkKept_('Capital').add('RICE');   // Order here
+  l = view('Capital');
+  if (!has(l, 'RICE') || !l.away.has('RICE') || l.backups.some(b => b.item.id === 'RICE')) out.push('scenario: Order here did not bring rice up into Capital with its Backup today badge');
+  if (ctx.backupSectionHtml_(l.backups, 'Capital') !== '') out.push('scenario: an empty backup section draws something');
+  ctx.bkKeptByList_.clear();
   // A count on a vendor not ordered today moves nothing; nor does one left on
   // a list that doesn't have the item (Capital has no bean sprout).
   snap.counts = [{ vendor: 'Chef Center', id: 'BOK', onHand: 3 }, { vendor: 'Capital', id: 'SPR', onHand: 3 }];
@@ -405,7 +474,8 @@ const main = problems(html);
 if (main.length) { failed++; console.log('FAIL  ' + main.join('\n      ')); }
 else console.log('PASS  count lists on ' + STORES + ' stores: each item on one list, a main vendor off today shows on its backups, ' +
                  'whichever list counts it keeps it (the rest read-only at the bottom), drafts, kept rows for the day, the line naming ' +
-                 'the other vendors, Apps Script fallback, Today card = count screen, Emergency Override');
+                 'the other vendors, Apps Script fallback, Today card = count screen, Emergency Override, the backup section ' +
+                 '(Order here, the count from another list, one box per main vendor, the Backup today badge), "Add an item" without backups');
 
 const CONTROLS = [
   { name: 'a counted backup is hidden',
@@ -464,7 +534,34 @@ const CONTROLS = [
     replace: '    if (!lists) return null;' },
   { name: 'the Today card counts the hidden rows too',
     find: '      return shownItems_({ vendor: vendor, items: payload.items }).length;',
-    replace: '      return payload.items.length;' }
+    replace: '      return payload.items.length;' },
+  { name: 'the backup section drops its rows',
+    find: '      if (!belongs) { backups.push({ item: it, home: home, other: day !== null ? day.countedOn.get(it.id) : undefined }); continue; }',
+    replace: '      if (!belongs) continue;' },
+  { name: "the backup section ignores a count on the main vendor's list",
+    find: '      if (!belongs) { backups.push({ item: it, home: home, other: day !== null ? day.countedOn.get(it.id) : undefined }); continue; }',
+    replace: '      if (!belongs) { backups.push({ item: it, home: home, other: undefined }); continue; }' },
+  { name: 'Order here offered for a backup counted on another list',
+    find: '          (b.other\n',
+    replace: '          (false\n' },
+  { name: 'one backup box for every row',
+    find: '      const k = String(b.home).toLowerCase();',
+    replace: '      const k = b.item.id;' },
+  { name: 'a box for each spelling of a main vendor',
+    find: '      const k = String(b.home).toLowerCase();',
+    replace: '      const k = String(b.home);' },
+  { name: 'a Backup today badge on every row',
+    find: '      if (home !== null && home.toLowerCase() !== here && (day === null || day.ordered(home))) away.add(it.id);',
+    replace: '      away.add(it.id);' },
+  { name: "a Backup today badge on a main vendor's day off",
+    find: '      if (home !== null && home.toLowerCase() !== here && (day === null || day.ordered(home))) away.add(it.id);',
+    replace: '      if (home !== null && home.toLowerCase() !== here) away.add(it.id);' },
+  { name: 'a count on the main list never redraws the backup section',
+    find: "    return backups.map(b => b.item.id + '\\u0002' + (b.other ? b.other.vendor + '\\u0002' + b.other.onHand : '')).join('\\u0001');",
+    replace: "    return backups.map(b => b.item.id).join('\\u0001');" },
+  { name: '"Add an item" offers the backups again',
+    find: '  function openAddItemSheet_() {\n',
+    replace: '  function openAddItemSheet_() {\n    if (false) showBackupHere_();\n' }
 ];
 for (const c of CONTROLS) {
   let res;
