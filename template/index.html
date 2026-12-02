@@ -2399,7 +2399,21 @@
     QUEUE:     'save_queue'
   };
 
-  function todayStr_() { return new Date().toISOString().slice(0, 10); }
+  // The phone's own calendar day (its clock is the store's time), never the
+  // UTC date: toISOString's date is tomorrow from 7 PM Eastern (8 PM in
+  // summer), which hid the cutoff warning, treated tonight's cached list as
+  // stale and shifted History's Today / Yesterday (audit #48).
+  function localYmd_(d) {
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function todayStr_() { return localYmd_(new Date()); }
+  // n calendar days before today (not n × 24 hours: a daylight-saving day is
+  // 23 or 25 hours long).
+  function daysAgoStr_(n) {
+    const d = new Date();
+    d.setDate(d.getDate() - n);
+    return localYmd_(d);
+  }
 
   // ---------- Cache layer ----------
   // Every successful read-endpoint response gets written here with a
@@ -4202,7 +4216,7 @@
     if (!cutoffTime) return 'none';
     const APPROACH_MINUTES = 90;  // 1.5 hours — early enough to act
     const now   = new Date();
-    const today = now.toISOString().slice(0, 10);
+    const today = todayStr_();
     // If the dashboard is showing a different date than the device's
     // today, don't attempt urgency math — we'd be comparing apples to
     // oranges. (Happens if the cache is stale across a day rollover.)
@@ -4238,10 +4252,8 @@
   }
   function formatHistoryDate(dateStr) {
     if (!dateStr) return '';
-    const today = new Date();
-    const todayStr = today.toISOString().slice(0, 10);
-    const yesterday = new Date(today.getTime() - 86400000);
-    const yesterdayStr = yesterday.toISOString().slice(0, 10);
+    const todayStr = todayStr_();
+    const yesterdayStr = daysAgoStr_(1);
     if (dateStr === todayStr)     return t('today') + ' &middot; ' + shortDate(dateStr);
     if (dateStr === yesterdayStr) return (state.lang === 'en' ? 'Yesterday' : 'Ayer') + ' &middot; ' + shortDate(dateStr);
     return shortDate(dateStr);
@@ -5242,7 +5254,7 @@
       // mult (0 = no pick) marks the chosen chip and drives the note.
       state.countContext.emergencyOverride = !!data.emergencyOverride;
       state.countContext.overrideMult = Number(data.overrideMult) || 0;
-      const dateStr = (state.cache.dashboard && state.cache.dashboard.date) || new Date().toISOString().slice(0,10);
+      const dateStr = (state.cache.dashboard && state.cache.dashboard.date) || todayStr_();
       state.countContext.dateStr = dateStr;
 
       // Merge localStorage draft on top of server values (drafts win — that's
@@ -7417,10 +7429,9 @@
     const view = $('view-history');
     renderLoading(view);
     try {
-      const today = new Date();
       const data = await api('getInvoices', {
-        dateFrom: new Date(today.getTime() - 30 * 86400000).toISOString().slice(0, 10),
-        dateTo:   today.toISOString().slice(0, 10)
+        dateFrom: daysAgoStr_(30),
+        dateTo:   todayStr_()
       });
       state.cache.invoices = data;
       if (state.historyMode === 'invoices') renderInvoicesView_(data);
@@ -7485,11 +7496,9 @@
     }
     renderLoading(view);
     try {
-      const today    = new Date();
-      const fromDate = new Date(today.getTime() - 30 * 86400000);
       const data = await api('getHistoryDates', {
-        dateFrom: fromDate.toISOString().slice(0, 10),
-        dateTo:   today.toISOString().slice(0, 10)
+        dateFrom: daysAgoStr_(30),
+        dateTo:   todayStr_()
       });
       state.cache.historyDates = data;
       writeOfflineCache_(OFFLINE_SLOTS.HISTORY, data, { date: todayStr_() });
