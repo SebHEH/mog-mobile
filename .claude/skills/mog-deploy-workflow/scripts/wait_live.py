@@ -20,8 +20,11 @@ A path with {store} expands to every store in stores.json; --skip SLUG leaves on
 out (the fan-out after a canary: the canary's old file already has the marker, so
 without it the check refuses; 2026-11-15). --base REV checks
 "not in the old file" against REV instead of HEAD~1 (use it when the marker
-landed a few commits back). --timeout is in minutes (default 10). Exit 0 =
-live everywhere and gates passed; 1 = gates failed; 2 = timed out or refused.
+landed a few commits back). --timeout is in minutes for Pages (default 10);
+--ci-timeout is in minutes for the CI run once Pages is live (default 30:
+GitHub has queued a gates run 20 minutes after the push, 2026-12-02). Exit 0 =
+live everywhere and gates passed; 1 = gates failed; 2 = timed out or refused
+(a CI time-out says whether the run had started).
 
 Pure stdlib, Python 3.
 """
@@ -56,7 +59,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--marker', action='append', required=True, help='PATH=TEXT (PATH may contain {store})')
     ap.add_argument('--base', default='HEAD~1', help='the old build to check the marker is NOT in (default HEAD~1)')
-    ap.add_argument('--timeout', type=float, default=10, help='minutes (default 10)')
+    ap.add_argument('--timeout', type=float, default=10, help='minutes for Pages to serve the build (default 10)')
+    ap.add_argument('--ci-timeout', type=float, default=30,
+                    help='minutes for the CI gates run once Pages is live (default 30; GitHub can queue it late)')
     ap.add_argument('--skip', action='append', default=[],
                     help='a store {store} leaves out: the canary on a fan-out, whose old file already has the marker')
     a = ap.parse_args()
@@ -103,15 +108,23 @@ def main():
         sys.exit(2)
     print('PAGES LIVE: %d files serve the new build (try %d)' % (len(checks), tries))
 
-    while time.time() < deadline + 10 * 60:
+    ci_deadline = time.time() + a.ci_timeout * 60
+    last = None   # the run's status at the last look; None = no run yet
+    while time.time() < ci_deadline:
         runs = json.loads(fetch(RUNS + sha) or '{}').get('workflow_runs', [])
         gates = [r for r in runs if r.get('name') == 'gates']
-        if gates and gates[0].get('status') == 'completed':
-            ok = gates[0].get('conclusion') == 'success'
-            print('CI gates: %s  %s' % (gates[0].get('conclusion'), gates[0].get('html_url', '')))
-            sys.exit(0 if ok else 1)
+        if gates:
+            last = gates[0].get('status')
+            if last == 'completed':
+                ok = gates[0].get('conclusion') == 'success'
+                print('CI gates: %s  %s' % (gates[0].get('conclusion'), gates[0].get('html_url', '')))
+                sys.exit(0 if ok else 1)
         time.sleep(20)
-    print('TIMED OUT waiting for the gates run on %s' % sha[:7])
+    if last is None:
+        print('TIMED OUT: the gates run on %s has not started after %g minutes (GitHub queues it late '
+              'sometimes); Pages is live. Rerun with a longer --ci-timeout, or read %s%s' % (sha[:7], a.ci_timeout, RUNS, sha))
+    else:
+        print('TIMED OUT: the gates run on %s is still %s after %g minutes; Pages is live.' % (sha[:7], last, a.ci_timeout))
     sys.exit(2)
 
 

@@ -43,7 +43,7 @@ Read the change request and answer: **which layer?**
 python .claude/skills/mog-deploy-workflow/scripts/wait_live.py --marker "hq/warehouse.js=routesStopped" --marker "{store}/sw.js=CACHE_VERSION = 'v75'"
 ```
 
-Each `--marker` is `PATH=TEXT`; `{store}` expands to all 10 stores. It refuses a marker the previous commit already has (`--base REV` to compare further back), polls every file with a cache-busting query, then waits for the CI run named `gates` on HEAD. Exit 0 live and green, 1 gates failed, 2 timed out or refused.
+Each `--marker` is `PATH=TEXT`; `{store}` expands to all 10 stores. It refuses a marker the previous commit already has (`--base REV` to compare further back), polls every file with a cache-busting query, then waits for the CI run named `gates` on HEAD (`--ci-timeout`, default 30 minutes once Pages is live: GitHub has started a `gates` run 20 minutes after the push, 2026-12-02; a time-out says whether the run had started). Exit 0 live and green, 1 gates failed, 2 timed out or refused.
 
 ## Canary-first discipline (carry-forward from Sebastian's stated preference)
 
