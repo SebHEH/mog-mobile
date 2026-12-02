@@ -76,6 +76,18 @@ file is run once, in order. Re-running any of them must stay harmless.
   the call hung 10 minutes and ran nothing). Before running a schema file through the connector,
   `grep -nwi "delete\|truncate" supabase/schema_vN.sql`: a hit means the maintainer pastes that
   file in the SQL Editor (give the click-path), and only its smoke file goes through the connector.
+- **So a version meant for the connector can't redefine a function whose body says `delete`**
+  (`mog.editor_apply_ops`, `mog.recipients_write`, ...): reach the rule another way. Schema v32 put
+  #61's par and length rules in table checks on `mog.items`, which hold every writer, Manage's
+  included, without touching that function (2026-12-02).
+- **Before a version refuses or skips values the server used to take, query the live rows it
+  would touch.** v32's "skip items the store doesn't have" met 484 such rows; they were items taken
+  out of the catalog after they were counted, none newer than 11-25, so the rule was safe. Without
+  the query it could have dropped real counts (2026-12-02).
+- **A new refusal from a count save must be one the app's offline queue knows** (`isSaveRefusal_`
+  in `template/index.html`), or a queued save that meets it stops the drain and blocks every save
+  behind it on phones still running the older app. Skip such rows (answer `saved` lower) instead of
+  refusing, as v32 does for a day outside the window or an unknown item (2026-12-02).
 - **Throwaway stores are `zztestN`.** `rprfotest` (`is_test`) holds rprfo's REAL PIN: never sign in
   there by script (memory `reference_fake_supabase_preview`).
 - **The fake copies the SQL's link rules.** An area rename sent as delete plus insert loses its pick
