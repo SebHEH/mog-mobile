@@ -6,16 +6,24 @@ Resumable audit manifest (per `codebase-audit-method`). Each area records the co
 
 ---
 
-## Area manifest
+## Area manifest (since 2026-12-02)
 
-| Area | Files | last_swept | Verdict |
-|---|---|---|---|
-| Backend — core/order/reset/dashboard/recap | `Core.gs`, `ResetLog.gs`, `Dashboard.gs`, `MOGApi.gs`, `Recap.gs`, `Admin.gs` | `8a8de37` (2026-07-29) | Clean (#24 split boundary re-verified; #19 opened) |
-| Backend — vendor/items/pickpath/history/health | `Vendors.gs`, `Items.gs`, `PickPath.gs`, `History.gs`, `Health.gs` | `8a8de37` (2026-07-29) | Clean (H2 formula rewrite verified faithful) |
-| Web editor + modals | `Editor.gs`, `EditorShell.html`, `EditorHome.html`, all dual-host `*.html` | `8a8de37` (2026-07-29) | Clean (only 2 comment-pointer lines since `2874ff6`) |
-| PWA + deploy infra | `template/index.html`, `template/sw.js`, `build.py`, `deploy.py`, root `index.html`/`sw.js`, `stores.json` | `8a8de37` (2026-07-29) | Clean (zero diff since `2874ff6`) |
+Redrawn for the Supabase-only system (the Sheets retired 2026-11-20). Each audit's findings are in its own `docs/MOG_Audit_<date>.md`; the current one is [MOG_Audit_2026_12_02.md](MOG_Audit_2026_12_02.md). To see what changed in an area since its sweep: `git diff --stat <last_swept>..HEAD -- <files>`.
 
-Context: the codebase was deep-audited 2026-07-12 (11 commits) and again touched 2026-07-14 (8 commits). This sweep therefore concentrated on the 07-14 changes (Tier-3 formula→code, par-review overhaul, #19 RPC-shim, B1 fix/Health Check). The thin result set is expected.
+| # | Area | Files | last_swept | Verdict |
+|---|---|---|---|---|
+| 1 | Store app (PWA) | `template/index.html`, `template/sw.js`, `index.html`, `sw.js`, `manifest.json` | not yet | |
+| 2 | Supabase functions and tables | `supabase/schema*.sql`, `supabase/me_units.sql`, `supabase/backup_role.sql` (the night close's functions are area 3) | not yet | |
+| 3 | Nightly close and recap | `supabase/functions/close/` (not the generated `shared.mjs`), `supabase/night_schedule.sql`, `apps-script/OrderMath.gs`, `Concepts.gs`, `RecapEmail.gs`, `mail-relay/`, the SQL behind `mog.night_tick` / `mog.night_close` / `mog.close_cycle` | not yet | |
+| 4 | Manage pages | `template/editor/*`, `apps-script/EditorHome.html`, `apps-script/OrderHistory.html` and the includes `build.py` publishes with them | not yet | |
+| 5 | HQ and Happy Supply | `template/hq/*` | not yet | |
+| 6 | Build, deploy, CI and gates | `build.py`, `deploy.py`, `stores.json`, `.github/`, `tests/`, `supabase/tests/`, `.claude/skills/*/scripts/` | not yet | |
+| 7 | Retired Apps Script | the rest of `apps-script/` | not yet | |
+| 8 | Docs | `CLAUDE.md`, `ONBOARDING.md`, `README.md`, `MOG_ClaudeCodeTask_2026_10_30.md`, `docs/` (not `docs/archive/`) | not yet | |
+
+The manifest before 2026-12-02 (four Apps Script-era areas, last swept `8a8de37` on 2026-07-29) is superseded; the 2026-10-30 audit ([MOG_Audit_2026_10_30.md](MOG_Audit_2026_10_30.md), items #20 to #37, A11) never landed its rows here.
+
+Context (2026-07): the codebase was deep-audited 2026-07-12 (11 commits) and again touched 2026-07-14 (8 commits). This sweep therefore concentrated on the 07-14 changes (Tier-3 formula→code, par-review overhaul, #19 RPC-shim, B1 fix/Health Check). The thin result set is expected.
 
 **2026-07-22 re-sweep:** all 4 areas were CLEAN vs the 07-16 stamps (only docs/skill commits since `a08ca2b`), so this pass was (a) the mechanical scanner over the whole repo — every hit already in the recorded-NOT-findings list, zero shared-constant drift, i18n parity 12/12 PASS, CACHE v38 synced template + 8 dirs; (b) an adversarial re-verify of all 9 of the 07-16 fix commits (`f4e8c88`→`a08ca2b`) — all faithful, incl. the #13/#14 refactor (shared filter body identical to both originals; prebuilt par map matches the standalone read's `par>0` semantics) — which surfaced #17; and (c) the repo's first dedicated **visual-consistency sweep** (`appsscript-ui-consistency-audit` lenses) since 2026-06-22, covering the Sheet-modal layer, web-editor layer, and PWA → items A1–A6 below.
 
