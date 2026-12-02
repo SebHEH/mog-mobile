@@ -287,6 +287,24 @@ async function runSuite(srcOf) {
       if (r.fetches !== 3) fail('B outage', 'tried ' + r.fetches + ' times, want 3');
       same('B outage', 'pauses', waits, [1000, 2000]);
     });
+    // A relay that never answers (audit #40): given up after the limit, tried
+    // once, so the night run goes on to the next store. The test's own timer
+    // stops a mailer with no limit from hanging the gate.
+    await guard('B hung relay', async () => {
+      let calls = 0;
+      const never = () => { calls++; return new Promise(() => {}); };
+      const sent = core.relayMailer(never, TEST_URL, SECRET, wait, 50)
+        .send({ name: NAME, to: 'gm@example.com', subject: 'S', text: 'T', html: 'H', idempotencyKey: 'k3' });
+      let stop = null;
+      const res = await Promise.race([sent, new Promise(resolve => { stop = setTimeout(() => resolve('HUNG'), 2000); })]);
+      clearTimeout(stop);
+      if (res === 'HUNG') fail('B hung relay', 'the send was still waiting after 2 s (no time limit)');
+      else {
+        if (res.ok || !/^network: no answer/.test(res.error || '')) fail('B hung relay', JSON.stringify(res));
+        if (calls !== 1) fail('B hung relay', 'called ' + calls + ' times, want once');
+      }
+      if (core.RELAY_TIMEOUT_MS !== 20000) fail('B hung relay', 'RELAY_TIMEOUT_MS is ' + core.RELAY_TIMEOUT_MS + ', want 20000');
+    });
     await guard('B not the relay', async () => {
       const r = makeRelay(srcOf, stored);
       r.htmlPage = true;
@@ -391,7 +409,11 @@ const CONTROLS = [
   { name: 'the key never reaches the relay', file: CORE,
     find: "name: m.name || '', key: m.idempotencyKey || '' });", replace: "name: m.name || '', key: '' });" },
   { name: 'an outage is not tried again', file: CORE,
-    find: "          last = 'network: ' + message(e);\n          continue;", replace: "          last = 'network: ' + message(e);\n          break;" },
+    find: "          if (hung) break;\n          continue;", replace: "          if (hung) break;\n          break;" },
+  { name: 'a hung relay holds the night run (no time limit)', file: CORE,
+    find: "              reject(new Error('no answer in ' + Math.round(limitAfter / 1000) + ' s'));", replace: '' },
+  { name: 'a hung call is tried again at once', file: CORE,
+    find: "          if (hung) break;\n", replace: '' },
   { name: 'the recap goes out under no name', file: CORE,
     find: '      res = await mail.send({ name: RECAP_NAME, to: r.email,', replace: '      res = await mail.send({ to: r.email,' },
   { name: 'index.ts sends through Resend again', file: INDEX,

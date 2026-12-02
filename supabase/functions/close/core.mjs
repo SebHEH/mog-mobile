@@ -84,9 +84,17 @@ function message(e) {
 // follows. Anything that isn't the relay's JSON, and a send the relay
 // couldn't make, is tried again, 3 tries in all; a refusal (the secret, a bad
 // address) is the answer at once. The key makes a retry safe.
+// Each call is given up after `limitMs` (RELAY_TIMEOUT_MS; audit #40,
+// 2026-12-02): a hung Apps Script call used to hold the whole night run until
+// the Edge Function's wall clock killed it, so every later store's recap
+// waited for the next tick. The timer races the fetch, so a fetch that
+// ignores the abort can't hold it either. A call that hung isn't tried again
+// at once: the recap's own next try (15 minutes later) is.
 const RELAY_REFUSALS = /^(NOT_ALLOWED|BAD_JSON|BAD_TO|NO_SUBJECT|NO_BODY|TOO_LONG_)/;
-export function relayMailer(fetchFn, url, secret, wait) {
+export const RELAY_TIMEOUT_MS = 20000;
+export function relayMailer(fetchFn, url, secret, wait, limitMs) {
   const pause = wait || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const limitAfter = limitMs || RELAY_TIMEOUT_MS;
   return {
     async send(m) {
       if (!url || /FILL_ME_IN/.test(url)) return { ok: false, error: 'the mail relay address is not set' };
@@ -96,13 +104,29 @@ export function relayMailer(fetchFn, url, secret, wait) {
       let last = '';
       for (let attempt = 1; attempt <= 3; attempt++) {
         if (attempt > 1) await pause(1000 * (attempt - 1));
-        let status = 0, text = '';
+        let status = 0, text = '', hung = false;
         try {
-          const res = await fetchFn(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, redirect: 'follow' });
-          status = res.status;
-          text = await res.text();
+          const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+          let timer = null;
+          const limit = new Promise((_, reject) => {
+            timer = setTimeout(() => {
+              hung = true;
+              if (ctl) ctl.abort();
+              reject(new Error('no answer in ' + Math.round(limitAfter / 1000) + ' s'));
+            }, limitAfter);
+          });
+          limit.catch(() => {});   // handled by the races below
+          try {
+            const res = await Promise.race([fetchFn(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
+                                                           redirect: 'follow', signal: ctl ? ctl.signal : undefined }), limit]);
+            status = res.status;
+            text = await Promise.race([res.text(), limit]);
+          } finally {
+            clearTimeout(timer);
+          }
         } catch (e) {
           last = 'network: ' + message(e);
+          if (hung) break;
           continue;
         }
         let a = null;
