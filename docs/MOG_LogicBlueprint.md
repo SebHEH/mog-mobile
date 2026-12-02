@@ -1,6 +1,6 @@
 # MOG (Master Ordering Guide): Logic Blueprint
 
-`current_as_of: f0c7882 (2026-11-15) · covers: Layers 1 to 3, owner-verified via the blueprint questionnaire`
+`current_as_of: f055d64 (2026-12-02) · covers: Layers 1 to 3, owner-verified via the blueprint questionnaire`
 · maintained in `docs/MOG_LogicBlueprint.md`
 <!-- Regenerate the presentable HTML any time with:
      python C:/Users/sebcn/.claude/skills/project-logic-blueprint/scripts/render_blueprint_html.py docs/MOG_LogicBlueprint.md -->
@@ -438,6 +438,7 @@ naive rebuild silently loses.*
   - When the home list's vendor isn't ordered today (`vendorDayMultiplier_` is 0; under Emergency Override every vendor is ordered), the item lists on every backup list that is ordered today and carries it (app v0.32.0, owner 2026-11-10).
   - Once one of those lists saves a count for it (a saved count, or a draft on that phone), the other lists show it read-only at the bottom, "Counted on [vendor]'s list today", with that count. Clearing the count there brings it back. A count only moves it when that list still carries the item, so a stale count on a list it left moves nothing.
   - An item counted on a list, added for today only, or kept on a backup by hand always shows on that list.
+  - When the home list is ordered today too, each backup list ends with a section per main vendor ("Usually from Chef Center · 36") listing every item it backs up, each with Order here, or with the count it already has on another list today instead. Order here keeps the item on that list for the day (on that phone) with a "Backup today" badge; counting it there orders it from that vendor, and the main vendor's list then shows it read-only at the bottom. "Add an item" offers only items the vendor doesn't carry. *(Owner 2026-12-02: backups in "Add an item" were too easy to miss; the section picked over count boxes, which would let whichever list is counted first take the order, and over a banner that still hides them; the main vendor's day off left as it is. `backupSectionHtml_`, gate `count_lists`, app v0.37.0.)*
   - Not prevented: two phones counting it on two lists before either saves; both order it, and the second list moves it down within about 10 seconds.
   - Why: a backup is there to cover a day the main vendor doesn't deliver, and ordering the same item from two vendors on one day doubles it. *(Confirmed: owner 2026-11-10 picked read-only rows, the rule on every list including the main vendor's, and the wording; `template/index.html` `listSplit_` / `listDay_`, gate `count_lists`.)*
 
