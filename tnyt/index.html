@@ -3396,14 +3396,18 @@ function parFlagCutoff_(today) {
     writeOfflineCache_(OFFLINE_SLOTS.VENDOR + vendor, data, { date: dashDate });
   }
 
-  // Wipes every offline-system key in localStorage. Used by signOut
-  // and reset paths. Iterates by prefix because vendor caches are
-  // an open-ended set (one key per vendor name we've ever cached).
+  // Wipes this store's offline caches in localStorage (signOut). Iterates
+  // by prefix because vendor caches are an open-ended set (one key per
+  // vendor name we've ever cached). The save queue stays: counts saved
+  // offline and not yet sent are their only copy (the flush cleared the
+  // draft), and the next sign-in at this store sends them (audit #43,
+  // 2026-12-02; signOut warns first).
   function clearAllOfflineState_() {
     const prefix = 'mog_' + storeNs_() + '_';
+    const queue = nsKey_(OFFLINE_SLOTS.QUEUE);
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const k = localStorage.key(i);
-      if (k && k.indexOf(prefix) === 0) localStorage.removeItem(k);
+      if (k && k.indexOf(prefix) === 0 && k !== queue) localStorage.removeItem(k);
     }
   }
 
@@ -3968,6 +3972,9 @@ function parFlagCutoff_(today) {
       language:         { en: 'Language', es: 'Idioma' },
       version:          { en: 'Version', es: 'Versión' },
       signOut:          { en: 'Sign out', es: 'Cerrar sesión' },
+      signOutQueuedTitle: { en: 'Counts not sent yet', es: 'Conteos sin enviar' },
+      signOutQueuedMsg: { en: "{n} saved count(s) haven't reached the server yet (no signal). They stay on this phone and send at the next sign-in here.",
+                          es: '{n} conteo(s) guardado(s) aún no llegan al servidor (sin señal). Se quedan en este teléfono y se envían al volver a iniciar sesión aquí.' },
       offlineBanner:    { en: 'Offline — using last loaded data', es: 'Sin conexión — usando los últimos datos cargados' },
       offlineBannerStale: { en: ' unsynced changes from earlier', es: ' cambios sin sincronizar de antes' },
       offlineRetry:     { en: 'Offline. Try again when connected.', es: 'Sin conexión. Intenta cuando vuelva.' },
@@ -4889,6 +4896,16 @@ function parFlagCutoff_(today) {
     }
   }
 
+  // Settings' Sign out. Counts still waiting to reach Supabase stay on this
+  // phone for the next sign-in, and the KM is told first (audit #43).
+  async function onSignOutClick_() {
+    const waiting = readSaveQueue_().length;
+    if (waiting && !(await showConfirm({ title: t('signOutQueuedTitle'),
+                                         msg: t('signOutQueuedMsg').replace('{n}', String(waiting)),
+                                         confirmLabel: t('signOut'), kind: 'warn', icon: 'cloud-off' }))) return;
+    signOut();
+  }
+
   function signOut() {
     state.pin = '';
     state.location = '';
@@ -4900,6 +4917,16 @@ function parFlagCutoff_(today) {
     // silently sign the KM back in.
     try { sessionStorage.removeItem('mog_pin_session'); }
     catch (e) { /* non-fatal */ }
+    // The manager PIN and the Manage session go too: a reload (an app
+    // update reloads the PIN screen by itself) would otherwise reopen
+    // manager mode, and /editor/ Manage, with no PIN typed (audit #47).
+    try {
+      sessionStorage.removeItem('mog_master_pin');
+      sessionStorage.removeItem('mog_master_active');
+    } catch (e) { /* non-fatal */ }
+    state.isManagerMode = false;
+    localStorage.removeItem('mog_edit_token');
+    localStorage.removeItem('mog_edit_lang');
     localStorage.removeItem('mog_pin');
     localStorage.removeItem('mog_location');
     localStorage.removeItem('mog_loc_abbr');
@@ -5649,11 +5676,17 @@ function parFlagCutoff_(today) {
       // scroll position (below); other refreshes still wait for the top.
       if (reason !== 'tick' && userScrolledAway_()) return;
       if (!state.cache.dashboard) return; // got invalidated mid-fetch
-      // Different cycle date means a reset happened (e.g. via another
-      // device); we shouldn't paint yesterday's data over today's.
-      // The next loadToday triggered by reset detection elsewhere
-      // will sort this out. For now, drop.
-      if (data.date !== state.cache.dashboard.date) return;
+      // A new day: the nightly close ran since the cached list (an app left
+      // open overnight, resumed in the morning). Nothing else notices it
+      // since the phone reset went (v0.34.0), so take the new day here: the
+      // vendors' items are yesterday's too, and loadToday's fresh path does
+      // the rest (drafts and reviewed flags of the old day, the cache).
+      // Dropping it showed yesterday's vendors all morning (audit #44).
+      if (data.date !== state.cache.dashboard.date) {
+        state.cache.vendorItems = {};
+        await loadToday(data);
+        return;
+      }
       if (!dashboardsDiffer_(state.cache.dashboard, data) && liveSignature_() === state.lastLiveSig &&
           contactsSignature_() === state.lastContactsSig) {
         // No visual changes (counts, who's counting, contacts); just bump the
@@ -9210,7 +9243,7 @@ function parFlagCutoff_(today) {
   function renderSettings() {
     const view = $('view-settings');
     const initials = (state.location || 'L').split(' ').map(s => s[0]).join('').slice(0, 2).toUpperCase();
-    const versionStr = '0.37.0';
+    const versionStr = '0.38.0';
     const langLabel = state.lang === 'en' ? 'English' : 'Español';
 
     view.innerHTML =
@@ -9286,7 +9319,7 @@ function parFlagCutoff_(today) {
       try { directExpire_(); await directSnapshot_(); } catch (e) { /* offline: the list we have */ }
       openNamePicker_();
     });
-    $('signout-btn').addEventListener('click', signOut);
+    $('signout-btn').addEventListener('click', onSignOutClick_);
   }
 
   // ============================================================
