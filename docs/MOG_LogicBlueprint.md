@@ -1,6 +1,6 @@
 # MOG (Master Ordering Guide): Logic Blueprint
 
-`current_as_of: f055d64 (2026-12-02) · covers: Layers 1 to 3, owner-verified via the blueprint questionnaire`
+`current_as_of: 2e9d626 (2026-12-02) · covers: Layers 1 to 3, owner-verified via the blueprint questionnaire`
 · maintained in `docs/MOG_LogicBlueprint.md`
 <!-- Regenerate the presentable HTML any time with:
      python C:/Users/sebcn/.claude/skills/project-logic-blueprint/scripts/render_blueprint_html.py docs/MOG_LogicBlueprint.md -->
@@ -263,7 +263,8 @@ naive rebuild silently loses.*
   ordered, instead of reporting them synced. Since app v0.35.0 (2026-11-15) the queue goes only to
   Supabase: there is no Apps Script path, and a drain that starts before sign-in sends no PIN (an
   empty one would count against the store's lockout); it keeps its entries and runs again once signed
-  in.
+  in. Signing out keeps the queue on that phone (the app asks first when counts are waiting), and the
+  next sign-in there sends it; until app v0.38.0 (2026-12-02, audit #43) sign-out deleted it.
   *(Confirmed: the queue's `cycleDate` + `mog_save_counts`' `stale` answer, the drain's late warning
   and `dbSaveOnHand_` (2026-10-20); `drainSaveQueue_` awaited by `runStaleReset_`; owner-confirmed
   hard requirement.)*
