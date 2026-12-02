@@ -3301,7 +3301,21 @@ function parFlagCutoff_(today) {
     QUEUE:     'save_queue'
   };
 
-  function todayStr_() { return new Date().toISOString().slice(0, 10); }
+  // The phone's own calendar day (its clock is the store's time), never the
+  // UTC date: toISOString's date is tomorrow from 7 PM Eastern (8 PM in
+  // summer), which hid the cutoff warning, treated tonight's cached list as
+  // stale and shifted History's Today / Yesterday (audit #48).
+  function localYmd_(d) {
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function todayStr_() { return localYmd_(new Date()); }
+  // n calendar days before today (not n × 24 hours: a daylight-saving day is
+  // 23 or 25 hours long).
+  function daysAgoStr_(n) {
+    const d = new Date();
+    d.setDate(d.getDate() - n);
+    return localYmd_(d);
+  }
 
   // ---------- Cache layer ----------
   // Every successful read-endpoint response gets written here with a
@@ -3448,7 +3462,9 @@ function parFlagCutoff_(today) {
     refreshBanner_();
     // A reconnection event is the canonical trigger for draining
     // any queued saves. drainSaveQueue_ is a no-op if the queue is
-    // empty, so calling it here is safe and idempotent.
+    // empty, so calling it here is safe and idempotent. A refused save
+    // gets another try here too (audit #46).
+    retryRefusedSaves_();
     drainSaveQueue_();
   }
 
@@ -3457,6 +3473,7 @@ function parFlagCutoff_(today) {
     if (!el) return;
     const queue = readSaveQueue_();
     const hasStale = queue.some(q => (Date.now() - (q.queuedAt || 0)) > 24 * 3600 * 1000);
+    const refused = queue.filter(q => q.failed);
     const en = document.getElementById('offline-banner-text-en');
     const es = document.getElementById('offline-banner-text-es');
 
@@ -3472,6 +3489,16 @@ function parFlagCutoff_(today) {
           en.textContent = T.msg.offlineBanner ? T.msg.offlineBanner.en : 'Offline — using last loaded data';
           es.textContent = T.msg.offlineBanner ? T.msg.offlineBanner.es : 'Sin conexión — usando los últimos datos cargados';
         }
+      }
+    } else if (refused.length) {
+      // Online, but the server refused a queued list (audit #46): it stays
+      // on this phone, tried again at the next app start, and the strip
+      // says which.
+      el.classList.add('show', 'stale');
+      if (en && es) {
+        const names = refused.map(q => q.vendor).filter((v, i, a) => a.indexOf(v) === i).join(', ');
+        en.textContent = refused.length + T.msg.refusedBanner.en + names;
+        es.textContent = refused.length + T.msg.refusedBanner.es + names;
       }
     } else if (hasStale) {
       // Online but with stale queue entries — keep the strip visible
@@ -3529,6 +3556,11 @@ function parFlagCutoff_(today) {
       for (const it of items) merged[it.id] = it.onHand;  // later wins
       queue[existingIdx].items = Object.keys(merged).map(id => ({ id: id, onHand: merged[id] }));
       queue[existingIdx].queuedAt = Date.now();
+      // rev: a drain sending this entry right now sees it changed and sends
+      // it again instead of dropping the newer counts (audit #45). A merged
+      // entry is tried again even if it was refused before.
+      queue[existingIdx].rev = (queue[existingIdx].rev || 0) + 1;
+      delete queue[existingIdx].failed;
     } else {
       queue.push({
         id: 'save_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
@@ -3551,20 +3583,62 @@ function parFlagCutoff_(today) {
     drainPromise_ = drainSaveQueueRun_().finally(() => { drainPromise_ = null; });
     return drainPromise_;
   }
-  async function drainSaveQueueRun_() {
+  // The queue's entries still to send: a refused one waits aside (audit #46).
+  function pendingSaves_() {
+    return readSaveQueue_().filter(e => !e.failed);
+  }
+
+  // The server's own refusals of a save's content (mog_save_counts2): sending
+  // the same entry again can only get the same answer, so it is set aside
+  // instead of blocking every save behind it (audit #46). Anything else (no
+  // signal, not signed in, an expired session, a garbled answer) stops the
+  // drain and keeps the entry for the next try.
+  function isSaveRefusal_(msg) {
+    return /^(Vendor is required|Cycle date is required|items must be an array|Too many items in one save)/.test(String(msg || ''));
+  }
+
+  // A refused entry is tried again when the app opens and when the signal
+  // comes back (the queue's normal retry points).
+  function retryRefusedSaves_() {
     const queue = readSaveQueue_();
-    if (!queue.length) return;
+    if (!queue.some(e => e.failed)) return;
+    queue.forEach(e => { delete e.failed; });
+    writeSaveQueue_(queue);
+  }
+
+  // A direct save of these items went through: a refused entry's older
+  // values for them must never be sent over them later.
+  function dropRefusedItems_(vendor, cycle, items) {
+    const ids = {};
+    items.forEach(it => { ids[it.id] = true; });
+    let changed = false;
+    const kept = readSaveQueue_().filter(e => {
+      if (!e.failed || e.vendor !== vendor || (e.cycleDate || null) !== (cycle || null)) return true;
+      const rest = e.items.filter(it => !ids[it.id]);
+      if (rest.length === e.items.length) return true;
+      changed = true;
+      e.items = rest;
+      return rest.length > 0;
+    });
+    if (changed) { writeSaveQueue_(kept); refreshBanner_(); }
+  }
+
+  // One pass over the queue, oldest first. Answers { drained, stopped,
+  // error }: stopped 'network' (no signal), 'error' (another failure; the
+  // entry is kept) or null (everything sendable was sent).
+  async function drainSaveQueueRun_() {
+    if (!pendingSaves_().length) return { drained: 0, stopped: null, error: null };
     let drained = 0;
+    let stopped = null, stopErr = null;
     let toastShown = false;
     const late = [];   // "Sysco (10/19)": saved into a day whose order had already closed
+    const refused = [];
     try {
-      // Snapshot the queue length up front; entries we successfully
-      // flush are removed from the on-disk queue one at a time so a
-      // mid-drain failure leaves a consistent persisted state.
+      // Entries we successfully flush are removed from the on-disk queue one
+      // at a time, so a mid-drain failure leaves a consistent persisted state.
       while (true) {
-        const current = readSaveQueue_();
-        if (!current.length) break;
-        const entry = current[0];
+        const entry = pendingSaves_()[0];
+        if (!entry) break;
         if (!toastShown) {
           showToast(t('syncing'), 'success');
           toastShown = true;
@@ -3575,24 +3649,35 @@ function parFlagCutoff_(today) {
             const day = String(entry.cycleDate || '');
             late.push(entry.vendor + (day.length === 10 ? ' (' + day.slice(5).replace('-', '/') + ')' : ''));
           }
-          // Success — remove this entry and continue
-          const after = readSaveQueue_().filter(e => e.id !== entry.id);
+          // Sent: remove it, unless counts were merged into it while it was
+          // on its way (its rev moved). Then it stays and goes again, so the
+          // newer counts land last (audit #45).
+          const after = readSaveQueue_().filter(e => !(e.id === entry.id && (e.rev || 0) === (entry.rev || 0)));
           writeSaveQueue_(after);
           drained++;
         } catch (err) {
-          // Failure mid-drain. If it's a network error, stop and
-          // try again on the next online event. If it's a server
-          // error (e.g. permission denied, vendor renamed) keep
-          // the entry — surfacing it requires a UI path we don't
-          // have yet; the next drain attempt will hit the same
-          // error and we can decide later. For now: stop.
+          const msg = String((err && err.message) || err || '');
+          if (!isNetworkError_(err) && isSaveRefusal_(msg)) {
+            // Set aside, keep going with the rest (audit #46).
+            const q = readSaveQueue_();
+            const mine = q.find(e => e.id === entry.id);
+            if (mine) { mine.failed = { error: msg.slice(0, 200), at: Date.now() }; writeSaveQueue_(q); }
+            if (refused.indexOf(entry.vendor) < 0) refused.push(entry.vendor);
+            continue;
+          }
+          // No signal, or a failure that isn't this entry's: stop and keep
+          // it; the next online event, sign-in or app start tries again.
           console.warn('[offline] drain stopped at', entry.vendor, err);
+          stopped = isNetworkError_(err) ? 'network' : 'error';
+          stopErr = err;
           break;
         }
       }
     } finally {
       refreshBanner_();
-      if (late.length) {
+      if (refused.length) {
+        showToast(t('syncRefused') + refused.join(', '), 'error', 9000);
+      } else if (late.length) {
         // Counts that missed their order: say so instead of "synced".
         showToast(t('syncedLate') + late.join(', '), 'error', 9000);
       } else if (drained > 0) {
@@ -3612,6 +3697,31 @@ function parFlagCutoff_(today) {
         // the drained vendor; force-refresh happens lazily.
       }
     }
+    return { drained: drained, stopped: stopped, error: stopErr };
+  }
+
+  // A save made while counts saved offline are still queued (or being sent)
+  // goes into the queue behind them instead of straight to Supabase, so the
+  // server gets them in the order they were made: an older queued count can
+  // no longer land after a newer one and overwrite it (audit #45). Answers
+  // true when it's still queued (no signal: "saved offline"), false when it
+  // went through; a refusal, or a failure that stopped the queue, throws like
+  // a direct save.
+  async function saveBehindQueue_(vendor, items) {
+    const cycle = directCycleDate_();
+    enqueueSave_(vendor, items);
+    const mine = () => readSaveQueue_().find(e => e.vendor === vendor && (e.cycleDate || null) === cycle);
+    // Twice at most: a drain that was just finishing when this joined it
+    // never saw the new entry.
+    for (let pass = 0; pass < 2; pass++) {
+      const res = (await drainSaveQueue_()) || {};
+      const left = mine();
+      if (!left) return false;
+      if (left.failed) throw new Error(left.failed.error || 'Refused');
+      if (res.stopped === 'network') return true;
+      if (res.stopped === 'error') throw res.error || new Error('Save failed');
+    }
+    return true;
   }
 
   // Draft counts per vendor for crash safety. Keyed by vendor + date.
@@ -3981,7 +4091,9 @@ function parFlagCutoff_(today) {
       savedOffline:     { en: 'Saved offline — will sync when back online', es: 'Guardado sin conexión — se sincronizará al volver' },
       syncing:          { en: 'Syncing offline changes…', es: 'Sincronizando cambios…' },
       synced:           { en: 'Offline changes synced', es: 'Cambios sincronizados' },
-      syncedLate:       { en: 'These offline counts arrived after their day’s order closed, so they weren’t ordered: ', es: 'Estos conteos sin conexión llegaron después del cierre de su pedido, así que no se pidieron: ' }
+      syncedLate:       { en: 'These offline counts arrived after their day’s order closed, so they weren’t ordered: ', es: 'Estos conteos sin conexión llegaron después del cierre de su pedido, así que no se pidieron: ' },
+      syncRefused:      { en: 'The server refused these saved counts; they stay on this phone and are tried again when the app opens: ', es: 'El servidor rechazó estos conteos guardados; se quedan en este teléfono y se vuelven a intentar al abrir la app: ' },
+      refusedBanner:    { en: ' saved count list(s) refused: ', es: ' lista(s) de conteo rechazada(s): ' }
     }
   };
   const t = (key) => (T.msg[key] && T.msg[key][state.lang]) || key;
@@ -4579,7 +4691,7 @@ function parFlagCutoff_(today) {
     }
     // Any answer means we're online; drain queued saves.
     if (offlineState) setOnline_();
-    else if (readSaveQueue_().length) drainSaveQueue_();
+    else if (pendingSaves_().length) drainSaveQueue_();
     // Through JSON, exactly as /exec delivers it: a NaN par arrives as null,
     // and the screens' edits to the answer can't reach the snapshot.
     return JSON.parse(JSON.stringify(data));
@@ -5006,7 +5118,7 @@ function parFlagCutoff_(today) {
     if (!cutoffTime) return 'none';
     const APPROACH_MINUTES = 90;  // 1.5 hours — early enough to act
     const now   = new Date();
-    const today = now.toISOString().slice(0, 10);
+    const today = todayStr_();
     // If the dashboard is showing a different date than the device's
     // today, don't attempt urgency math — we'd be comparing apples to
     // oranges. (Happens if the cache is stale across a day rollover.)
@@ -5042,10 +5154,8 @@ function parFlagCutoff_(today) {
   }
   function formatHistoryDate(dateStr) {
     if (!dateStr) return '';
-    const today = new Date();
-    const todayStr = today.toISOString().slice(0, 10);
-    const yesterday = new Date(today.getTime() - 86400000);
-    const yesterdayStr = yesterday.toISOString().slice(0, 10);
+    const todayStr = todayStr_();
+    const yesterdayStr = daysAgoStr_(1);
     if (dateStr === todayStr)     return t('today') + ' &middot; ' + shortDate(dateStr);
     if (dateStr === yesterdayStr) return (state.lang === 'en' ? 'Yesterday' : 'Ayer') + ' &middot; ' + shortDate(dateStr);
     return shortDate(dateStr);
@@ -6046,7 +6156,7 @@ function parFlagCutoff_(today) {
       // mult (0 = no pick) marks the chosen chip and drives the note.
       state.countContext.emergencyOverride = !!data.emergencyOverride;
       state.countContext.overrideMult = Number(data.overrideMult) || 0;
-      const dateStr = (state.cache.dashboard && state.cache.dashboard.date) || new Date().toISOString().slice(0,10);
+      const dateStr = (state.cache.dashboard && state.cache.dashboard.date) || todayStr_();
       state.countContext.dateStr = dateStr;
 
       // Merge localStorage draft on top of server values (drafts win — that's
@@ -7444,15 +7554,28 @@ function parFlagCutoff_(today) {
     try {
       if (dirtyIds.length) {
         const items = dirtyIds.map(id => ({ id: id, onHand: sent[id] }));
-        try {
-          await api('saveOnHand', { vendor: ctx.vendor, items: items });
-        } catch (saveErr) {
-          // Network failure: queue the save, patch local caches so
-          // the UI reflects the saved state, and treat as success
-          // from the caller's perspective. Server errors fall
-          // through to the outer catch and surface to the user.
-          if (!isNetworkError_(saveErr)) throw saveErr;
-          enqueueSave_(ctx.vendor, items);
+        let queuedOffline = false;
+        if (pendingSaves_().length || drainPromise_) {
+          // Counts saved offline are still waiting: this one goes behind
+          // them (audit #45).
+          queuedOffline = await saveBehindQueue_(ctx.vendor, items);
+        } else {
+          try {
+            await api('saveOnHand', { vendor: ctx.vendor, items: items });
+            // Newer than any refused entry for these items: those values must
+            // never be sent over these later (audit #45, #46).
+            dropRefusedItems_(ctx.vendor, directCycleDate_(), items);
+          } catch (saveErr) {
+            // Network failure: queue the save, patch local caches so
+            // the UI reflects the saved state, and treat as success
+            // from the caller's perspective. Server errors fall
+            // through to the outer catch and surface to the user.
+            if (!isNetworkError_(saveErr)) throw saveErr;
+            enqueueSave_(ctx.vendor, items);
+            queuedOffline = true;
+          }
+        }
+        if (queuedOffline) {
           // Patch the vendor's localStorage cache so reopening the
           // vendor (even after a full app close) shows the saved
           // counts. The in-memory cache slot is dropped below
@@ -8208,10 +8331,9 @@ function parFlagCutoff_(today) {
     const view = $('view-history');
     renderLoading(view);
     try {
-      const today = new Date();
       const data = await api('getInvoices', {
-        dateFrom: new Date(today.getTime() - 30 * 86400000).toISOString().slice(0, 10),
-        dateTo:   today.toISOString().slice(0, 10)
+        dateFrom: daysAgoStr_(30),
+        dateTo:   todayStr_()
       });
       state.cache.invoices = data;
       if (state.historyMode === 'invoices') renderInvoicesView_(data);
@@ -8276,11 +8398,9 @@ function parFlagCutoff_(today) {
     }
     renderLoading(view);
     try {
-      const today    = new Date();
-      const fromDate = new Date(today.getTime() - 30 * 86400000);
       const data = await api('getHistoryDates', {
-        dateFrom: fromDate.toISOString().slice(0, 10),
-        dateTo:   today.toISOString().slice(0, 10)
+        dateFrom: daysAgoStr_(30),
+        dateTo:   todayStr_()
       });
       state.cache.historyDates = data;
       writeOfflineCache_(OFFLINE_SLOTS.HISTORY, data, { date: todayStr_() });
@@ -9243,7 +9363,7 @@ function parFlagCutoff_(today) {
   function renderSettings() {
     const view = $('view-settings');
     const initials = (state.location || 'L').split(' ').map(s => s[0]).join('').slice(0, 2).toUpperCase();
-    const versionStr = '0.38.0';
+    const versionStr = '0.39.0';
     const langLabel = state.lang === 'en' ? 'English' : 'Español';
 
     view.innerHTML =
@@ -10250,7 +10370,9 @@ function parFlagCutoff_(today) {
   // If there's already a queue from a previous session, show the
   // stale-queue variant of the banner regardless of online state.
   refreshBanner_();
-  // And if we're online and have queued saves on boot, drain.
+  // And if we're online and have queued saves on boot, drain (a refused
+  // save gets another try at each app start, audit #46).
+  retryRefusedSaves_();
   if (navigator.onLine !== false && readSaveQueue_().length) drainSaveQueue_();
 
   // Register the service worker for offline page loads. Scope is the
