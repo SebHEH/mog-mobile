@@ -30,6 +30,8 @@ const LOCAL_FAIL = {
   'smoke_v4.sql': 'PGlite has no ICU: und-x-icu is faked as "C", so the vendor sort differs'
 };
 // Single rows PGlite can't pass, by check name; the rest of the file must.
+const V30_SYNC_CLOSED = 'schema_v30 closes the retired mog_sync_* functions to the public key on purpose (audit #57); ' +
+  'this row checked one of them was open (it passed against its own version); smoke_v30 checks they are closed';
 const LOCAL_FAIL_ROWS = {
   'smoke_v7.sql': {
     why: 'in PGlite the check doesn\'t see what prepare_test_store wrote in that same statement (the call itself answers "phones on"); both passed in the SQL Editor',
@@ -44,7 +46,15 @@ const LOCAL_FAIL_ROWS = {
     rows: ['mog_sync_set_recap_sent: a cycle is required', 'night_close: the Daily summary already went out: logged, no recap owed',
            'the flag set by Apps Script settles an owed recap: nothing to claim', 'claim: the flag already names the owed cycle: nothing claimed, settled',
            'mog_sync_night: close_direct and the flag, no stamp yet']
-  }]
+  }, {
+    why: V30_SYNC_CLOSED,
+    rows: ['anon: mog.night_close, night_plan and night_recap_claim are closed; the two sync calls open']
+  }],
+  'smoke_v3.sql':  { why: V30_SYNC_CLOSED, rows: ['privileges: public key can call the new entry point'] },
+  'smoke_v8.sql':  { why: V30_SYNC_CLOSED, rows: ['privileges: the public key can call the switch (it needs the sync key)'] },
+  'smoke_v17.sql': { why: V30_SYNC_CLOSED, rows: ['privileges: the public key can call HQ\'s Mark received and the close'] },
+  'smoke_v26.sql': { why: V30_SYNC_CLOSED, rows: ['anon: mog_hq_stores open; the rules, the manager PIN table and the trigger closed'] },
+  'smoke_v27.sql': { why: V30_SYNC_CLOSED, rows: ['anon: both stay open (the Sheets call them with the public key); mog.close_cycle stays closed'] }
 };
 
 const num = f => (f === 'schema.sql' ? 1 : Number((/^schema_v(\d+)\.sql$/.exec(f) || [])[1]));

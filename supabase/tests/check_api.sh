@@ -33,24 +33,24 @@ check "speedtest table: dropped"                  404 ''   "$URL/rest/v1/speedte
 check "login: unknown store refused"              200 'Unknown store'   -X POST "${J[@]}" -d '{"p_slug":"nosuchstore","p_pin":"0"}' "$(rpc mog_login)"
 check "snapshot: bad token refused"               200 'SESSION_EXPIRED' -X POST "${J[@]}" -d '{"p_token":"bogus"}' "$(rpc mog_snapshot)"
 check "save: bad token refused"                   200 'SESSION_EXPIRED' -X POST "${J[@]}" -d '{"p_token":"bogus","p_cycle_date":"2026-10-15","p_vendor":"V","p_items":[]}' "$(rpc mog_save_counts)"
-check "sync: bad key refused"                     200 'BAD_SYNC_KEY'    -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus"}' "$(rpc mog_sync_get_cycle)"
-check "sync: bad key can't push a catalog"        200 'BAD_SYNC_KEY'    -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_version":1,"p_payload":{}}' "$(rpc mog_sync_push_catalog)"
+check "sync: bad key refused"                     401 '42501'          -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus"}' "$(rpc mog_sync_get_cycle)"
+check "sync: bad key can't push a catalog"        401 '42501'          -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_version":1,"p_payload":{}}' "$(rpc mog_sync_push_catalog)"
 # schema v2
 check "v2 order_log table: not reachable"         404 ''   "$URL/rest/v1/order_log"
-check "v2 sync: bad key can't read a snapshot"    200 'BAD_SYNC_KEY'    -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus"}' "$(rpc mog_sync_get_snapshot)"
-check "v2 sync: bad key can't close a cycle"      200 'BAD_SYNC_KEY'    -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_closing":"2026-10-15","p_new_cycle":"2026-10-16","p_new_dow":"Fri","p_rows":[],"p_todays_log":[]}' "$(rpc mog_sync_close_cycle)"
-check "v2 sync: bad key can't read the order log" 200 'BAD_SYNC_KEY'    -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_date":"2026-10-15"}' "$(rpc mog_sync_get_log)"
-check "v2 sync: bad key can't set the override"   200 'BAD_SYNC_KEY'    -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_on":true}' "$(rpc mog_sync_set_override)"
+check "v2 sync: bad key can't read a snapshot"    401 '42501'          -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus"}' "$(rpc mog_sync_get_snapshot)"
+check "v2 sync: bad key can't close a cycle"      401 '42501'          -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_closing":"2026-10-15","p_new_cycle":"2026-10-16","p_new_dow":"Fri","p_rows":[],"p_todays_log":[]}' "$(rpc mog_sync_close_cycle)"
+check "v2 sync: bad key can't read the order log" 401 '42501'          -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_date":"2026-10-15"}' "$(rpc mog_sync_get_log)"
+check "v2 sync: bad key can't set the override"   401 '42501'          -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_on":true}' "$(rpc mog_sync_set_override)"
 
 # schema v3
-check "v3 sync: bad key can't set phone_direct"   200 'BAD_SYNC_KEY'    -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_on":true}' "$(rpc mog_sync_set_phone_direct)"
+check "v3 sync: bad key can't set phone_direct"   401 '42501'          -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_on":true}' "$(rpc mog_sync_set_phone_direct)"
 check "v3 helper: phone_direct_on not exposed"    404 ''   -X POST "${J[@]}" -d '{"p_slug":"rprfo"}' "$(rpc phone_direct_on)"
 
 # schema v4
 check "v4 catalog tables: not reachable"          404 ''   "$URL/rest/v1/items"
 check "v4 catalog tables: private schema"         406 ''   -H 'Accept-Profile: mog' "$URL/rest/v1/pick_rows"
-check "v4 sync: bad key can't seed the catalog"   200 'BAD_SYNC_KEY'    -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_tables":{}}' "$(rpc mog_sync_seed_catalog)"
-check "v4 sync: bad key can't read the status"    200 'BAD_SYNC_KEY'    -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus"}' "$(rpc mog_sync_get_status)"
+check "v4 sync: bad key can't seed the catalog"   401 '42501'          -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_tables":{}}' "$(rpc mog_sync_seed_catalog)"
+check "v4 sync: bad key can't read the status"    401 '42501'          -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus"}' "$(rpc mog_sync_get_status)"
 check "v4 helper: catalog_from_tables not exposed" 404 ''  -X POST "${J[@]}" -d '{"p_slug":"rprfo"}' "$(rpc catalog_from_tables)"
 check "v4 helper: copy_store_catalog not exposed" 404 ''   -X POST "${J[@]}" -d '{"p_from":"rprfo","p_to":"x"}' "$(rpc copy_store_catalog)"
 
@@ -83,7 +83,7 @@ check "v7 helper: prepare_test_store not exposed" 404 ''   -X POST "${J[@]}" -d 
 check "v7 helper: today_edits_json not exposed"   404 ''   -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_cycle":"2026-10-18"}' "$(rpc today_edits_json)"
 
 # schema v8
-check "v8 sync: bad key can't switch the editor"  200 'BAD_SYNC_KEY'    -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_start_empty":true}' "$(rpc mog_sync_switch_editor)"
+check "v8 sync: bad key can't switch the editor"  401 '42501'          -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_start_empty":true}' "$(rpc mog_sync_switch_editor)"
 
 # schema v9
 check "v9 tables: recipients not reachable"       404 ''   "$URL/rest/v1/recipients"
@@ -96,9 +96,9 @@ check "v9 people_remove: bad token refused"       200 'SESSION_EXPIRED' -X POST 
 check "v9 people_join: bad token refused"         200 'SESSION_EXPIRED' -X POST "${J[@]}" -d '{"p_token":"bogus","p_name":"a"}' "$(rpc mog_people_join)"
 check "v9 editor_status: bad token refused"       200 'SESSION_EXPIRED' -X POST "${J[@]}" -d '{"p_token":"bogus"}' "$(rpc mog_editor_status)"
 check "v9 clear_lockout: bad token refused"       200 'SESSION_EXPIRED' -X POST "${J[@]}" -d '{"p_token":"bogus"}' "$(rpc mog_editor_clear_lockout)"
-check "v9 sync: bad key can't copy a log in"      200 'BAD_SYNC_KEY'    -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_rows":[]}' "$(rpc mog_sync_backfill_log)"
-check "v9 sync: bad key can't read recipients"    200 'BAD_SYNC_KEY'    -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus"}' "$(rpc mog_sync_get_recipients)"
-check "v9 sync: bad key can't seed recipients"    200 'BAD_SYNC_KEY'    -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_recipients":[]}' "$(rpc mog_sync_seed_recipients)"
+check "v9 sync: bad key can't copy a log in"      401 '42501'          -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_rows":[]}' "$(rpc mog_sync_backfill_log)"
+check "v9 sync: bad key can't read recipients"    401 '42501'          -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus"}' "$(rpc mog_sync_get_recipients)"
+check "v9 sync: bad key can't seed recipients"    401 '42501'          -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_recipients":[]}' "$(rpc mog_sync_seed_recipients)"
 check "v9 helper: recipients_check not exposed"   404 ''   -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_list":[],"p_gm_edit":true}' "$(rpc recipients_check)"
 check "v9 helper: person_now not exposed"         404 ''   -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_name":"x"}' "$(rpc person_now)"
 
@@ -169,7 +169,7 @@ check "v17 helper: wh_held_receive not exposed"     404 ''   -X POST "${J[@]}" -
 check "v17 helper: wh_deliveries_json not exposed"  404 ''   -X POST "${J[@]}" -d '{}' "$(rpc wh_deliveries_json)"
 check "v17 helper: wh_held_vendor not exposed"      404 ''   -X POST "${J[@]}" -d '{"p_slug":"nosuchstore","p_hq_name":"x"}' "$(rpc wh_held_vendor)"
 check "v17 wh_held_receive: bad token refused"      200 'SESSION_EXPIRED' -X POST "${J[@]}" -d '{"p_token":"bogus","p_receipt":{}}' "$(rpc mog_wh_held_receive)"
-check "v17 sync: bad key still can't close a cycle" 200 'BAD_SYNC_KEY'    -X POST "${J[@]}" -d '{"p_slug":"nosuchstore","p_key":"bogus","p_closing":"2026-11-03","p_new_cycle":"2026-11-04","p_new_dow":"Wed","p_rows":[],"p_todays_log":[]}' "$(rpc mog_sync_close_cycle)"
+check "v17 sync: bad key still can't close a cycle" 401 '42501'          -X POST "${J[@]}" -d '{"p_slug":"nosuchstore","p_key":"bogus","p_closing":"2026-11-03","p_new_cycle":"2026-11-04","p_new_dow":"Wed","p_rows":[],"p_todays_log":[]}' "$(rpc mog_sync_close_cycle)"
 
 # schema v18 (HQ remembers a device; a bogus token only)
 check "v18 hq_remember: bad token refused"          200 'SESSION_EXPIRED' -X POST "${J[@]}" -d '{"p_token":"bogus"}' "$(rpc mog_hq_remember)"
@@ -205,10 +205,10 @@ check "v22 helper: wh_available_at not exposed"     404 ''   -X POST "${J[@]}" -
 
 # schema v23 (the nightly close in Supabase; a bogus sync key only)
 check "v23 night_log table: not reachable"          404 ''   "$URL/rest/v1/night_log"
-check "v23 sync_night: bad key refused"             200 'BAD_SYNC_KEY' -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus"}' "$(rpc mog_sync_night)"
-check "v23 sync_night: bad key can't stamp"         200 'BAD_SYNC_KEY' -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_trigger_off":true}' "$(rpc mog_sync_night)"
-check "v23 set_recap_sent: bad key refused"         200 'BAD_SYNC_KEY' -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_cycle":"2026-01-01"}' "$(rpc mog_sync_set_recap_sent)"
-check "v23 close_cycle wrapper: bad key refused"    200 'BAD_SYNC_KEY' -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_closing":"2026-01-01","p_new_cycle":"2026-01-02","p_new_dow":"Fri","p_rows":[],"p_todays_log":[]}' "$(rpc mog_sync_close_cycle)"
+check "v23 sync_night: bad key refused"             401 '42501'       -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus"}' "$(rpc mog_sync_night)"
+check "v23 sync_night: bad key can't stamp"         401 '42501'       -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_trigger_off":true}' "$(rpc mog_sync_night)"
+check "v23 set_recap_sent: bad key refused"         401 '42501'       -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_cycle":"2026-01-01"}' "$(rpc mog_sync_set_recap_sent)"
+check "v23 close_cycle wrapper: bad key refused"    401 '42501'       -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_closing":"2026-01-01","p_new_cycle":"2026-01-02","p_new_dow":"Fri","p_rows":[],"p_todays_log":[]}' "$(rpc mog_sync_close_cycle)"
 check "v23 helper: close_cycle not exposed"         404 ''   -X POST "${J[@]}" -d '{"p_slug":"nosuchstore","p_closing":"2026-01-01","p_new_cycle":"2026-01-02","p_new_dow":"Fri","p_rows":[],"p_todays_log":[]}' "$(rpc close_cycle)"
 check "v23 helper: night_due not exposed"           404 ''   -X POST "${J[@]}" -d '{}' "$(rpc night_due)"
 check "v23 helper: night_close not exposed"         404 ''   -X POST "${J[@]}" -d '{"p_slug":"nosuchstore","p_closing":"2026-01-01","p_new_cycle":"2026-01-02","p_new_dow":"Fri","p_rows":[]}' "$(rpc night_close)"
@@ -228,7 +228,7 @@ check "v26 manager_pin table: not reachable"        404 ''   "$URL/rest/v1/manag
 check "v26 hq_stores create: bad token refused"     200 'SESSION_EXPIRED' -X POST "${J[@]}" -d '{"p_token":"bogus","p_action":"create","p_row":{"slug":"nosuchstore"}}' "$(rpc mog_hq_stores)"
 check "v26 hq_stores pin: bad token refused"        200 'SESSION_EXPIRED' -X POST "${J[@]}" -d '{"p_token":"bogus","p_action":"pin","p_row":{"slug":"nosuchstore","pin":"0000"}}' "$(rpc mog_hq_stores)"
 check "v26 hq_stores managerPin: bad token refused" 200 'SESSION_EXPIRED' -X POST "${J[@]}" -d '{"p_token":"bogus","p_action":"managerPin","p_row":{"pin":"0000"}}' "$(rpc mog_hq_stores)"
-check "v26 sync_set_pins: bad key still refused"    200 'BAD_SYNC_KEY' -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_pin":"0000","p_master_pin":null}' "$(rpc mog_sync_set_pins)"
+check "v26 sync_set_pins: bad key still refused"    401 '42501'       -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_pin":"0000","p_master_pin":null}' "$(rpc mog_sync_set_pins)"
 check "v26 helper: store_create not exposed"        404 ''   -X POST "${J[@]}" -d '{"p_by":"x","p_row":{}}' "$(rpc store_create)"
 check "v26 helper: store_set_pin not exposed"       404 ''   -X POST "${J[@]}" -d '{"p_by":"x","p_slug":"nosuchstore","p_pin":"0000"}' "$(rpc store_set_pin)"
 check "v26 helper: manager_pin_set not exposed"     404 ''   -X POST "${J[@]}" -d '{"p_by":"x","p_pin":"0000"}' "$(rpc manager_pin_set)"
@@ -236,8 +236,8 @@ check "v26 helper: is_manager_pin not exposed"      404 ''   -X POST "${J[@]}" -
 
 # schema v27 (Apps Script's close and recap flag refused once close_direct is on). rprfo has
 # close_direct on: a bogus key must still answer BAD_SYNC_KEY, never CLOSE_DIRECT (the key first).
-check "v27 close_cycle: bad key before close_direct" 200 'BAD_SYNC_KEY' -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_closing":"2026-01-01","p_new_cycle":"2026-01-02","p_new_dow":"Fri","p_rows":[],"p_todays_log":[]}' "$(rpc mog_sync_close_cycle)"
-check "v27 set_recap_sent: bad key before close_direct" 200 'BAD_SYNC_KEY' -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_cycle":"2026-01-01"}' "$(rpc mog_sync_set_recap_sent)"
+check "v27 close_cycle: bad key before close_direct" 401 '42501'       -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_closing":"2026-01-01","p_new_cycle":"2026-01-02","p_new_dow":"Fri","p_rows":[],"p_todays_log":[]}' "$(rpc mog_sync_close_cycle)"
+check "v27 set_recap_sent: bad key before close_direct" 401 '42501'       -X POST "${J[@]}" -d '{"p_slug":"rprfo","p_key":"bogus","p_cycle":"2026-01-01"}' "$(rpc mog_sync_set_recap_sent)"
 
 # schema v28 (MarginEdge invoices: Grok Bot's intake and the matched read; a bogus key or token only)
 check "v28 me_invoices table: not reachable"        404 ''   "$URL/rest/v1/me_invoices"
@@ -252,6 +252,13 @@ check "v28 helper: me_date not exposed"             404 ''   -X POST "${J[@]}" -
 
 # schema v29 (a vendor's MarginEdge name: no new entry point; its clean rule stays closed)
 check "v29 helper: vendor_me_name_clean not exposed" 404 ''  -X POST "${J[@]}" -d '{"p":"x"}' "$(rpc vendor_me_name_clean)"
+
+
+# schema v30 (the retired mog_sync_* functions closed to the public key, audit #57):
+# every sync probe above now expects PostgREST's permission refusal (42501), not BAD_SYNC_KEY.
+check "v30 sync: set_state closed to the public key"        401 '42501' -X POST "${J[@]}" -d '{"p_slug":"nosuchstore","p_key":"bogus","p_cycle_date":"2026-01-01","p_day_of_week":"Thu","p_emergency_override":false,"p_vendor_picks":{},"p_todays_log":[],"p_clear_cycle_counts":false}' "$(rpc mog_sync_set_state)"
+check "v30 sync: put_counts closed to the public key"       401 '42501' -X POST "${J[@]}" -d '{"p_slug":"nosuchstore","p_key":"bogus","p_cycle_date":"2026-01-01","p_rows":[]}' "$(rpc mog_sync_put_counts)"
+check "v30 sync: set_vendor_pick closed to the public key"  401 '42501' -X POST "${J[@]}" -d '{"p_slug":"nosuchstore","p_key":"bogus","p_vendor":"V","p_mult":1,"p_have_version":1}' "$(rpc mog_sync_set_vendor_pick)"
 
 echo "---"
 echo "$pass passed, $fail failed"
