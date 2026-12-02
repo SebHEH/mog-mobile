@@ -17,7 +17,7 @@ const PRELUDE = [
   'function refreshBanner_() {} function showToast() {} function t(k) { return k; } function setDashboardFetchedAt_() {}'
 ].join('\n');
 const PHONE_FNS = ['api', 'isNetworkError_', 'readSaveQueue_', 'writeSaveQueue_', 'enqueueSave_',
-  'drainSaveQueue_', 'drainSaveQueueRun_'];
+  'drainSaveQueue_', 'drainSaveQueueRun_', 'pendingSaves_', 'isSaveRefusal_'];
 
 function phoneScript(srcOf) {
   const html = srcOf('template/index.html');

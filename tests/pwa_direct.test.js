@@ -75,7 +75,7 @@ const PRELUDE = [
   'function refreshBanner_() {} function showToast() {} function t(k) { return k; } function setDashboardFetchedAt_() {}'
 ].join('\n');
 const PHONE_FNS = ['api', 'isNetworkError_', 'readSaveQueue_', 'writeSaveQueue_', 'enqueueSave_',
-  'drainSaveQueue_', 'drainSaveQueueRun_'];
+  'drainSaveQueue_', 'drainSaveQueueRun_', 'pendingSaves_', 'isSaveRefusal_'];
 // api()'s retry backoff (700 ms, then 1400 ms) runs at once here; every other
 // timer (the fetch abort among them) keeps its delay.
 const fastBackoff = (fn, ms) => setTimeout(fn, (ms === 700 || ms === 1400) ? 0 : ms);
