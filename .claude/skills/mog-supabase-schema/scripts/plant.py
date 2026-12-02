@@ -45,7 +45,8 @@ REPO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 
 
 def link_modules(work):
-    src, dst = os.path.join(REPO, 'node_modules'), os.path.join(work, 'node_modules')
+    # normpath: mklink /J refuses forward slashes (a --work given as C:/...; 2026-12-02)
+    src, dst = os.path.normpath(os.path.join(REPO, 'node_modules')), os.path.normpath(os.path.join(work, 'node_modules'))
     if os.path.exists(dst):
         return
     if not os.path.isdir(os.path.join(src, '@electric-sql', 'pglite')):
