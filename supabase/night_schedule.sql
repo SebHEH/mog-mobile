@@ -15,6 +15,8 @@
 -- job. Re-run it after schema_v24.sql: that adds mog.backup_watch_test()
 -- (the backup watchdog's test email); the tick itself is unchanged, since
 -- v24's mog.night_due names the watchdog's alert like any other night step.
+-- Re-run it after schema_v31.sql too, for mog.night_alert_test() (a test of
+-- the maintainer's alert); v31's night_due names the alert itself.
 --
 -- The secret: 32 random bytes, made here inside Vault, never shown, never
 -- typed, never in this repo. The tick reads it from Vault and sends it as
@@ -117,10 +119,31 @@ as $$
     timeout_milliseconds := 60000);
 $$;
 
+-- A test of the maintainer's alert (schema_v31.sql: a stuck close, a recap
+-- that gave up), to the same address (mog.backup_watch.alert_to) only: the
+-- function's 'alert_test' step. It shows today's problems, or a made-up
+-- stuck close and recap when nothing is wrong, and records nothing. Run by a
+-- maintainer: select mog.night_alert_test();
+-- The answer lands in net._http_response.
+create or replace function mog.night_alert_test()
+returns bigint
+language sql volatile security definer
+set search_path = ''
+as $$
+  select net.http_post(
+    url := 'https://mnfwqmrstdeuczveyykv.supabase.co/functions/v1/close',
+    body := jsonb_build_object('step', 'alert_test'),
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'x-mog-night', (select s.decrypted_secret from vault.decrypted_secrets s where s.name = 'mog_night_secret')),
+    timeout_milliseconds := 60000);
+$$;
+
 revoke all on function mog.night_secret_ok(text) from public, anon, authenticated;
 revoke all on function mog.night_tick() from public, anon, authenticated;
 revoke all on function mog.night_test(text, date, text) from public, anon, authenticated;
 revoke all on function mog.backup_watch_test() from public, anon, authenticated;
+revoke all on function mog.night_alert_test() from public, anon, authenticated;
 
 select cron.schedule('mog-night', '*/15 * * * *', 'select mog.night_tick()');
 

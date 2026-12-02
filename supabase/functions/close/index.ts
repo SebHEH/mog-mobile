@@ -48,7 +48,12 @@ const db = {
   backupClaim: () => one(sql`select mog.backup_alert_claim() as r`),
   backupDone:  (kind: string, ok: boolean, detail: unknown) =>
               one(sql`select mog.backup_alert_done(${kind}, ${ok}, ${sql.json(detail as any)}) as r`),
-  backupTest:  () => one(sql`select mog.backup_test_data() as r`)
+  backupTest:  () => one(sql`select mog.backup_test_data() as r`),
+  // The maintainer's alert (schema_v31.sql).
+  alertClaim:  () => one(sql`select mog.night_alert_claim() as r`),
+  alertDone:   (claimedAt: string, ok: boolean, detail: unknown) =>
+              one(sql`select mog.night_alert_done(${claimedAt}::timestamptz, ${ok}, ${sql.json(detail as any)}) as r`),
+  alertTest:   () => one(sql`select mog.backup_test_data() || jsonb_build_object('problems', mog.night_problems()) as r`)
 };
 
 // One email per POST to the mail relay (core.mjs relayMailer).

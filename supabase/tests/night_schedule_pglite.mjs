@@ -120,6 +120,24 @@ const tb = await one(`select mog.night_tick() as id`);
 ok(tb.id !== null && (await one(`select count(*)::int n from net.requests`)).n === nb + 1, 'a due backup alert: the tick posts once');
 await db.exec(`update mog.backup_watch set alert_to = null, watch_from = now() where id;`);
 
+// The maintainer's alert (schema v31): its test posts the alert_test step with the secret, and a
+// due alert (a close_direct store still behind an hour after its midnight) makes the tick post.
+await one(`select mog.night_alert_test() as id`);
+const areq = await one(`select r.body, r.headers ->> 'x-mog-night' = s.secret as secret_sent
+                          from net.requests r, vault.secrets s where s.name = 'mog_night_secret' order by r.id desc limit 1`);
+ok(areq.secret_sent && JSON.stringify(areq.body) === JSON.stringify({ step: 'alert_test' }), 'night_alert_test posts the alert_test step: ' + JSON.stringify(areq.body));
+await db.exec(`select mog.provision_store('zzalert');
+               insert into mog.catalog (slug, version, payload) values ('zzalert', 1, '{}'::jsonb) on conflict (slug) do nothing;
+               insert into mog.store_state (slug, cycle_date, day_of_week) values ('zzalert', current_date - 3, 'Mon');
+               update mog.stores set close_direct = true where slug = 'zzalert';
+               update mog.backup_watch set alert_to = 'me@example.com' where id;`);
+const due31 = await one(`select exists (select 1 from jsonb_array_elements(mog.night_due()) e where e ->> 'step' = 'alert') a`);
+const na = (await one(`select count(*)::int n from net.requests`)).n;
+const ta = await one(`select mog.night_tick() as id`);
+ok(due31.a && ta.id !== null && (await one(`select count(*)::int n from net.requests`)).n === na + 1, 'a due night alert: night_due names it and the tick posts once');
+await db.exec(`update mog.backup_watch set alert_to = null where id;
+               delete from mog.stores where slug = 'zzalert';`);
+
 // The log trim.
 await db.exec(`insert into mog.night_log (slug, at, step, ok) values ('zzsched', now() - interval '91 days', 'close', true),
                                                                    ('zzsched', now() - interval '31 days', 'shadow', true),
@@ -138,8 +156,9 @@ ok(!err2 && after.s === before && after.j === 1, 're-run: no error, the same sec
 const priv = await one(`select has_function_privilege('anon', 'mog.night_tick()', 'execute') a,
                                has_function_privilege('anon', 'mog.night_secret_ok(text)', 'execute') b,
                                has_function_privilege('anon', 'mog.night_test(text, date, text)', 'execute') c,
-                               has_function_privilege('anon', 'mog.backup_watch_test()', 'execute') d`);
-ok(!priv.a && !priv.b && !priv.c && !priv.d, 'anon can call none of night_tick, night_secret_ok, night_test, backup_watch_test');
+                               has_function_privilege('anon', 'mog.backup_watch_test()', 'execute') d,
+                               has_function_privilege('anon', 'mog.night_alert_test()', 'execute') e`);
+ok(!priv.a && !priv.b && !priv.c && !priv.d && !priv.e, 'anon can call none of night_tick, night_secret_ok, night_test, backup_watch_test, night_alert_test');
 
 // supabase/tests/night_shadow_check.sql: a shadow that matches Apps Script's log, and one that doesn't.
 await db.exec(`

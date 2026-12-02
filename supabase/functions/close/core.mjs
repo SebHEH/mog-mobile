@@ -321,8 +321,133 @@ async function runBackupTest(db, mail) {
   return { ok, subject: email.subject, error: ok ? null : res && res.error };
 }
 
-// The function's whole job. body.step 'test' sends a test email, and
-// 'backup_test' a test of the backup alert; anything else does whatever
+// ---- The maintainer's alert (schema v31; audit #38) -----------------------
+// A store whose close is still due an hour after its midnight, or whose
+// recap gave up after 3 tries: mog.night_due names { step: 'alert' }, and
+// this claims every such problem at once and sends one email to the backup
+// watch's address (mog.backup_watch.alert_to). Again once a day while a
+// problem lasts, an hour after a send that failed.
+
+export const SUPABASE_PROJECT = 'mnfwqmrstdeuczveyykv';
+export const CLOSE_LOGS_URL = 'https://supabase.com/dashboard/project/' + SUPABASE_PROJECT + '/functions/close/logs';
+export const SQL_EDITOR_URL = 'https://supabase.com/dashboard/project/' + SUPABASE_PROJECT + '/sql/new';
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// "Tue Dec 1" of a 'YYYY-MM-DD'.
+export function dayLabel(dateStr) {
+  const d = new Date(String(dateStr) + 'T12:00:00Z');
+  if (isNaN(d.getTime())) return String(dateStr || '');
+  return DAYS[d.getUTCDay()] + ' ' + MONTHS[d.getUTCMonth()] + ' ' + d.getUTCDate();
+}
+
+// "Rosslyn BOH (rpr)": a store as the maintainer reads it.
+function storeName(p) {
+  return (p.location ? p.location + ' (' + p.slug + ')' : String(p.slug || ''));
+}
+
+// The alert (or, with test, a test of it) from mog.night_alert_claim's
+// answer: { subject, text, html }. Every problem says what is wrong, its
+// last try, and what to do.
+export function nightAlertEmail(claim, test) {
+  const problems = (claim && Array.isArray(claim.problems)) ? claim.problems : [];
+  const closes = problems.filter(p => p.kind === 'close');
+  const recaps = problems.filter(p => p.kind === 'recap');
+  const where = list => list.map(p => p.location || p.slug).join(', ');
+  const parts = [];
+  if (closes.length) parts.push('close not run at ' + where(closes));
+  if (recaps.length) parts.push('recap not sent for ' + where(recaps));
+  const subject = (test ? '[TEST] ' : '') + 'MOG night: ' + (parts.join('; ') || 'nothing wrong');
+  const lines = [];
+  if (test) lines.push('This is a test of the MOG night alert. Nothing is wrong because of this email.');
+  for (const p of closes) {
+    const t = p.lastTry;
+    lines.push(storeName(p) + ': the close of ' + dayLabel(p.cycle) + ' has not run. Its phones stay on that day until it closes.');
+    lines.push(t && Number(p.failedTries) > 0
+      ? 'Failed tries in the last 24 hours: ' + p.failedTries + '. The last, ' + nyTime(t.at) + ': ' + (t.error || 'no error kept') + '.'
+      : 'No failed try is logged in the last 24 hours: the night run may not be reaching this store.');
+    if (p.firstAlertAt) lines.push('First reported ' + nyTime(p.firstAlertAt) + '.');
+  }
+  for (const p of recaps) {
+    const t = p.lastTry;
+    lines.push(storeName(p) + ': the recap for ' + dayLabel(p.cycle) + ' gave up after ' + (p.tries || 3) +
+               ' tries; nobody on its list got it. The order itself is in Order history.');
+    if (t) lines.push('The last try, ' + nyTime(t.at) + ': ' + (t.error || 'no error kept') +
+                      (t.failed != null ? ' (' + t.failed + ' failed, ' + (t.sent || 0) + ' sent).' : '.'));
+    if (p.firstAlertAt) lines.push('First reported ' + nyTime(p.firstAlertAt) + '.');
+  }
+  if (closes.length) {
+    lines.push('A stuck close is tried again every 15 minutes. Why it fails: the close function\'s logs, ' + CLOSE_LOGS_URL +
+               ', and the night log in the SQL Editor, ' + SQL_EDITOR_URL + ':');
+    for (const p of closes) lines.push("select * from mog.night_log where slug = '" + p.slug + "' order by id desc limit 10;");
+  }
+  if (recaps.length) {
+    lines.push('To try a recap 3 more times (the next run, within 15 minutes), in the SQL Editor, ' + SQL_EDITOR_URL + ':');
+    for (const p of recaps) {
+      lines.push("update mog.store_state set recap_tries = 0, recap_next_at = null where slug = '" + p.slug +
+                 "' and recap_due = '" + p.cycle + "';");
+    }
+    lines.push('To stop the reminder without sending it, set recap_due = null instead.');
+  }
+  lines.push('This email comes again once a day while a problem lasts.');
+  const text = lines.join('\n\n') + '\n';
+  const link = s => s.split(escHtml(CLOSE_LOGS_URL)).join('<a href="' + CLOSE_LOGS_URL + '">' + escHtml(CLOSE_LOGS_URL) + '</a>')
+                     .split(escHtml(SQL_EDITOR_URL)).join('<a href="' + SQL_EDITOR_URL + '">' + escHtml(SQL_EDITOR_URL) + '</a>');
+  const html = '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1a1a1a">' +
+    lines.map(l => /^(select|update) /.test(l)
+      ? '<p style="font-family:Consolas,monospace;font-size:13px">' + escHtml(l) + '</p>'
+      : '<p>' + link(escHtml(l)) + '</p>').join('') + '</div>';
+  return { subject, text, html };
+}
+
+// The alert mog.night_due named: claimed first (so a second run doesn't send
+// it too), sent with the claim's key (a run that died after the relay sent
+// gets "duplicate" an hour later, not a second email), then its outcome kept.
+async function runAlert(db, mail) {
+  const claim = await db.alertClaim();
+  if (!claim || !claim.due) return { step: 'alert', due: false };
+  const problems = (claim.problems || []).map(p => p.slug + '/' + p.kind + '/' + p.cycle);
+  let res;
+  try {
+    const email = nightAlertEmail(claim, false);
+    res = await mail.send({ name: RECAP_NAME, to: claim.to, subject: email.subject, text: email.text, html: email.html,
+                            idempotencyKey: String(claim.key || '') });
+  } catch (e) {
+    res = { ok: false, error: message(e) };
+  }
+  const ok = !!(res && res.ok);
+  const error = ok ? null : String((res && res.error) || 'failed').slice(0, 200);
+  await db.alertDone(claim.claimedAt, ok, ok ? { sent: 1, problems } : { error, problems });
+  return { step: 'alert', sent: ok ? 1 : 0, problems, error };
+}
+
+// A test of the alert, to the watch's own address only (body: { step:
+// 'alert_test' }; night_schedule.sql's mog.night_alert_test()): today's
+// problems, or a made-up stuck close and recap when there are none.
+// Records nothing.
+export const ALERT_TEST_SAMPLE = [
+  { slug: 'test', kind: 'close', cycle: '2026-12-01', location: 'Test store', failedTries: 4,
+    lastTry: { at: '2026-12-02T05:45:00Z', ok: false, error: 'example: the database did not answer' } },
+  { slug: 'test', kind: 'recap', cycle: '2026-12-01', location: 'Test store', tries: 3,
+    lastTry: { at: '2026-12-02T05:30:00Z', ok: false, error: 'relay: example quota', sent: 0, failed: 2 } }
+];
+async function runAlertTest(db, mail) {
+  const data = await db.alertTest();
+  if (!data || !data.ok) return { ok: false, error: (data && data.error) || 'no data' };
+  const problems = Array.isArray(data.problems) && data.problems.length ? data.problems : ALERT_TEST_SAMPLE;
+  const email = nightAlertEmail({ problems }, true);
+  let res;
+  try {
+    res = await mail.send({ name: RECAP_NAME, to: data.to, subject: email.subject, text: email.text, html: email.html });
+  } catch (e) {
+    res = { ok: false, error: message(e) };
+  }
+  const ok = !!(res && res.ok);
+  return { ok, subject: email.subject, sample: problems === ALERT_TEST_SAMPLE, error: ok ? null : res && res.error };
+}
+
+// The function's whole job. body.step 'test' sends a test email,
+// 'backup_test' a test of the backup alert and 'alert_test' a test of the
+// maintainer's alert; anything else does whatever
 // mog.night_due names, closes first, one at a time, each in its own try so
 // one store's failure leaves the others alone (and is logged; it's due again
 // on the next tick).
@@ -335,6 +460,7 @@ export async function runNight(db, mail, body, opts) {
   body = body || {};
   if (body.step === 'test') return runTest(db, mail, body);
   if (body.step === 'backup_test') return runBackupTest(db, mail);
+  if (body.step === 'alert_test') return runAlertTest(db, mail);
 
   const started = clock();
   const due = (await db.due()) || [];
@@ -346,6 +472,7 @@ export async function runNight(db, mail, body, opts) {
       else if (d.step === 'recap') ran.push(await runRecap(db, mail, d.slug));
       else if (d.step === 'shadow') ran.push(await runShadow(db, d.slug, clock));
       else if (d.step === 'backup') ran.push(await runBackup(db, mail));
+      else if (d.step === 'alert') ran.push(await runAlert(db, mail));
     } catch (e) {
       ran.push({ slug: d.slug, step: d.step, error: message(e) });
       try { await db.note(d.slug, d.step, null, false, { error: message(e) }); } catch (e2) { /* the run's answer still has it */ }

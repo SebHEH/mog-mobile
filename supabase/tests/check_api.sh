@@ -260,6 +260,13 @@ check "v30 sync: set_state closed to the public key"        401 '42501' -X POST 
 check "v30 sync: put_counts closed to the public key"       401 '42501' -X POST "${J[@]}" -d '{"p_slug":"nosuchstore","p_key":"bogus","p_cycle_date":"2026-01-01","p_rows":[]}' "$(rpc mog_sync_put_counts)"
 check "v30 sync: set_vendor_pick closed to the public key"  401 '42501' -X POST "${J[@]}" -d '{"p_slug":"nosuchstore","p_key":"bogus","p_vendor":"V","p_mult":1,"p_have_version":1}' "$(rpc mog_sync_set_vendor_pick)"
 
+# schema v31 (the maintainer's alert for a stuck close or a recap that gave up, audit #38). Nothing new is public.
+check "v31 night_alerts table: not reachable"       404 ''   "$URL/rest/v1/night_alerts"
+check "v31 helper: night_problems not exposed"      404 ''   -X POST "${J[@]}" -d '{}' "$(rpc night_problems)"
+check "v31 helper: night_alert_status not exposed"  404 ''   -X POST "${J[@]}" -d '{}' "$(rpc night_alert_status)"
+check "v31 helper: night_alert_claim not exposed"   404 ''   -X POST "${J[@]}" -d '{}' "$(rpc night_alert_claim)"
+check "v31 helper: night_alert_done not exposed"    404 ''   -X POST "${J[@]}" -d '{"p_claimed_at":"2026-01-01T00:00:00Z","p_ok":true}' "$(rpc night_alert_done)"
+
 echo "---"
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

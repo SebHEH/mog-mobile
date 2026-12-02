@@ -200,6 +200,8 @@ class FakeSupabase {
     this.backupWatch = { watchFrom: nowMs, alertTo: null, staleHours: 30, lastAlertAt: null, lastAlertOk: null,
                          lastAlertDetail: null, lastTestAt: null, lastTestOk: null, lastTestDetail: null };
     this.backupBeats = [];
+    // schema_v31.sql: the maintainer's alert (mog.night_alerts by slug|kind|cycle).
+    this.nightAlerts = new Map();
     // schema_v28.sql: MarginEdge invoices (mog.me_invoices by orderId), which stores each
     // MarginEdge location covers (mog.me_units), the aliases, Grok Bot's key hash.
     this.me = { units: [], invoices: new Map(), aliases: [], keyHash: null, lastPut: null };
@@ -612,7 +614,78 @@ class FakeSupabase {
       }
     }
     if (this.backupStatus(at).due) out.push({ slug: null, step: 'backup' });   // v24
+    if (this.nightAlertStatus(at).length) out.push({ slug: null, step: 'alert' });   // v31
     return out;
+  }
+
+  // ---- schema_v31.sql: the maintainer's alert (mog.night_*alert*) ----------
+  // smoke_v31.sql pins the SQL (New York time, daylight saving); here "local"
+  // is UTC like every date in the fake.
+  nightProblems(atMs) {
+    const at = atMs == null ? this.nowMs : atMs;
+    const hourAgo = this.nightLocal(at - 3600000).date;
+    const logAt = g => Date.parse(g.at);
+    const recent = g => logAt(g) > at - 24 * 3600000 && logAt(g) <= at;
+    const log = this.nightLog || [];
+    const last = rows => rows.slice().sort((a, b) => logAt(b) - logAt(a) || b.id - a.id)[0] || null;
+    const slugs = Array.from(this.stores.keys()).sort();
+    const out = [];
+    for (const slug of slugs) {
+      const s = this.stores.get(slug);
+      const location = s.location != null ? s.location : ((s.profile || {}).location || (s.catalog && s.catalog.location) || '');
+      if (s.closeDirect && s.state && s.catalog && s.state.cycleDate < hourAgo) {
+        const tries = log.filter(g => g.slug === slug && g.step === 'close' && recent(g));
+        const t = last(tries);
+        out.push({ slug, kind: 'close', cycle: s.state.cycleDate, location,
+                   failedTries: tries.filter(g => !g.ok).length,
+                   lastTry: t ? { at: t.at, ok: t.ok, error: (t.detail || {}).error || (t.detail || {}).reason || null } : null });
+      }
+      if (s.state && s.recapDue && (s.recapTries || 0) >= 3 && s.recapSentFor !== s.recapDue
+          && (s.recapNextAt == null || s.recapNextAt <= at)) {
+        const t = last(log.filter(g => g.slug === slug && g.step === 'recap' && g.cycleDate === s.recapDue && logAt(g) <= at));
+        const d = (t && t.detail) || {};
+        out.push({ slug, kind: 'recap', cycle: s.recapDue, location, tries: s.recapTries,
+                   lastTry: t ? { at: t.at, ok: t.ok, error: (d.errors && d.errors[0]) || d.error || null,
+                                  sent: d.sent == null ? null : d.sent, failed: d.failed == null ? null : d.failed } : null });
+      }
+    }
+    return out;
+  }
+  nightAlertStatus(atMs) {
+    const at = atMs == null ? this.nowMs : atMs;
+    if (!this.backupWatch || this.backupWatch.alertTo == null) return [];
+    const out = [];
+    for (const p of this.nightProblems(at)) {
+      const a = this.nightAlerts.get(p.slug + '|' + p.kind + '|' + p.cycle);
+      if (!a || (a.lastOk === true && a.lastAt <= at - 24 * 3600000) || (a.lastOk !== true && a.lastAt <= at - 3600000)) {
+        out.push(a ? Object.assign(p, { firstAlertAt: new Date(a.firstAt).toISOString(), sends: a.sends }) : p);
+      }
+    }
+    return out;
+  }
+  nightAlertClaim(atMs) {
+    const at = atMs == null ? this.nowMs : atMs;
+    if (!this.backupWatch || this.backupWatch.alertTo == null) return { due: false };
+    const due = this.nightAlertStatus(at);
+    if (!due.length) return { due: false };
+    for (const p of due) {
+      const k = p.slug + '|' + p.kind + '|' + p.cycle;
+      const a = this.nightAlerts.get(k);
+      if (a) Object.assign(a, { lastAt: at, lastOk: null, sends: a.sends + 1, detail: {} });
+      else this.nightAlerts.set(k, { firstAt: at, lastAt: at, lastOk: null, sends: 1, detail: {} });
+    }
+    const nyDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(at));
+    const agg = due.map(p => p.slug + '/' + p.kind + '/' + p.cycle).join(',');   // already by store, then kind
+    return { due: true, to: this.backupWatch.alertTo, claimedAt: new Date(at).toISOString(), problems: clone(due),
+             key: 'mog-night-alert/' + require('crypto').createHash('md5').update(nyDate + ':' + agg).digest('hex') };
+  }
+  nightAlertDone(claimedAt, okFlag, detail) {
+    const at = Date.parse(claimedAt);
+    let rows = 0;
+    for (const a of this.nightAlerts.values()) {
+      if (a.lastAt === at && a.lastOk === null) { a.lastOk = !!okFlag; a.detail = clone(detail || {}); rows++; }
+    }
+    return { ok: true, rows };
   }
 
   // ---- schema_v24.sql: the backup watchdog (mog.backup_*) ------------------

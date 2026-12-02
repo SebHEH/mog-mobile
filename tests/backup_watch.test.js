@@ -167,7 +167,9 @@ function staticChecks() {
 const CONTROLS = [
   { name: 'the night never runs the alert', find: "      else if (d.step === 'backup') ran.push(await runBackup(db, mail));\n", replace: '' },
   { name: 'the test step is not routed', find: "  if (body.step === 'backup_test') return runBackupTest(db, mail);\n", replace: '' },
-  { name: 'the alert goes to another address', find: '    res = await mail.send({ name: RECAP_NAME, to: claim.to,', replace: "    res = await mail.send({ name: RECAP_NAME, to: 'x@example.com'," },
+  { name: 'the alert goes to another address',
+    find: "    res = await mail.send({ name: RECAP_NAME, to: claim.to, subject: email.subject, text: email.text, html: email.html,\n                            idempotencyKey: 'mog-backup-alert/'",
+    replace: "    res = await mail.send({ name: RECAP_NAME, to: 'x@example.com', subject: email.subject, text: email.text, html: email.html,\n                            idempotencyKey: 'mog-backup-alert/'" },
   { name: 'a failed send keeps no error', find: "  await db.backupDone('alert', ok, ok ? { sent: 1, hours: claim.hours } : { error:", replace: "  if (ok) await db.backupDone('alert', ok, ok ? { sent: 1, hours: claim.hours } : { error:" },
   { name: 'the test is kept as the alert', find: "  await db.backupDone('test', ok,", replace: "  await db.backupDone('alert', ok," },
   { name: 'the subject drops the hours', find: "    subject = 'MOG backup: no good backup for ' + hoursText;", replace: "    subject = 'MOG backup: no good backup';" },
