@@ -14,7 +14,7 @@ Redrawn for the Supabase-only system (the Sheets retired 2026-11-20). Each audit
 |---|---|---|---|---|
 | 1 | Store app (PWA) | `template/index.html`, `template/sw.js`, `index.html`, `sw.js`, `manifest.json` | not yet | |
 | 2 | Supabase functions and tables | `supabase/schema*.sql`, `supabase/me_units.sql`, `supabase/backup_role.sql` (the night close's functions are area 3) | not yet | |
-| 3 | Nightly close and recap | `supabase/functions/close/` (not the generated `shared.mjs`), `supabase/night_schedule.sql`, `apps-script/OrderMath.gs`, `Concepts.gs`, `RecapEmail.gs`, `mail-relay/`, the SQL behind `mog.night_tick` / `mog.night_close` / `mog.close_cycle` | not yet | |
+| 3 | Nightly close and recap | `supabase/functions/close/` (not the generated `shared.mjs`), `supabase/night_schedule.sql`, `apps-script/OrderMath.gs`, `Concepts.gs`, `RecapEmail.gs`, `mail-relay/`, the SQL behind `mog.night_tick` / `mog.night_close` / `mog.close_cycle` | `fcd01d9` (2026-12-02) | #38 to #42 (#36 carried as #39) |
 | 4 | Manage pages | `template/editor/*`, `apps-script/EditorHome.html`, `apps-script/OrderHistory.html` and the includes `build.py` publishes with them | not yet | |
 | 5 | HQ and Happy Supply | `template/hq/*` | not yet | |
 | 6 | Build, deploy, CI and gates | `build.py`, `deploy.py`, `stores.json`, `.github/`, `tests/`, `supabase/tests/`, `.claude/skills/*/scripts/` | not yet | |
