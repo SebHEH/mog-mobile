@@ -114,10 +114,65 @@ f8428d7 Schema v30: the 19 retired mog_sync_* functions closed to the public key
 a37ac4c Skills: wait_live waits 30 minutes for a late CI run and says why it timed out; mog-pwa-audit lenses 10 and 11 (what sign-out wipes and keeps; a refresh that drops a new day)
 ```
 
+## Later session (night) — audit fixes continued: #38, #45, #46, #48, #39, #59 to #61
+
+### What shipped
+- **#38, schema v31 + the close version 7** (`fd54825`; v31 through the connector on Sebastian's go: smoke_v31 22/22, `check_api.sh` 178/178; PGlite all pass, 11 planted defects caught). `mog.night_problems` names a `close_direct` store whose cycle is still behind an hour after its midnight (Sebastian picked 1 AM store time) and a recap that gave up after 3 tries; `night_due`'s `alert` step makes the close claim them and send one email to `mog.backup_watch.alert_to` with the last error and what to do (once a day while it lasts, an hour after a failed send; the relay key is the day and the problems). `mog.night_alerts` is the record. The close deployed as version 7 by a helper, byte-identical to the commit (re-checked here), 401 without the secret. `mog.night_alert_test()` created through the connector (only that function, on Sebastian's go) and one [TEST] alert sent: the relay answered OK; whether it reached the inbox is not confirmed.
+- **Sebastian's question, Order history gaps:** measured cycles 11-16 to 12-01: every close ok, each day's lines equal what the close logged, every line from a saved count, no count saved after its day closed. The gaps are days with no saved count: TnY Tysons BOH none in 45 days although its store PIN signed in three times on 12-02 (Top Enterprise, 11 items, is a Wednesday vendor); TnY Tysons FOH none since 11-15; RP Tysons FOH and TnY Rockville FOH none; Rockville BOH 1; Founders FOH 1 day. Recorded in CurrentState.
+- **#45, #46, #48, app v0.39.0 / cache v85** (template `d48761d`, `89dc05c`; canary rprfo `73a2606`, the rest `e05294d`; CI green):
+  - #45: while counts saved offline are queued or being sent, a live save goes into the queue behind them (`saveBehindQueue_`); counts merged into an entry on its way bump its `rev` and go again. Checked end to end in Edge on the preview: the slow queued 5 landed first, the 6 typed during it last, the server held 6.
+  - #46, re-probed first: the live save never answers "Unknown vendor" (that was `/exec`). Narrowed to the server's content refusals (`isSaveRefusal_`): such an entry is set aside, named on the offline strip, retried at the next app start or reconnect; a direct save drops its older values.
+  - #48: `todayStr_` is the phone's own day (`localYmd_`), `daysAgoStr_` counts calendar days; the cutoff warning, History's Today / Yesterday, the count screen's fallback date and the 30-day windows use them.
+  - Gates `offline_queue` (9 controls), `local_today` (4); `phone_harness.js` and `pwa_direct` slice the two new helpers.
+- **Decisions (Sebastian):** #39 retry who it missed; #58 leave as is.
+- **#39, #59, #60, #61, schema v32** (`5c95126`; run by a helper through the connector on Sebastian's go: smoke_v32 21/21; `check_api.sh` 181/181; PGlite all pass, 11 planted defects caught; two smoke_v23 rows that pinned the old partial-send rule skipped in `run_pglite.mjs` with the reason):
+  - #39 `night_recap_done`: a try that missed anyone is "try again" until the third, then "partly sent"; the log row is OK only when nobody was missed.
+  - #59 `mog_recipients_save2(token, list, before, gm_edit)`: CONFLICT with the list now when the stored list differs (`mog.recipients_sig`). The old `mog_recipients_save` stays for older app versions.
+  - #60 `mog.upsert_counts`: the current cycle and the 7 days before it, the store's items once `editor_direct`, on hand 0 to 100000. Measured first: no unknown item since 11-25 (484 older rows are items taken out of the catalog after they were counted).
+  - #61 table checks on `mog.items` (par 0 to 100000; pack 100, SKU 300, category 100, notes 2000), so `editor_apply_ops` (whose body has `delete`) wasn't redefined.
+- **#59, #49, app v0.40.0 / cache v86** (canary rprfo `e2e3ae7`, boots clean; the rest `8ac772e`; CI green): Recipients keeps the list as loaded (`adoptRecipients_`) and sends it; on CONFLICT it reloads and asks for the change again; Remove takes off the row confirmed. Gate `recipients_conflict` (5 controls); `night_close` gained a partial-send scenario. 50 gates.
+- **Blueprint** R12 (partial sends, the alert) and R14 (order, set-aside lists, the server's day window), stamp `8ac772e`.
+
+### Outstanding (carry forward)
+1. **Look for the [TEST] alert** in the backup watch's inbox: "[TEST] MOG night: close not run at Test store; recap not sent for Test store" (sent about 6:17 PM ET).
+2. **Teas'n You Tysons BOH:** no count saved in 45 days though its store PIN signs in; worth asking its KM what they see (Sebastian's call; drafts only).
+3. **Audit, next:** the LOW items of areas 1 to 3 (#41, #42, #50 to #56, #62 to #65); then sweep areas 4 to 8 ([docs/MOG_AuditMap.md](MOG_AuditMap.md)). Later: close the old `mog_recipients_save` once no phone runs an app before v0.40.0.
+4. **Not seen on a real phone:** the backup box (v0.37.0), the Sign out question (v0.38.0), the offline strip naming a refused list (v0.39.0), the Recipients CONFLICT notice (v0.40.0).
+5. `night_schedule.sql` in the repo holds `mog.night_alert_test()`; live has it already (created alone), so a later full paste of the file changes nothing.
+
+### Files touched (this block)
+- **Supabase:** `supabase/schema_v31.sql`, `schema_v32.sql` (new), `supabase/tests/smoke_v31.sql`, `smoke_v32.sql` (new), `check_api.sh`, `run_pglite.mjs`, `night_schedule_pglite.mjs`, `supabase/night_schedule.sql`, `supabase/functions/close/core.mjs`, `index.ts`.
+- **App:** `template/index.html`, `template/sw.js` (v85, v86); every store folder generated.
+- **Gates:** `tests/night_alert.test.js`, `offline_queue.test.js`, `local_today.test.js`, `recipients_conflict.test.js` (new); `fake_supabase.js`, `phone_harness.js`, `pwa_direct.test.js`, `backup_watch.test.js`, `recipients_people.test.js`, `night_close.test.js`.
+- **Docs:** `docs/MOG_Audit_2026_12_02.md`, `MOG_CurrentState.md`, `MOG_FileInventory.md`, `MOG_SupabaseMigration.md`, `MOG_LogicBlueprint.md` and `.html`, `MOG_ProjectNotes.md`, this handoff.
+
+### Process lessons
+- **A schema file run through the connector can't redefine a function whose body says `delete`** (`editor_apply_ops`); table checks reached the same rule for every writer without it. [→ mog-supabase-schema]
+- **Before a version refuses or skips values the server used to take, query the live rows it would touch:** #60's "skip unknown items" looked risky at 484 rows until they turned out to be items deleted after counting. [→ mog-supabase-schema]
+- **A new server refusal of a count save must be one the app's queue knows (`isSaveRefusal_`), or a queued save that meets it blocks every save behind it on phones still on the old app;** v32 skips such rows instead of refusing them. [→ mog-supabase-schema]
+- **A helper the sliced `api()` calls must be in every harness that slices it** (`tests/phone_harness.js` and `pwa_direct.test.js`'s `PHONE_FNS`): `pendingSaves_` broke four gates until added. [→ docs/MOG_ProjectNotes.md]
+- A planted-defect anchor in `backup_watch` stopped being unique when `runAlert` repeated its line; re-anchored. [→ one-off]
+- The heredoc-backslash hook blocked two Python patches; they went through script files. [→ one-off]
+
+**Skill gate:** one question. "Fold the three schema lessons into mog-supabase-schema?" → Apply all three (Rules learned here: the `delete` word and table checks; query the live rows before refusing or skipping; a new count-save refusal must be in `isSaveRefusal_`, else skip). The harness fact went to docs/MOG_ProjectNotes.md (CI and tests). Checked: the lessons above; Sebastian's picks this block (#38 at 1 AM, v31 and v32 go, #39 retry, #58 leave as is, the test alert); no rejected tool calls (two heredoc-hook blocks, one-off).
+
+### Commits landed (this block)
+```
+8ac772e Fan-out: recipients saved over each other answer CONFLICT; Remove takes off the row confirmed, at the other nine stores and leidtyson (app v0.40.0, cache v86)
+e2e3ae7 Canary rprfo: recipients saved over each other answer CONFLICT; Remove takes off the row confirmed (audit #59, #49; app v0.40.0, cache v86)
+5c95126 Schema v32: a recap that missed someone is tried again; recipients saved over each other answer CONFLICT; count saves and item edits bounded (audit #39, #59, #60, #61, #49; template only, built with the canary)
+e05294d Fan-out: the offline queue keeps counts in order and sets a refused list aside; today is the phone's own day, at the other nine stores and leidtyson (app v0.39.0, cache v85)
+73a2606 Canary rprfo: the offline queue keeps counts in order and sets a refused list aside; today is the phone's own day (audit #45, #46, #48; app v0.39.0, cache v85)
+89dc05c The phone's "today" is its own day, not the UTC date (audit #48; template only, built with the canary)
+d48761d The offline save queue: a live save waits behind queued counts; a refused list is set aside (audit #45, #46; template only, built with the canary)
+f314300 docs: v31 and the close version 7 live (audit #38); Order history gaps checked
+fd54825 Schema v31 and the close: an email to the maintainer when a close is stuck or a recap gives up (audit #38; v31 live)
+```
+
 ## Opening prompt for next session
 
 ```
-Read docs/MOG_CurrentState.md, docs/MOG_SessionHandoff_2026_12_02.md (both parts) and docs/MOG_Audit_2026_12_02.md first, and run git pull.
-Live since 12-02: app v0.38.0 / cache v84 at every store (the backup box with Order here; Sign out keeps unsent counts and drops the manager PIN; Today takes a new day), schema v30 (the retired mog_sync_* functions closed to the public key), Edge Function close version 6 (the relay call gives up after 20 s).
-Keep working through the audit: #38 (alert the maintainer when a close fails or a recap gives up), #45 and #46 (the offline save queue), #48 (the phone's UTC "today"), then #59 to #61. App fixes go to the canary rprfo first; a close change is deployed through a helper with a byte compare (mog-deploy-workflow). Ask #39 and #58 as decisions when we reach them; re-probe any PLAUSIBLE item before fixing it. Areas 4 to 8 of docs/MOG_AuditMap.md are still to sweep.
+Read docs/MOG_CurrentState.md, docs/MOG_SessionHandoff_2026_12_02.md (all three parts) and docs/MOG_Audit_2026_12_02.md first, and run git pull.
+Live since 12-02 (night): schema v32 (a recap that missed someone tried again; mog_recipients_save2 with CONFLICT; count saves bounded; checks on mog.items), app v0.40.0 / cache v86 at every store (the offline queue keeps counts in order and sets a refused list aside; the phone's own day; Recipients CONFLICT), schema v31 + Edge Function close version 7 (an email to the maintainer when a close is still due at 1 AM or a recap gave up).
+Ask me first whether the [TEST] night alert reached my inbox. Then keep working through the audit: the LOW items of areas 1 to 3 (#41, #42, #50 to #56, #62 to #65), then sweep areas 4 to 8 of docs/MOG_AuditMap.md. App fixes go to the canary rprfo first; a close change is deployed through a helper with a byte compare; a schema file runs on my go (no `delete` in it, or I paste it).
 ```

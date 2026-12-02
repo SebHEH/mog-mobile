@@ -187,6 +187,7 @@ Facts and gotchas every Claude session in this repo needs, whoever is running it
 
 ## CI and tests
 
+- **A helper that the app's `api()` or the save queue calls must be in every harness that slices them:** `tests/phone_harness.js` and `tests/pwa_direct.test.js` (`PHONE_FNS`). `pendingSaves_` broke four gates (history_app, invoices, pwa_direct, recipients_people) until added (2026-12-02).
 - **The real SQL runs in CI** (2026-11-02): after the gates, `npm ci` and `node supabase/tests/run_pglite.mjs` run every schema file in order in PGlite (Postgres in Node, the repo's one npm package, pinned in `package.json`), every smoke file, then the newest schema file again, which must change no row. Run it locally before taking a schema file to the SQL Editor; it takes a few seconds.
   - PGlite can't pass `smoke.sql`, `smoke_v2.sql` (v1 assertions v3 changed on purpose), `smoke_v4.sql` (no ICU collation) and two rows of `smoke_v7.sql`; the runner skips them and says why. They still run in the SQL Editor.
   - The gates in `tests/` still need no install.

@@ -1,6 +1,6 @@
 # MOG (Master Ordering Guide): Logic Blueprint
 
-`current_as_of: 2e9d626 (2026-12-02) · covers: Layers 1 to 3, owner-verified via the blueprint questionnaire`
+`current_as_of: 8ac772e (2026-12-02) · covers: Layers 1 to 3, owner-verified via the blueprint questionnaire`
 · maintained in `docs/MOG_LogicBlueprint.md`
 <!-- Regenerate the presentable HTML any time with:
      python C:/Users/sebcn/.claude/skills/project-logic-blueprint/scripts/render_blueprint_html.py docs/MOG_LogicBlueprint.md -->
@@ -235,7 +235,10 @@ naive rebuild silently loses.*
   that is gone, and orders are placed from the app. *(Confirmed: `mog.store_state.recap_sent_for`
   and the close function's recap step (schema v23); a failed send is retried up to 3 times, 15
   minutes apart, and the mail relay keeps a key per cycle and person so a retry never sends twice;
-  owner decision 2026-11-15.)*
+  owner decision 2026-11-15. Since schema v32 (2026-12-02, audit #39, owner's pick) a try that missed
+  anyone is tried again too, up to the third, and only then counts as sent ("partly sent"); since
+  schema v31 a recap that reached nobody after 3 tries, or a close still due at 1 AM, emails the
+  maintainer.)*
 - **R13. A new order day starts automatically every night, just after midnight store time**, so the
   day is already closed when the first person opens the app. One place closes a day, the nightly
   close, retried every 15 minutes until it succeeds; the phone never closes one (before 2026-11-15 its
@@ -265,6 +268,10 @@ naive rebuild silently loses.*
   empty one would count against the store's lockout); it keeps its entries and runs again once signed
   in. Signing out keeps the queue on that phone (the app asks first when counts are waiting), and the
   next sign-in there sends it; until app v0.38.0 (2026-12-02, audit #43) sign-out deleted it.
+  Counts are sent in the order they were made: while any are queued, a new save waits behind them
+  (app v0.39.0, audit #45). A list the server refuses for its own content is set aside, named on
+  the offline strip and tried again at the next start, instead of blocking the rest (#46). The
+  server takes only the current day and the 7 before it, and the store's own items (schema v32).
   *(Confirmed: the queue's `cycleDate` + `mog_save_counts`' `stale` answer, the drain's late warning
   and `dbSaveOnHand_` (2026-10-20); `drainSaveQueue_` awaited by `runStaleReset_`; owner-confirmed
   hard requirement.)*
