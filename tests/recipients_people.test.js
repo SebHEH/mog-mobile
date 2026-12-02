@@ -262,7 +262,7 @@ async function runSuite(srcOf, cases) {
     { name: 'an older app\'s /exec save still writes the Sheet', scenario: 'moved', file: 'apps-script/Recap.gs',
       find: "  if (editorInApp_()) throw new Error('Recipients are changed in the app now. Reload the app and try again.');", replace: '' },
     { name: 'the GM row unlocked on a phone', scenario: 'moved', file: 'template/index.html',
-      find: 'p_gm_edit: payload.gmEdit === true', replace: 'p_gm_edit: true' },
+      find: 'const gmEdit = payload.gmEdit === true;', replace: 'const gmEdit = true;' },
     { name: 'a renamed name not followed', scenario: 'people', file: 'template/index.html',
       find: "    if (typeof data.nameNow === 'string' && data.nameNow && liveName_()) setLiveName_(data.nameNow);", replace: '' },
     { name: 'a removed name kept on its phone', scenario: 'people', file: 'template/index.html',

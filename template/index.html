@@ -3136,6 +3136,8 @@
       recipientsSaving: { en: 'Saving…', es: 'Guardando…' },
       recipientsSaved:  { en: 'Recipients saved', es: 'Destinatarios guardados' },
       recipientsSaveFail: { en: "Couldn't save recipients", es: 'No se pudo guardar' },
+      recipientsConflict: { en: 'Someone else changed this list first. Here it is now: make your change again.',
+                            es: 'Otra persona cambió esta lista primero. Así está ahora: vuelve a hacer tu cambio.' },
       recipientsInvalidEmail: { en: 'Invalid email', es: 'Correo no válido' },
       recipientsNeedName: { en: 'Name is required', es: 'Falta el nombre' },
       recipientsNeedEmail: { en: 'Email is required', es: 'Falta el correo' },
@@ -3756,10 +3758,24 @@
       case 'getRecipients':
         data = await directCall_('mog_recipients_get', {});
         break;
-      case 'saveRecipients':
-        data = await directCall_('mog_recipients_save',
-          { p_recipients: Array.isArray(payload.recipients) ? payload.recipients : [], p_gm_edit: payload.gmEdit === true });
+      case 'saveRecipients': {
+        // v32: with the list as this device loaded it, so a save over
+        // someone else's newer change answers CONFLICT instead of erasing it
+        // (audit #59). Before v32 runs, the old call.
+        const list = Array.isArray(payload.recipients) ? payload.recipients : [];
+        const gmEdit = payload.gmEdit === true;
+        if (Array.isArray(payload.before) && direct.live.recipients2 !== false) {
+          try {
+            data = await directCall_('mog_recipients_save2', { p_recipients: list, p_before: payload.before, p_gm_edit: gmEdit });
+            break;
+          } catch (e) {
+            if (!/HTTP 404/.test(String(e && e.message))) throw e;
+            direct.live.recipients2 = false;
+          }
+        }
+        data = await directCall_('mog_recipients_save', { p_recipients: list, p_gm_edit: gmEdit });
         break;
+      }
       // People (T3).
       case 'getPeople':
         data = await directCall_('mog_people_list', {});
@@ -7895,14 +7911,14 @@
     // refetch in the background so changes made via the spreadsheet or
     // by another KM land within a couple seconds.
     if (state.cache.recipients) {
-      state.recipients = JSON.parse(JSON.stringify(state.cache.recipients));
+      adoptRecipients_(state.cache.recipients);
       renderRecipients_();
       // Background revalidate — silent on success, silent on offline.
       try {
         const data = await api('getRecipients');
         state.cache.recipients = data.recipients || [];
         if (!state.recipientsDirty) {
-          state.recipients = JSON.parse(JSON.stringify(state.cache.recipients));
+          adoptRecipients_(state.cache.recipients);
           renderRecipients_();
         }
       } catch (e) {
@@ -7915,12 +7931,20 @@
     try {
       const data = await api('getRecipients');
       state.cache.recipients = data.recipients || [];
-      state.recipients = JSON.parse(JSON.stringify(state.cache.recipients));
+      adoptRecipients_(state.cache.recipients);
       renderRecipients_();
     } catch (err) {
       console.error('getRecipients error:', err);
       renderError(view, openRecipients);
     }
+  }
+
+  // The server's list becomes the one on screen, and a copy of it is kept as
+  // "the list as loaded": a save sends it, so a save over someone else's
+  // newer change answers CONFLICT instead of erasing it (audit #59).
+  function adoptRecipients_(list) {
+    state.recipients = JSON.parse(JSON.stringify(list || []));
+    state.recipientsBase = JSON.parse(JSON.stringify(list || []));
   }
 
   function renderRecipients_() {
@@ -8089,7 +8113,7 @@
         });
         if (!ok) return;
         // Revert to cached server state.
-        state.recipients = JSON.parse(JSON.stringify(state.cache.recipients || []));
+        adoptRecipients_(state.cache.recipients);
         state.recipientsDirty = false;
         renderRecipients_();
       });
@@ -8168,7 +8192,16 @@
       cancelLabel:  t('cancel')
     });
     if (!ok) return;
-    state.recipients.splice(idx, 1);
+    // The list may have been refreshed while the question was open: remove
+    // this person, not whoever is at that position now (audit #49).
+    const list = state.recipients || [];
+    let at = list.indexOf(r);
+    if (at < 0) {
+      const email = String(r.email || '').trim().toLowerCase();
+      at = list.findIndex(x => !x.gm && String(x.email || '').trim().toLowerCase() === email);
+    }
+    if (at < 0) return;
+    list.splice(at, 1);
     state.recipientsDirty = true;
     renderRecipients_();
   }
@@ -8294,12 +8327,12 @@
       if (span) span.textContent = t('recipientsSaving');
     }
     try {
-      const result = await api('saveRecipients', { recipients: state.recipients, gmEdit: recipientsGmEditable_() });
+      const result = await api('saveRecipients', { recipients: state.recipients, before: state.recipientsBase, gmEdit: recipientsGmEditable_() });
       // Server returns the canonical sanitized list — adopt it as the
       // new source of truth in case sanitization changed anything
       // (e.g. trimmed whitespace, coerced gm flags).
       state.cache.recipients = result.recipients || [];
-      state.recipients = JSON.parse(JSON.stringify(state.cache.recipients));
+      adoptRecipients_(state.cache.recipients);
       state.recipientsDirty = false;
       renderRecipients_();
       showToast(t('recipientsSaved'), 'success');
@@ -8307,6 +8340,17 @@
       console.error('saveRecipients error:', err);
       if (isNetworkError_(err)) {
         showToast(t('offlineRetry'), 'error');
+      } else if (/^CONFLICT/.test(String(err && err.message))) {
+        // Someone else saved first: show their list and ask for the change
+        // again, instead of saving over it (audit #59).
+        try {
+          const fresh = await api('getRecipients');
+          state.cache.recipients = fresh.recipients || [];
+          adoptRecipients_(state.cache.recipients);
+          state.recipientsDirty = false;
+          renderRecipients_();
+        } catch (e2) { /* the toast still says what happened */ }
+        showToast(t('recipientsConflict'), 'error', 9000);
       } else {
         // Server may return GM-lock-violation errors — surface them.
         const m = String(err.message || err);

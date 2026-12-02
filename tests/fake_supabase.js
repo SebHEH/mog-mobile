@@ -274,13 +274,21 @@ class FakeSupabase {
 
   // by: who saved (mog_save_counts2); undefined keeps the stored one, as
   // mog.upsert_counts leaves counted_by alone.
+  // v32 (audit #60): only the store's current cycle and the 7 days before it,
+  // only items it has once its catalog is in the app (editorDirect), on hand
+  // 0 to 100000 (else blank).
   upsert(s, cycle, defaultVendor, rows, by) {
+    const cur = s.state && s.state.cycleDate;
+    if (cur && (cycle > cur || cycle < addDays(cur, -7))) return 0;
+    const known = (s.editorDirect && s.tables) ? new Set(s.tables.items.map(i => i.id)) : null;
     const latest = new Map();
     for (const e of rows) {
       const vendor = String((defaultVendor != null ? defaultVendor : e.vendor) || '').trim();
       const id = String(e.id || '').trim();
       if (!vendor || !id || vendor.length > 100 || id.length > 100) continue;
-      latest.set(vendor + '\u0001' + id, { vendor, id, onHand: toOnHand(e.onHand) });
+      if (known && !known.has(id)) continue;
+      const onHand = toOnHand(e.onHand);
+      latest.set(vendor + '\u0001' + id, { vendor, id, onHand: onHand !== null && onHand >= 0 && onHand <= 100000 ? onHand : null });
     }
     const m = this.countsFor(s, cycle);
     for (const [k, v] of latest) {
@@ -788,10 +796,13 @@ class FakeSupabase {
   nightRecapDone(slug, cycle, sent, failed, detail) {
     const s = this.stores.get(slug);
     let state;
-    if (sent > 0) {
+    const nothing = !!(detail && detail.nothing);
+    if (failed > 0 && !nothing && (s.recapTries || 0) < 3) {
+      state = 'try again';   // v32 (audit #39): anyone missed is tried again, up to the third try
+    } else if (sent > 0) {
       s.recapSentFor = cycle;
       if (s.recapDue === cycle) { s.recapDue = null; s.recapNextAt = null; }
-      state = 'sent';
+      state = failed > 0 ? 'partly sent' : 'sent';
     } else if (detail && detail.nothing) {
       if (s.recapDue === cycle) { s.recapDue = null; s.recapNextAt = null; }
       state = 'nothing to send';
@@ -800,7 +811,7 @@ class FakeSupabase {
     } else {
       state = 'try again';
     }
-    this.nightNote(slug, 'recap', cycle, sent > 0 || !!(detail && detail.nothing),
+    this.nightNote(slug, 'recap', cycle, (sent > 0 && !(failed > 0)) || nothing,
                    Object.assign(clone(detail || {}), { sent, failed, state }));
     return { state };
   }
@@ -1033,7 +1044,7 @@ const PHONE_FNS = { mog_login: 1, mog_snapshot: 1, mog_save_counts: 1, mog_set_o
 // Written apart from template/editor/catalogEdit.js on purpose, so the host
 // test checks one against the other.
 const EDITOR_FNS = { mog_editor_login: 1, mog_editor_get: 1, mog_editor_apply: 1, mog_editor_undo: 1, mog_editor_review: 1,
-                     mog_history: 1, mog_recipients_get: 1, mog_recipients_save: 1, mog_editor_status: 1,
+                     mog_history: 1, mog_recipients_get: 1, mog_recipients_save: 1, mog_recipients_save2: 1, mog_editor_status: 1,
                      mog_editor_clear_lockout: 1, mog_invoices: 1 };
 
 // mog.recipients_check (schema_v9.sql), written from the SQL (the recipients
@@ -2543,7 +2554,18 @@ FakeSupabase.prototype.handleEditor = function (fn, p) {
     return ok(this.invoicesFor(slug, from, to, today));
   }
   if (fn === 'mog_recipients_get') return ok({ recipients: clone(s.recipients || []) });
-  if (fn === 'mog_recipients_save') {
+  if (fn === 'mog_recipients_save2') {
+    // v32 (audit #59): the list as loaded must be the stored one (who, name,
+    // on or off, GM; any order, the address in any case).
+    if (!Array.isArray(p.p_before)) return err('the list as loaded is required');
+    const sig = list => (list || []).filter(e => String(e.email || '').trim() || String(e.name || '').trim())
+      .map(e => [String(e.email || '').trim().toLowerCase(), String(e.name || '').trim(), e.active !== false, e.gm === true])
+      .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
+    if (JSON.stringify(sig(s.recipients)) !== JSON.stringify(sig(p.p_before))) {
+      return { ok: false, error: 'CONFLICT: the list was changed on another device', recipients: clone(s.recipients || []) };
+    }
+  }
+  if (fn === 'mog_recipients_save' || fn === 'mog_recipients_save2') {
     const chk = recipientsCheck(s.recipients || [], p.p_recipients, !!p.p_gm_edit);
     if (!chk.ok) return chk;
     s.recipients = chk.list;

@@ -366,6 +366,29 @@ async function runSuite(srcOf, seeds) {
       if (X.side.mails.length) fail('C retry', 'Apps Script sent a second recap for a cycle Supabase sent (' + X.side.mails.length + ')');
     });
 
+    await scen('a partial send tries the missed ones again (v32, audit #39)', async () => {
+      const X = movedStore(seedC, script, 'roll-play');
+      X.s.closeDirect = true;
+      const t0 = X.at(3, 30);
+      X.setAt(t0);
+      const active = RECIPIENTS.filter(r => r.active);
+      const missed = active[active.length - 1].email;
+      let down = true;
+      const mail = makeMail(m => down && m.to === missed);
+      await night(core, X.sb, mail);
+      const cycle = X.s.recapDue;
+      if (!cycle || X.s.recapSentFor || mail.sent.length !== active.length - 1) fail('C partial', 'try 1: due ' + cycle + ', flag ' + X.s.recapSentFor + ', sent ' + mail.sent.length);
+      const keys1 = mail.sent.map(m => m.to + '|' + m.idempotencyKey);
+      down = false;
+      X.setAt(t0 + 16 * 60000);
+      await night(core, X.sb, mail);
+      const try2 = mail.sent.slice(active.length - 1);
+      if (X.s.recapSentFor !== cycle || X.s.recapDue || !try2.some(m => m.to === missed)) fail('C partial', 'try 2: flag ' + X.s.recapSentFor + ', due ' + X.s.recapDue + ', to ' + try2.map(m => m.to).join(','));
+      if (keys1.some(k => !try2.some(m => m.to + '|' + m.idempotencyKey === k))) fail('C partial', 'try 2 changed a reached person\'s relay key, so the relay would mail them twice');
+      const rows = (X.sb.nightLog || []).filter(g => g.step === 'recap');
+      same('C partial', 'recap rows', rows.map(g => g.detail.state + ':' + g.ok), ['try again:false', 'sent:true']);
+    });
+
     await scen('three failed tries give up', async () => {
       const X = movedStore(seedC, script, 'an');
       X.s.closeDirect = true;

@@ -49,6 +49,9 @@ const LOCAL_FAIL_ROWS = {
   }, {
     why: V30_SYNC_CLOSED,
     rows: ['anon: mog.night_close, night_plan and night_recap_claim are closed; the two sync calls open']
+  }, {
+    why: 'schema_v32 tries a recap again while anyone was missed, on purpose (audit #39, Sebastian 2026-12-02); smoke_v32 checks the new rule (these rows passed against v23 to v31)',
+    rows: ['done: one reached sets the flag and settles it (try 2)', 'done: each try left a recap row (try again, then sent)']
   }],
   'smoke_v3.sql':  { why: V30_SYNC_CLOSED, rows: ['privileges: public key can call the new entry point'] },
   'smoke_v8.sql':  { why: V30_SYNC_CLOSED, rows: ['privileges: the public key can call the switch (it needs the sync key)'] },

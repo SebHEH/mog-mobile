@@ -267,6 +267,11 @@ check "v31 helper: night_alert_status not exposed"  404 ''   -X POST "${J[@]}" -
 check "v31 helper: night_alert_claim not exposed"   404 ''   -X POST "${J[@]}" -d '{}' "$(rpc night_alert_claim)"
 check "v31 helper: night_alert_done not exposed"    404 ''   -X POST "${J[@]}" -d '{"p_claimed_at":"2026-01-01T00:00:00Z","p_ok":true}' "$(rpc night_alert_done)"
 
+# schema v32 (audit #39, #59, #60, #61): one new entry point, refused without a real token; its helper closed.
+check "v32 recipients_save2: bogus token refused"   200 'SESSION' -X POST "${J[@]}" -d '{"p_token":"bogus","p_recipients":[],"p_before":[],"p_gm_edit":false}' "$(rpc mog_recipients_save2)"
+check "v32 helper: recipients_sig not exposed"      404 ''   -X POST "${J[@]}" -d '{"p_list":[]}' "$(rpc recipients_sig)"
+check "v32 helper: upsert_counts not exposed"       404 ''   -X POST "${J[@]}" -d '{"p_slug":"nosuchstore","p_cycle_date":"2026-01-01","p_default_vendor":"V","p_rows":[]}' "$(rpc upsert_counts)"
+
 echo "---"
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
