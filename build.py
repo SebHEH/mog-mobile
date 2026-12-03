@@ -388,6 +388,7 @@ def render_editor_page(page, title, name, boot, sb_cfg):
     head = ('<head>\n    <meta charset="utf-8">'
             '\n    <meta name="viewport" content="width=device-width, initial-scale=1.0">'
             '\n    <title>' + title + ' · ' + boot['store'] + '</title>'
+            '\n    <link rel="icon" type="image/png" href="../../icons/heh-192.png">'
             '\n    <script>window.MOG_SUPABASE = ' + js_json(sb_cfg) + '; window.MOG_EDITOR_PAGE = ' + js_json(name) + ';</script>'
             '\n    <script src="orderMath.js"></script>'
             '\n    <script src="catalogEdit.js"></script>'

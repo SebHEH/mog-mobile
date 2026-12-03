@@ -149,7 +149,8 @@ async function runSuite(srcOf) {
     };
     st({ phoneDirect: false }, 'phones', 'warn');
     st({ cycleDate: '2026-10-18', localNow: '2026-10-19 09:00' }, 'nightly', 'fail', 'still 2026-10-18');
-    st({ cycleDate: '2026-10-18', localNow: '2026-10-19 02:10' }, 'nightly', 'pass');
+    st({ cycleDate: '2026-10-18', localNow: '2026-10-19 00:40' }, 'nightly', 'pass');   // the close runs just after midnight
+    st({ cycleDate: '2026-10-18', localNow: '2026-10-19 01:10' }, 'nightly', 'fail', 'did not run');   // still due at 1 AM (#38, #67)
     st({ cycleDate: null }, 'nightly', 'fail', 'no cycle');
     const lock = st({ lockedForMs: 90000 }, 'lockout', 'warn', '2 more minutes');
     if (lock.fixId !== 'clear_lockout') fail('store', 'the lockout row has no fix');
@@ -234,8 +235,10 @@ async function runSuite(srcOf) {
     { name: 'inactive items counted', scenario: 'catalog', file: CE_FILE,
       find: "    const active = t.items.filter(it => it.active === true && s_(it.id) && s_(it.name));",
       replace: "    const active = t.items.filter(it => s_(it.id) && s_(it.name));" },
-    { name: 'the close counted missed before 4 AM', scenario: 'store', file: CE_FILE,
-      find: "    } else if (st.cycleDate >= today || hhmm < '04:00') {", replace: "    } else if (st.cycleDate >= today) {" },
+    { name: 'the close counted missed before 1 AM', scenario: 'store', file: CE_FILE,
+      find: "    } else if (st.cycleDate >= today || hhmm < '01:00') {", replace: "    } else if (st.cycleDate >= today) {" },
+    { name: 'the close still counted done until 4 AM (#67)', scenario: 'store', file: CE_FILE,
+      find: "    } else if (st.cycleDate >= today || hhmm < '01:00') {", replace: "    } else if (st.cycleDate >= today || hhmm < '04:00') {" },
     { name: 'backups placed for items with no area', scenario: 'catalog', file: CE_FILE,
       find: '      if (!area) continue;', replace: "      if (!area) { out.push({ id: id, name: s_(it.name), vendor: s_(it.primaryVendor), area: '' }); continue; }" },
     { name: 'repeated names matched by case', scenario: 'catalog', file: CE_FILE,

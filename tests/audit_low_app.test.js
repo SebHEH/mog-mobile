@@ -231,8 +231,11 @@ async function suite(src) {
   for (const k of ['hsShippedFrom', 'hsHeldFrom', "'recipientsGmLock'"]) if (template.indexOf(k) >= 0) bad('#55 dead text gone: ' + k);
 
   // #56
-  for (const [file, href, base] of [[T, '../icons/heh-192.png', 'template'], ['index.html', 'icons/heh-192.png', '.']]) {
-    const html = file === T ? template : src['index.html'];
+  // The store page, the hub, HQ (published at hq/) and the Manage pages
+  // (build.py writes their head; published at <slug>/editor/).
+  for (const [file, href, base] of [[T, '../icons/heh-192.png', 'template'], ['index.html', 'icons/heh-192.png', '.'],
+                                    ['template/hq/index.html', '../icons/heh-192.png', 'hq'], ['build.py', '../../icons/heh-192.png', 'rprfo/editor']]) {
+    const html = file === T ? template : src[file];
     if (html.indexOf('<link rel="icon" type="image/png" href="' + href + '">') < 0) bad('#56 ' + file + ' names its favicon');
     if (!fs.existsSync(path.join(F.REPO, base, href))) bad('#56 the favicon exists: ' + href);
   }
@@ -253,7 +256,8 @@ const CONTROLS = [
 
 (async () => {
   try {
-    const plain = { [T]: SRC(T), [SW]: SRC(SW), 'index.html': SRC('index.html') };
+    const plain = { [T]: SRC(T), [SW]: SRC(SW), 'index.html': SRC('index.html'),
+                    'template/hq/index.html': SRC('template/hq/index.html'), 'build.py': SRC('build.py') };
     const fails = await suite(plain);
     if (fails.length) {
       console.log('FAIL  ' + fails.length + ' problem(s):');

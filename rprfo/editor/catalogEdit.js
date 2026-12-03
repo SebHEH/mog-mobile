@@ -383,13 +383,15 @@
     const cycle = { cycleDate: st.cycleDate || '' };
     if (!st.cycleDate) {
       add('nightly', 'Last night\'s close', 'fail', 'The store has no cycle in Supabase yet.',
-        'Open the Sheet: 📱 Mobile API → Move this store to Supabase.', '', cycle);
-    } else if (st.cycleDate >= today || hhmm < '04:00') {
-      add('nightly', 'Last night\'s close', 'pass', 'The cycle open now is ' + st.cycleDate + '; the next close is at 3:30 AM.', '', '', cycle);
+        'Tell the maintainer: this store was never set up in Supabase.', '', cycle);
+    } else if (st.cycleDate >= today || hhmm < '01:00') {
+      // Supabase closes every store just after midnight (schema v25) and emails
+      // the maintainer when a close is still due at 1 AM (v31, audit #38, #67).
+      add('nightly', 'Last night\'s close', 'pass', 'The cycle open now is ' + st.cycleDate + '; the next close is just after midnight.', '', '', cycle);
     } else {
       add('nightly', 'Last night\'s close', 'fail',
-        'The cycle open now is still ' + st.cycleDate + ', so last night\'s 3:30 AM close did not run.',
-        'Open the app on a phone to start the new day, then install the nightly run: in the Sheet, 📱 Mobile API → 🩺 Store Health Check → "Nightly 3:30 AM run" → Fix.', '', cycle);
+        'The cycle open now is still ' + st.cycleDate + ', so last night\'s close did not run.',
+        'Nothing to do at the store: the close tries again every 15 minutes, and the maintainer gets an email when it is still due at 1 AM.', '', cycle);
     }
     const mins = Math.ceil((Number(st.lockedForMs) || 0) / 60000);
     add('lockout', 'PIN lockout', mins > 0 ? 'warn' : 'pass',
