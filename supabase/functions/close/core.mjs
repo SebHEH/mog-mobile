@@ -246,6 +246,21 @@ export function nyTime(iso) {
   return p.weekday + ' ' + p.month + ' ' + p.day + ', ' + p.hour + ':' + p.minute + ' ' + String(p.dayPeriod || '').toUpperCase();
 }
 
+// The backup alert's relay key: its New York day, not the claim's instant, so
+// a run that died after the relay sent gets "duplicate" from the claim an
+// hour later instead of a second email (audit #41). The relay keeps a key
+// only after a send that went through, so a failed send is still tried again.
+export function backupAlertKey(claimedAt) {
+  const d = new Date(String(claimedAt || ''));
+  if (isNaN(d.getTime())) return 'mog-backup-alert/' + String(claimedAt || '');
+  const p = {};
+  for (const x of new Intl.DateTimeFormat('en-CA', { timeZone: NY, year: 'numeric', month: '2-digit', day: '2-digit' })
+                    .formatToParts(d)) {
+    p[x.type] = x.value;
+  }
+  return 'mog-backup-alert/' + p.year + '-' + p.month + '-' + p.day;
+}
+
 function escHtml(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
@@ -295,7 +310,7 @@ async function runBackup(db, mail) {
   let res;
   try {
     res = await mail.send({ name: RECAP_NAME, to: claim.to, subject: email.subject, text: email.text, html: email.html,
-                            idempotencyKey: 'mog-backup-alert/' + String(claim.claimedAt || '') });
+                            idempotencyKey: backupAlertKey(claim.claimedAt) });
   } catch (e) {
     res = { ok: false, error: message(e) };
   }

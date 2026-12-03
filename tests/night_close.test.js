@@ -63,6 +63,8 @@ const NEW_EXECUTION = new vm.Script('_SB_CONFIG_ = null; _SB_SNAPSHOT_ = null; M
 const run = (side, fn) => { NEW_EXECUTION.runInContext(side.ctx); return fn(side.ctx); };
 const clone = v => JSON.parse(JSON.stringify(v === undefined ? null : v));
 const lf = s => String(s).replace(/\r\n/g, '\n');
+// The recap footer's sentence before and after audit #42 (the phone reset is gone).
+const FOOTER_42 = ['Order History will populate when reset runs tomorrow.', 'These orders are already in Order History.'];
 
 // ---- core.mjs, loaded from a copy so a control can plant into it or the .gs --------
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'mog-night-close-'));
@@ -283,6 +285,14 @@ async function runSuite(srcOf, seeds) {
       if (!recap.sections.length) continue;
       oldSide.ctx.sendRecapEmail_('a@example.com', clone(recap.sections), recap.cycleDate, recap.totalItems);
       newSide.ctx.sendRecapEmail_('a@example.com', clone(recap.sections), recap.cycleDate, recap.totalItems);
+      // The one change on purpose since the move (audit #42): the footer's last
+      // sentence. Applied to the old email, which must still carry the old one.
+      for (const m of oldSide.mails) {
+        if (String(m.htmlBody).indexOf(FOOTER_42[0]) < 0) fail('B case ' + n, 'the old email lost its footer sentence (the #42 rewrite proves nothing)');
+        m.htmlBody = String(m.htmlBody).split(FOOTER_42[0]).join(FOOTER_42[1]);
+        if (typeof m.body === 'string') m.body = m.body.split(FOOTER_42[0]).join(FOOTER_42[1]);
+      }
+      if (newSide.mails.some(m => String(m.htmlBody).indexOf(FOOTER_42[0]) >= 0)) fail('B case ' + n, 'the recap still says Order History fills in when reset runs (#42)');
       same('B case ' + n + ' (' + JSON.stringify(concept) + ')', 'MailApp arguments, old vs new', newSide.mails, oldSide.mails);
       const fnMail = core.recapEmail({ location, concept }, clone(rows), date);
       const o = oldSide.mails[0] || {};

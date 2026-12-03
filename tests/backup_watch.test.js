@@ -94,7 +94,7 @@ async function suite(core) {
     if (a1.text.indexOf('https://github.com/SebHEH/mog-backup/actions/workflows/backup.yml') < 0) bad('A', 'the text has the Actions link', a1.text);
     if (a1.html.indexOf('<a href="https://github.com/SebHEH/mog-backup/actions/workflows/backup.yml">') < 0) bad('A', 'the HTML links it', a1.html);
     if (a1.name !== 'Master Ordering Guide') bad('A', 'sent under the recaps\' name', a1.name);
-    if (!/^mog-backup-alert\/2026-11-13T22:00:00/.test(a1.idempotencyKey || '')) bad('A', 'the key is the claim\'s', a1.idempotencyKey);
+    if (a1.idempotencyKey !== 'mog-backup-alert/2026-11-13') bad('A', 'the key is the claim\'s New York day', a1.idempotencyKey);
   }
   if (!r1.ran.some(x => x.step === 'backup' && x.sent === 1)) bad('A', 'the run reports it', r1);
   if (sb.backupWatch.lastAlertOk !== true || sb.backupWatch.lastAlertAt !== T0 + 31 * H) bad('A', 'the send is kept as done', sb.backupWatch);
@@ -107,7 +107,13 @@ async function suite(core) {
   at(T0 + 55 * H);
   await night();
   if (mail.sent.length !== 2) bad('A', 'again a day later', mail.sent.length);
-  else if (mail.sent[1].idempotencyKey === mail.sent[0].idempotencyKey) bad('A', 'each claim its own key', mail.sent[1].idempotencyKey);
+  else if (mail.sent[1].idempotencyKey === mail.sent[0].idempotencyKey) bad('A', 'each day its own key', mail.sent[1].idempotencyKey);
+  // #41: a run that died after the relay sent is claimed again an hour later;
+  // the same key makes the relay answer "duplicate" instead of mailing twice.
+  const k1 = core.backupAlertKey(new Date(T0 + 31 * H).toISOString());
+  if (k1 !== core.backupAlertKey(new Date(T0 + 32 * H).toISOString())) bad('A', 'a claim an hour later the same day keeps the key', k1);
+  if (core.backupAlertKey('2026-11-14T03:30:00Z') !== 'mog-backup-alert/2026-11-13') bad('C', 'the key\'s day is New York\'s (10:30 PM on the 13th)', core.backupAlertKey('2026-11-14T03:30:00Z'));
+  if (core.backupAlertKey('2026-07-14T03:30:00Z') !== 'mog-backup-alert/2026-07-13') bad('C', 'the key\'s day is New York\'s in summer', core.backupAlertKey('2026-07-14T03:30:00Z'));
 
   mail.failing = true;
   at(T0 + 79 * H);
@@ -168,14 +174,16 @@ const CONTROLS = [
   { name: 'the night never runs the alert', find: "      else if (d.step === 'backup') ran.push(await runBackup(db, mail));\n", replace: '' },
   { name: 'the test step is not routed', find: "  if (body.step === 'backup_test') return runBackupTest(db, mail);\n", replace: '' },
   { name: 'the alert goes to another address',
-    find: "    res = await mail.send({ name: RECAP_NAME, to: claim.to, subject: email.subject, text: email.text, html: email.html,\n                            idempotencyKey: 'mog-backup-alert/'",
-    replace: "    res = await mail.send({ name: RECAP_NAME, to: 'x@example.com', subject: email.subject, text: email.text, html: email.html,\n                            idempotencyKey: 'mog-backup-alert/'" },
+    find: "    res = await mail.send({ name: RECAP_NAME, to: claim.to, subject: email.subject, text: email.text, html: email.html,\n                            idempotencyKey: backupAlertKey(",
+    replace: "    res = await mail.send({ name: RECAP_NAME, to: 'x@example.com', subject: email.subject, text: email.text, html: email.html,\n                            idempotencyKey: backupAlertKey(" },
   { name: 'a failed send keeps no error', find: "  await db.backupDone('alert', ok, ok ? { sent: 1, hours: claim.hours } : { error:", replace: "  if (ok) await db.backupDone('alert', ok, ok ? { sent: 1, hours: claim.hours } : { error:" },
   { name: 'the test is kept as the alert', find: "  await db.backupDone('test', ok,", replace: "  await db.backupDone('alert', ok," },
   { name: 'the subject drops the hours', find: "    subject = 'MOG backup: no good backup for ' + hoursText;", replace: "    subject = 'MOG backup: no good backup';" },
   { name: 'the Actions link dropped', find: "      'What to do: open Actions, Nightly backup: ' + BACKUP_ACTIONS_URL,", replace: "      'What to do: open Actions, Nightly backup.'," },
   { name: 'times read in UTC', find: "new Intl.DateTimeFormat('en-US', { timeZone: NY,", replace: "new Intl.DateTimeFormat('en-US', { timeZone: 'UTC'," },
-  { name: 'one key for every claim', find: "idempotencyKey: 'mog-backup-alert/' + String(claim.claimedAt || '') });", replace: "idempotencyKey: 'mog-backup-alert/' });" }
+  { name: 'one key for every claim', find: "idempotencyKey: backupAlertKey(claim.claimedAt) });", replace: "idempotencyKey: 'mog-backup-alert/' });" },
+  { name: 'the key is the claim\'s instant (#41)', find: "  return 'mog-backup-alert/' + p.year + '-' + p.month + '-' + p.day;", replace: "  return 'mog-backup-alert/' + String(claimedAt);" },
+  { name: 'the key\'s day read in UTC', find: "new Intl.DateTimeFormat('en-CA', { timeZone: NY,", replace: "new Intl.DateTimeFormat('en-CA', { timeZone: 'UTC'," }
 ];
 
 (async () => {

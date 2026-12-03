@@ -1062,7 +1062,7 @@ function recapEmailContent_(location, theme, sections, cycleDate, totalItems) {
 
   html += '<p style="color:#888;font-size:12px;margin-top:22px;border-top:1px solid #e5e7eb;padding-top:12px">';
   html += 'This is a recap of suggested orders. Place each vendor\'s order through their normal channel ';
-  html += '(portal, app, phone, email). Order History will populate when reset runs tomorrow.';
+  html += '(portal, app, phone, email). These orders are already in Order History.';
   html += '</p>';
   html += '</div>';
 
