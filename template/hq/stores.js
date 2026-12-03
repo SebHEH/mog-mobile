@@ -287,8 +287,19 @@
       if (!d) { derivedButton(); return; }
       K.created = d; K.form = blank(); K.msg = {}; K.pinFor = null;
       hq.S.view = 'stores';
-      await hq.load();
+      await reloadAfterSave();
       root.scrollTo && root.scrollTo(0, 0);
+    }
+    // After a save the server took: HQ's reload. One that fails must not leave
+    // "Saving…" on screen, or the boxes filled as if nothing happened (audit
+    // #75): the saved text stays, with what to do.
+    async function reloadAfterSave() {
+      try { await hq.load(); }
+      catch (err) {
+        const was = K.msg.list ? K.msg.list.text + ' ' : (K.created ? 'Created ' + K.created.location + '. ' : 'Saved. ');
+        K.msg = { list: { text: was + 'HQ couldn\'t reload (' + err.message + '): reload the page to see it.', bad: true } };
+        try { renderStores(); } catch (e) { /* the page's reload shows it */ }
+      }
     }
     function derivedButton() { const btn = $('ns-create'); if (btn) btn.disabled = !!missing(K.form) || K.busy; }
     async function savePin() {
@@ -300,7 +311,7 @@
       const d = await send('pin', { slug: st.slug, pin: a }, 'pin');
       if (!d) return;
       K.pinFor = null; K.msg = { list: { text: 'New PIN saved at ' + hq.storeName(st) + '. ' + hq.plural(d.signedOut, 'sign-in') + ' ended there.', bad: false } };
-      await hq.load();
+      await reloadAfterSave();
     }
     async function saveManager() {
       const a = ($('st-mp1') || {}).value || '', b = ($('st-mp2') || {}).value || '';
@@ -311,7 +322,7 @@
       const d = await send('managerPin', { pin: a }, 'mp');
       if (!d) return;
       K.mpOpen = false; K.msg = { list: { text: 'Manager PIN saved at all ' + d.stores + ' stores. ' + hq.plural(d.signedOut, 'manager-mode sign-in') + ' ended.', bad: false } };
-      await hq.load();
+      await reloadAfterSave();
     }
 
     // ---- Events (index.html passes each one here first) ----

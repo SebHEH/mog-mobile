@@ -1413,10 +1413,30 @@
             return rerender();
           }
           const counts = itemCounts(f, prodBy(done.id));
+          let countRefused = false;
           for (const c of counts) {
             c.lines[0].productId = done.id;
             const ok = await write('mog_wh_count', { p_count: c }, 'whit-status', () => 'Saved.');
-            if (!ok) break;
+            if (!ok) { countRefused = true; break; }
+          }
+          // The item saved and a count didn't (audit #74): say so, and keep the
+          // typed counts on the item as it's saved now, to save again (a count
+          // that landed now equals its stock, so only the rest go again).
+          if (countRefused) {
+            const why = ($('whit-status').textContent || '').replace(/^Not saved: /, '');
+            const now = prodBy(done.id);
+            const keep = now ? itemDraft(now) : f;
+            if (now) {
+              keep.places = keep.places.map(x => {
+                const typed = f.places.find(y => y.locationId === x.locationId);
+                return typed ? Object.assign({}, x, { now: typed.now, reason: typed.reason }) : x;
+              });
+            }
+            W.items.sel = done.id; W.items.draft = keep;
+            rerender();
+            say('whit-status', 'bad', (saved.length ? 'Saved ' + saved.join(', ') + ' and the item, but its count didn\'t: '
+                                                   : 'The item saved, its count didn\'t: ') + why);
+            return;
           }
           if (counts.length) saved.push(counts.length === 1 ? 'its count (in Stock history with its reason)' : 'its counts (in Stock history with their reasons)');
           W.items.sel = done.id;

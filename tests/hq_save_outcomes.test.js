@@ -1,0 +1,184 @@
+'use strict';
+// GATE: HQ and Happy Supply say what a save really did (audit 2026-12-02,
+// #74 and #75). The real template/hq/warehouse.js and stores.js run in a VM
+// with a stub DOM and host; HQ's save() is sliced from template/hq/index.html.
+//   - #74: Happy Supply's item save whose count the server refuses says the
+//     item saved and its count didn't, and keeps the typed count to save again;
+//     one whose count lands says both saved.
+//   - #75: a store PIN saved, then HQ's reload failing: no "Saving…" left on
+//     screen, no unhandled rejection, the saved text kept with what to do;
+//     HQ's save() over a failed reload says it saved, not "Not saved".
+// Each has a planted-defect control.
+//
+// Run bare: node tests/hq_save_outcomes.test.js. A passing run ends with "hq_save_outcomes: ALL PASS".
+
+const vm = require('vm');
+const F = require('./fake_apps_script.js');
+const { slices } = require('./slice_js.js');
+
+const WH = 'template/hq/warehouse.js', STS = 'template/hq/stores.js', IDX = 'template/hq/index.html';
+const tick = () => new Promise(r => setTimeout(r, 20));
+
+// ---- #74 ----
+async function itemSave(src, countAnswer) {
+  const els = {}, handlers = {};
+  const mk = id => ({ id, className: '', textContent: '', innerHTML: '', value: '', hidden: false, disabled: false,
+    setAttribute() {}, removeAttribute() {}, focus() {}, scrollIntoView() {}, getAttribute() { return null; }, closest() { return null; } });
+  const document = {
+    getElementById: id => (els[id] = els[id] || mk(id)),
+    querySelector: sel => (sel === '#main .wrap' ? { insertAdjacentHTML() {} } : null),
+    querySelectorAll: () => [],
+    addEventListener: (t, f) => { (handlers[t] = handlers[t] || []).push(f); }
+  };
+  const ctx = { document, console, Date, Intl, setTimeout, window: undefined, URL: {}, Blob: function () {} };
+  ctx.globalThis = ctx; vm.createContext(ctx); vm.runInContext(src, ctx);
+  const calls = [];
+  const data = (stockNow) => ({
+    settings: { markupPct: '10', deliveryFee: '0', version: 1 }, routes: [], stores: [], orders: [], pos: [], transfers: [], suppliers: [], deliveries: [],
+    locations: [{ id: 1, name: 'Berliner', active: true, heldBy: null, heldStore: null, countHow: 'hq', ord: 1, lastCount: null }],
+    products: [{ id: 7, name: 'Shrimp', pack: '10 LB', active: true, handlingFee: '6.50', version: 4, concept: '', avgCost: '10', lastReceipt: null,
+      stock: { '1': stockNow }, inTransit: 0, places: [{ locationId: 1, lowPoint: 0 }] }]
+  });
+  const host = {
+    token: () => 't', view: () => 'wh-items', go() {}, signedOut() {}, hq: () => null, CE: null, conceptName: k => k,
+    storeBy: () => null, shortName: s => s.slug, save: async () => true,
+    rpc: async (fn) => {
+      calls.push(fn);
+      if (fn === 'mog_wh_save') return { ok: true, data: Object.assign({ done: { id: 7, name: 'Shrimp' } }, data(2)) };
+      if (fn === 'mog_wh_count') return (countAnswer.ok || countAnswer.again) ? { ok: true, data: Object.assign({ done: {} }, data(5)) } : { ok: false, error: countAnswer.error };
+      return { ok: false, error: 'x' };
+    }
+  };
+  const wh = ctx.HQWarehouse.create(host);
+  const start = data(2); start.products[0].handlingFee = '6'; start.products[0].version = 3;
+  wh.take(start);
+  const box = attrs => ({ disabled: false, value: '', getAttribute: a => (a in attrs ? attrs[a] : null) });
+  const fire = async (type, t) => {
+    t.closest = s => (s === 'button' ? t : /v-wh-/.test(s) ? {} : null);
+    for (const f of handlers[type] || []) await f({ target: t });
+  };
+  await fire('click', box({ 'data-whitsel': '7' }));
+  const fee = box({ 'data-whitf': 'fee' }); fee.value = '6.50'; await fire('input', fee);
+  const now = box({ 'data-whitn': '1' }); now.value = '5'; await fire('input', now);
+  const why = box({ 'data-whitr': '1' }); why.value = 'recount'; await fire('input', why);
+  await fire('click', box({ 'data-wh': 'item-save' }));
+  const first = { calls: calls.slice(), status: Object.assign({}, els['whit-status'] || { className: '', textContent: '' }) };
+  // Save again after a refusal: the typed count must still be there to send.
+  countAnswer.again = true; calls.length = 0;
+  await fire('click', box({ 'data-wh': 'item-save' }));
+  return Object.assign(first, { again: calls.slice() });
+}
+
+// ---- #75 ----
+async function pinSave(src, loadFails) {
+  const ctx = { console, Date, Intl, setImmediate }; ctx.globalThis = ctx; vm.createContext(ctx);
+  vm.runInContext(src, ctx);
+  const els = {};
+  const el = id => (els[id] = els[id] || { id, value: '', textContent: '', className: '', innerHTML: '', hidden: false, focus() {}, setAttribute() {} });
+  const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const hq = {
+    $: id => el(id), esc, plural: (n, w) => n + ' ' + w + (n === 1 ? '' : 's'), CHEV: '', markHtml: () => '', conceptName: k => k,
+    shortName: s => s.slug, storeName: s => s.slug,
+    storeBy: slug => hq.S.data.stores.find(s => s.slug === slug), go: v => { hq.S.view = v; },
+    S: { token: 't', view: 'stores', data: { managerPin: { everyStore: true, setAt: '2026-01-01', setBy: 'x' },
+         stores: [{ slug: 'rpr', concept: 'roll-play', isTest: false, tables: { items: [] } }] } },
+    rpc: async () => ({ ok: true, data: { signedOut: 3, stores: 11 } }),
+    load: async () => { if (loadFails) throw new Error('Supabase answered 503'); },
+    signedOut: () => {}
+  };
+  const st = ctx.HQStores.create(hq);
+  let unhandled = null;
+  const onRej = e => { unhandled = String(e && e.message); };
+  process.on('unhandledRejection', onRej);
+  st.K.pinFor = 'rpr';
+  el('st-pin1').value = '1234'; el('st-pin2').value = '1234';
+  st.click({ hasAttribute: a => a === 'data-st-pin-save', getAttribute() { return ''; } });
+  await tick(); await tick();
+  process.removeListener('unhandledRejection', onRej);
+  return { unhandled, K: st.K, pinStatus: el('st-pin-status').textContent };
+}
+
+async function hqSave(html, loadFails) {
+  const els = {};
+  const ctx = {
+    console,
+    S: { busy: false, token: 't' },
+    $: id => (els[id] = els[id] || { className: '', textContent: '' }),
+    rpc: async () => ({ ok: true, data: { changes: [{ slug: 'rpr' }], libraries: [], by: 'HQ' } }),
+    load: async () => { if (loadFails) throw new Error('Supabase answered 503'); },
+    plural: (n, w) => n + ' ' + w + (n === 1 ? '' : 's'), libName: k => k, libKey: (c, s) => c + s,
+    keepToken() {}, showSignin() {}
+  };
+  vm.createContext(ctx);
+  vm.runInContext(slices(html, ['save']), ctx);
+  let reset = 0;
+  const ok = await ctx.save([{ st: { slug: 'rpr' }, out: { ops: [{}], label: 'x' } }], 'st', () => { reset++; });
+  return { ok, reset, status: els.st || {} };
+}
+
+async function suite(src) {
+  const fails = [];
+  const bad = (what, got) => fails.push(what + (got === undefined ? '' : ' :: ' + JSON.stringify(got).slice(0, 240)));
+  try {
+    const refused = await itemSave(src[WH], { ok: false, error: 'REJECTED: that place is closed' });
+    if (refused.calls.join('>') !== 'mog_wh_save>mog_wh_count') bad('#74 the calls', refused.calls);
+    if (!/bad/.test(refused.status.className) || !/its count didn't/.test(refused.status.textContent) || !/that place is closed/i.test(refused.status.textContent)) {
+      bad('#74 a refused count says the item saved and its count didn\'t, and why', [refused.status.className, refused.status.textContent]);
+    }
+    if (refused.again.indexOf('mog_wh_count') < 0) bad('#74 the refused count is kept to save again', refused.again);
+    const landed = await itemSave(src[WH], { ok: true });
+    if (!/good/.test(landed.status.className) || !/its count/.test(landed.status.textContent)) bad('#74 a count that lands says both saved', [landed.status.className, landed.status.textContent]);
+  } catch (e) { bad('#74 threw: ' + (e.stack || e)); }
+  try {
+    const p = await pinSave(src[STS], true);
+    if (p.unhandled) bad('#75 a failed reload after a PIN save is an unhandled rejection', p.unhandled);
+    const msg = (p.K.msg && p.K.msg.list) || {};
+    if (!/New PIN saved/.test(msg.text || '') || !/couldn't reload/.test(msg.text || '') || msg.bad !== true) bad('#75 the PIN save keeps its saved text, with what to do', msg);
+    const ok = await pinSave(src[STS], false);
+    if (ok.unhandled || /couldn't reload/.test(((ok.K.msg || {}).list || {}).text || '')) bad('#75 a good reload says nothing extra', ok.K.msg);
+  } catch (e) { bad('#75 stores threw: ' + (e.stack || e)); }
+  try {
+    const s1 = await hqSave(src[IDX], true);
+    if (s1.ok !== true || s1.reset !== 1) bad('#75 save() over a failed reload still answers saved', s1);
+    if (/Not saved/.test(s1.status.textContent) || !/Saved at 1 store/.test(s1.status.textContent) || !/couldn't reload/.test(s1.status.textContent)) bad('#75 save() says it saved, and the reload failed', s1.status.textContent);
+    const s2 = await hqSave(src[IDX], false);
+    if (s2.status.className !== 'status good' || !/^Saved at 1 store/.test(s2.status.textContent)) bad('#75 save() with a good reload', s2.status);
+  } catch (e) { bad('#75 save() threw: ' + (e.stack || e)); }
+  return fails;
+}
+
+const CONTROLS = [
+  { name: '#74 a refused count is reported as saved', file: WH, find: '          if (countRefused) {', replace: '          if (false) {' },
+  { name: '#74 the typed count is dropped', file: WH, find: '            W.items.sel = done.id; W.items.draft = keep;', replace: '            W.items.sel = done.id; W.items.draft = null;' },
+  { name: '#75 the PIN save awaits a reload that can throw', file: STS, find: '      try { await hq.load(); }\n      catch (err) {\n        const was', replace: '      { await hq.load(); }\n      if (false) {\n        const was' },
+  { name: '#75 save() reports a failed reload as not saved', file: IDX,
+    find: "        try { await load(); }\n        catch (err) { say('bad', done + ' HQ couldn\\'t reload (' + err.message + '): reload the page to see it.'); return true; }",
+    replace: '        await load();' }
+];
+
+(async () => {
+  try {
+    const plain = { [WH]: F.source(null, WH), [STS]: F.source(null, STS), [IDX]: F.source(null, IDX) };
+    const fails = await suite(plain);
+    if (fails.length) {
+      console.log('FAIL  ' + fails.length + ' problem(s):');
+      for (const f of fails) console.log('  ' + f);
+      process.exitCode = 1;
+      return;
+    }
+    console.log('PASS  #74 Happy Supply\'s item save says when its count was refused, and keeps it; #75 HQ saves over a failed reload say they saved');
+    let missed = 0;
+    for (const c of CONTROLS) {
+      const planted = Object.assign({}, plain, { [c.file]: F.plant(plain[c.file], c.find, c.replace) });
+      let caught;
+      try { caught = (await suite(planted)).length > 0; } catch (e) { caught = true; }
+      if (!caught) { missed++; console.log('FAIL  control not caught: ' + c.name); }
+    }
+    if (missed) { process.exitCode = 1; return; }
+    console.log('PASS  all ' + CONTROLS.length + ' planted defects caught');
+    console.log('hq_save_outcomes: ALL PASS');
+  } catch (e) {
+    console.log('FAIL  threw: ' + (e.stack || e));
+    process.exitCode = 1;
+  }
+})();

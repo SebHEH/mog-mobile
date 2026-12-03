@@ -1183,12 +1183,16 @@
         }
         reset();
         S.busy = false;
-        await load();
         const n = r.data.changes.length, libs = r.data.libraries || [];
         const parts = [];
         if (n) parts.push('Saved at ' + plural(n, 'store') + '. Each store sees it in Manage → Changes, by ' + r.data.by + '.');
         if (libs.length) parts.push('Saved the ' + libs.map(l => libName(libKey(l.concept, l.side))).join(' and ') + (libs.length === 1 ? ' library.' : ' libraries.'));
-        say('good', parts.join(' ') || 'Saved the vendor names. No store needed a change.');
+        const done = parts.join(' ') || 'Saved the vendor names. No store needed a change.';
+        // Saved everywhere: a reload that fails after it must not read as
+        // "Not saved" (audit #75).
+        try { await load(); }
+        catch (err) { say('bad', done + ' HQ couldn\'t reload (' + err.message + '): reload the page to see it.'); return true; }
+        say('good', done);
         return true;
       } catch (err) {
         say('bad', 'Not saved: ' + err.message);
