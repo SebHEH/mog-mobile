@@ -2,7 +2,8 @@
 // GATE: Order history's Invoices (schema_v28.sql; Donny's picks, 2026-12-01).
 // Each vendor a store ordered from on a day is one expected invoice; it counts
 // as scanned when MarginEdge has that vendor's invoice (Grok Bot sends them
-// through mog_invoices_put) dated from the order's day up to the same store's
+// through mog_invoices_put) dated after the order's day (schema v33; a
+// same-day invoice does not count) up to the same store's
 // next order from it. The SQL is pinned by supabase/tests/smoke_v28.sql in
 // PGlite; here, against the fake Supabase (fake_supabase.js copies its rules):
 //   - the fake gives smoke_v28's own answers on smoke_v28's own data, so the
@@ -168,6 +169,25 @@ function fakeProblems(Fk) {
   const vk = Fk.vendorKey;
   if (!(vk('Gold Crust Baking Co., Inc.') === 'gold crust baking' && vk('The Chef Warehouse') === 'chef warehouse' &&
         vk('B&T Distributors LLC') === 'b t distributors' && vk('Amazon.com') === 'amazon' && vk('  SYSCO ') === 'sysco' && vk(null) === '')) bad('vendor_key');
+
+  // schema v33: an invoice dated the order's own day does not match it. 11-02's
+  // Sysco keeps S-1 (dated 11-03); an order whose only invoice is that day stays missing.
+  put(key, 9000028, [inv('zz28-same', 'Sysco', '2026-11-02', '15', 'S-SAME')]);
+  sb.stores.get('zztest28').log.push({ cycleDate: '2026-11-07', seq: 1, vendor: 'Depot', id: 'ITEM-0001', name: 'Thing', pack: '', area: '',
+                                      onHandPrev: null, qty: 1, loggedAt: null });
+  sb.stores.get('zztest28').log.push({ cycleDate: '2026-11-06', seq: 1, vendor: 'CreditOnly', id: 'ITEM-0001', name: 'Thing', pack: '', area: '',
+                                      onHandPrev: null, qty: 1, loggedAt: null });
+  put(key, 9000028, [inv('zz28-depot', 'Depot', '2026-11-07', '12', 'D-SAME'),
+                     inv('zz28-cronly', 'CreditOnly', '2026-11-07', '-8', 'CR-ONLY')]);
+  r = read(t28, '2026-11-01', '2026-11-07');
+  if (matched(r, '2026-11-02', 'Sysco') !== 'S-1') bad('a same-day invoice does not take 11-02 (it keeps S-1)', r.data && r.data.orders);
+  if (matched(r, '2026-11-07', 'Depot') !== null) bad('an order whose only invoice is the same day stays missing', matched(r, '2026-11-07', 'Depot'));
+  if (matched(r, '2026-11-06', 'CreditOnly') !== null) bad('a credit is not an order\'s invoice', matched(r, '2026-11-06', 'CreditOnly'));
+  sb.stores.get('zztest28').log.pop();
+  sb.stores.get('zztest28').log.pop();
+  sb.me.invoices.delete('zz28-same');
+  sb.me.invoices.delete('zz28-depot');
+  sb.me.invoices.delete('zz28-cronly');
   return { out, sb, key };
 }
 
@@ -290,6 +310,8 @@ async function problems(srcOf) {
 }
 
 const CONTROLS = [
+  { name: 'the fake matches an invoice on the order\'s own day', file: 'tests/fake_supabase.js',
+    find: 'i.date > o.date && i.date <= lastDay', replace: 'i.date >= o.date && i.date <= lastDay' },
   { name: 'the fake counts a credit as an order\'s invoice', file: 'tests/fake_supabase.js',
     find: 'filter(i => units.indexOf(i.unit) >= 0 && !(i.total !== null && i.total < 0))', replace: 'filter(i => units.indexOf(i.unit) >= 0)' },
   { name: 'the fake lets BOH and FOH share an invoice', file: 'tests/fake_supabase.js',

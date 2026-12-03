@@ -10,6 +10,8 @@ If this doc and `CLAUDE.md` conflict on a fact, `CLAUDE.md` wins for structure a
 
 **Every store runs on Supabase and one app (as of 2026-10-20).**
 
+- **Schema v33 is in the repo and not live yet** (weekly unscanned-invoices email, Sunday 8:00 AM America/New_York, to each MarginEdge-linked store's active GMs; an invoice matches only when its date is after the order date). It goes live when a maintainer pastes [supabase/schema_v33.sql](../supabase/schema_v33.sql), redeploys the Edge Function `close`, and re-runs [supabase/night_schedule.sql](../supabase/night_schedule.sql) so `mog.unscanned_test` exists. Smoke is [supabase/tests/smoke_v33.sql](../supabase/tests/smoke_v33.sql).
+
 - **Phones** count straight into Supabase (`phone_direct` on all 10 stores).
 - **The catalog, order history, recipients and People** live in Supabase and are edited in the app on a computer (`editor_direct` on all 10).
 - **The Sheets are retired** (Sheet retirement step 5, 2026-11-20): frozen in Drive, every store's web app and the template's archived, nothing deployed to them. Supabase closes every store just after midnight and sends the recap through the mail relay; the nightly off-site backup covers every table.

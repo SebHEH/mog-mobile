@@ -2728,7 +2728,8 @@ FakeSupabase.prototype.handleInvoicesPut = function (p) {
 
 // mog_invoices' answer for one store: at its MarginEdge location (the orders of every store it
 // covers, together, oldest first), an order takes the earliest invoice not yet taken from that
-// vendor, dated from its day up to and including the same store's next order from that vendor,
+// vendor, dated after its day (schema v33; an invoice on the order's own day belongs to the
+// previous order) up to and including the same store's next order from that vendor,
 // 14 days at most; a credit never counts. Orders up to 14 days before the window go first, and
 // orders up to 14 days after it still end its last orders' days. v29: an order also takes an
 // invoice under its store vendor's MarginEdge name (meName).
@@ -2766,7 +2767,7 @@ FakeSupabase.prototype.invoicesFor = function (slug, from, to, today) {
     const lastDay = next && next < addDays(o.date, 14) ? next : addDays(o.date, 14);
     const keys = new Set([o.vkey].concat(o.mkey ? [o.mkey] : [],
                                          me.aliases.filter(a => vendorKey(a.vendor) === o.vkey).map(a => vendorKey(a.meVendor))));
-    const pick = invoices.filter(i => !used.has(i.id) && keys.has(i.vendorKey) && i.date >= o.date && i.date <= lastDay)
+    const pick = invoices.filter(i => !used.has(i.id) && keys.has(i.vendorKey) && i.date > o.date && i.date <= lastDay)
       .sort((a, b) => cmp(a.date, b.date) || cmp(a.id, b.id))[0] || null;
     if (pick) used.add(pick.id);
     if (o.slug !== slug || o.date < from || o.date > to) continue;

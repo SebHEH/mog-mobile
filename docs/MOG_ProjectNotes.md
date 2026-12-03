@@ -65,7 +65,7 @@ Facts and gotchas every Claude session in this repo needs, whoever is running it
   - **SQL that creates or alters a role is tested as a non-superuser.** Supabase's `postgres` isn't a superuser and PGlite's is; `nosuperuser` failed live on 2026-11-11 (`mog-supabase-schema`).
   - **A value copied from the SQL Editor's result grid can carry a trailing newline** (the backup's secret did, 2026-11-11).
 - **The nightly close in Supabase (Sheet retirement step 2, live 2026-11-11; `docs/MOG_SheetRetirement_Spec.md`, "Step 2").**
-  - **What runs:** `pg_cron` job `mog-night` every 15 minutes runs `mog.night_tick()`. When `mog.night_due()` names a close, a recap or a shadow, it posts once to the Edge Function `close` with Vault's secret `mog_night_secret`.
+  - **What runs:** `pg_cron` job `mog-night` every 15 minutes runs `mog.night_tick()`. When `mog.night_due()` names a close, a recap, a shadow, the backup or night alert, or (schema v33) a store's Sunday unscanned-invoices email, it posts once to the Edge Function `close` with Vault's secret `mog_night_secret`.
   - **Where to look:**
     - `mog.night_log`: one row per close, recap, shadow or test;
     - `net._http_response`: the function's answers, kept 6 hours;
@@ -121,6 +121,8 @@ Facts and gotchas every Claude session in this repo needs, whoever is running it
 - **Vendor names:** matched ignoring case, punctuation and endings like Inc., LLC, Co. and .com (`mog.vendor_key`). A name that still differs is set on the vendor at that store: Manage → Vendors → the vendor → **MarginEdge name** (schema v29, `mog.vendors.me_name`; Baldor → "Baldor Specialty Foods Inc."). It's per store, like the delivery days: BOH and FOH each set their own, it's logged in Changes and undoable, and phones never get it. An order that shows "Not scanned yet" while MarginEdge has the invoice usually needs one. An order logged under a vendor's old name (before a rename) still matches only on that old name.
 - **The company-wide alias list** (`mog.me_vendor_aliases`, MarginEdge's spelling → a store vendor's name, every store) still counts too; it has no page and is set in the SQL Editor. Prefer the vendor's MarginEdge name.
 - **MarginEdge's API has the same fields** (the claude.ai MarginEdge connector's `Get_orders`), so the scrape could be swapped for it later without changing where the data lives.
+- **An invoice counts only when its date is after the order date** (schema v33). MarginEdge dates the invoice the delivery day, the day after the MOG order, so an invoice on the order's own day was clearing the wrong order. The Invoices tab and the weekly email share `mog.me_matched_orders`.
+- **Sunday 8:00 AM ET, each linked store's active GMs get one email** of the orders from 8 days before that Sunday through the Friday before it (2 days before) that are still unscanned. No email when nothing is missing, when there is no active GM, when the store is not in `mog.me_units`, or when it is a test store. A failed send is tried again 15 minutes later, 3 times. A maintainer previews one store with `select mog.unscanned_test('<slug>', '<address>');` after [supabase/night_schedule.sql](../supabase/night_schedule.sql) is re-run; that does not mark the week sent.
 
 ## Happy Supply, the warehouse (schema v13)
 
