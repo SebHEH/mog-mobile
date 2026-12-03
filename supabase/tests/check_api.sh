@@ -272,6 +272,15 @@ check "v32 recipients_save2: bogus token refused"   200 'SESSION' -X POST "${J[@
 check "v32 helper: recipients_sig not exposed"      404 ''   -X POST "${J[@]}" -d '{"p_list":[]}' "$(rpc recipients_sig)"
 check "v32 helper: upsert_counts not exposed"       404 ''   -X POST "${J[@]}" -d '{"p_slug":"nosuchstore","p_cycle_date":"2026-01-01","p_default_vendor":"V","p_rows":[]}' "$(rpc upsert_counts)"
 
+# schema v33 (the weekly unscanned-invoices email, and the stricter invoice match). Nothing new is public.
+check "v33 unscanned_runs table: not reachable"     404 ''   "$URL/rest/v1/unscanned_runs"
+check "v33 unscanned_sent table: not reachable"     404 ''   "$URL/rest/v1/unscanned_sent"
+check "v33 helper: unscanned_claim not exposed"     404 ''   -X POST "${J[@]}" -d '{"p_slug":"nosuchstore"}' "$(rpc unscanned_claim)"
+check "v33 helper: unscanned_done not exposed"      404 ''   -X POST "${J[@]}" -d '{"p_slug":"nosuchstore","p_sunday":"2026-11-29","p_sent":[],"p_failed":0}' "$(rpc unscanned_done)"
+check "v33 helper: unscanned_test_data not exposed" 404 ''   -X POST "${J[@]}" -d '{"p_slug":"nosuchstore"}' "$(rpc unscanned_test_data)"
+check "v33 helper: unscanned_missing not exposed"   404 ''   -X POST "${J[@]}" -d '{"p_slug":"nosuchstore","p_sunday":"2026-11-29"}' "$(rpc unscanned_missing)"
+check "v33 helper: me_matched_orders not exposed"   404 ''   -X POST "${J[@]}" -d '{"p_units":[1],"p_from":"2026-11-21","p_to":"2026-11-27"}' "$(rpc me_matched_orders)"
+
 echo "---"
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

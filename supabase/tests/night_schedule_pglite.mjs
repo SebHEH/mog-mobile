@@ -126,6 +126,13 @@ await one(`select mog.night_alert_test() as id`);
 const areq = await one(`select r.body, r.headers ->> 'x-mog-night' = s.secret as secret_sent
                           from net.requests r, vault.secrets s where s.name = 'mog_night_secret' order by r.id desc limit 1`);
 ok(areq.secret_sent && JSON.stringify(areq.body) === JSON.stringify({ step: 'alert_test' }), 'night_alert_test posts the alert_test step: ' + JSON.stringify(areq.body));
+
+// The weekly unscanned-invoices email (schema v33): its test posts the unscanned_test step.
+await one(`select mog.unscanned_test('zzsched', 'me@example.com') as id`);
+const ureq = await one(`select r.body, r.headers ->> 'x-mog-night' = s.secret as secret_sent
+                          from net.requests r, vault.secrets s where s.name = 'mog_night_secret' order by r.id desc limit 1`);
+ok(ureq.secret_sent && JSON.stringify(ureq.body) === JSON.stringify({ to: 'me@example.com', slug: 'zzsched', step: 'unscanned_test' }),
+   'unscanned_test posts the unscanned_test step: ' + JSON.stringify(ureq.body));
 await db.exec(`select mog.provision_store('zzalert');
                insert into mog.catalog (slug, version, payload) values ('zzalert', 1, '{}'::jsonb) on conflict (slug) do nothing;
                insert into mog.store_state (slug, cycle_date, day_of_week) values ('zzalert', current_date - 3, 'Mon');
@@ -157,8 +164,9 @@ const priv = await one(`select has_function_privilege('anon', 'mog.night_tick()'
                                has_function_privilege('anon', 'mog.night_secret_ok(text)', 'execute') b,
                                has_function_privilege('anon', 'mog.night_test(text, date, text)', 'execute') c,
                                has_function_privilege('anon', 'mog.backup_watch_test()', 'execute') d,
-                               has_function_privilege('anon', 'mog.night_alert_test()', 'execute') e`);
-ok(!priv.a && !priv.b && !priv.c && !priv.d && !priv.e, 'anon can call none of night_tick, night_secret_ok, night_test, backup_watch_test, night_alert_test');
+                               has_function_privilege('anon', 'mog.night_alert_test()', 'execute') e,
+                               has_function_privilege('anon', 'mog.unscanned_test(text, text)', 'execute') f`);
+ok(!priv.a && !priv.b && !priv.c && !priv.d && !priv.e && !priv.f, 'anon can call none of night_tick, night_secret_ok, night_test, backup_watch_test, night_alert_test, unscanned_test');
 
 // supabase/tests/night_shadow_check.sql: a shadow that matches Apps Script's log, and one that doesn't.
 await db.exec(`

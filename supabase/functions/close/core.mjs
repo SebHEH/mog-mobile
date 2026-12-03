@@ -460,9 +460,165 @@ async function runAlertTest(db, mail) {
   return { ok, subject: email.subject, sample: problems === ALERT_TEST_SAMPLE, error: ok ? null : res && res.error };
 }
 
+// ---- The weekly unscanned-invoices email (schema v33) --------------------
+// Sunday 8:00 AM New York, one email per active GM, for the orders from 8
+// days before that Sunday through 2 days before it that MarginEdge has not
+// scanned. The claim (mog.unscanned_claim) already decided who and what;
+// this only draws the email and sends it. Styling follows the daily recap
+// (RecapEmail.gs): one concept-coloured band, literal hexes, no stylesheet.
+
+const UNSCANNED_INTRO = 'These orders from the past week do not have a matching scanned invoice in MarginEdge yet. Please check for paper or emailed invoices and upload them to MarginEdge.';
+const UNSCANNED_FOOTER = 'Sent every Sunday at 8:00 AM ET to active GM recipients in Master Ordering Guide (using invoice data synced from MarginEdge at 6:00 PM ET). Orders placed within the last 48 hours are excluded so deliveries have time to be scanned. View full details in the Order History \u2192 Invoices tab.';
+
+// Noon UTC, so the calendar day does not shift with the server's zone.
+function ymdParts(iso) {
+  const d = new Date(String(iso || '') + 'T12:00:00Z');
+  return { y: d.getUTCFullYear(), m: MONTHS[d.getUTCMonth()], d: d.getUTCDate(), dow: DAYS[d.getUTCDay()] };
+}
+
+export function unscannedRange(from, to) {
+  const a = ymdParts(from), b = ymdParts(to);
+  const left = a.m + ' ' + a.d + (a.y === b.y ? '' : ', ' + a.y);
+  return left + ' \u2013 ' + b.m + ' ' + b.d + ', ' + b.y;
+}
+
+function unscannedWhen(iso) {
+  const a = ymdParts(iso);
+  return a.dow + ', ' + a.m + ' ' + a.d;
+}
+
+function ntext(n, one, many) {
+  return n + ' ' + (Number(n) === 1 ? one : many);
+}
+
+// Sub-line colour that reads on the band, the same luminance pick as the recap.
+function bandSubColor(bandBg, bandText) {
+  let hex = String(bandBg || '').replace('#', '');
+  if (hex.length === 3) hex = hex[0] + hex[0] + hex[1] + hex[1] + hex[2] + hex[2];
+  const lum = parseInt(hex.substr(0, 2), 16) * 0.299 + parseInt(hex.substr(2, 2), 16) * 0.587 + parseInt(hex.substr(4, 2), 16) * 0.114;
+  if (lum > 150) return '#6b5f43';
+  return String(bandText || '').toLowerCase() === '#ffffff' ? '#dcdce6' : '#cfcfcf';
+}
+
+// { subject, text, html } for one store's missing orders.
+// claim: { slug, location, concept, from, to, missing: [{ date, vendor, items, days }] }
+export function unscannedEmail(claim) {
+  const c = claim || {};
+  const slug = String(c.slug || '').toUpperCase();
+  const location = String(c.location || '');
+  const theme = conceptTheme_(c.concept);
+  const missing = Array.isArray(c.missing) ? c.missing : [];
+  const n = missing.length;
+  const range = unscannedRange(c.from, c.to);
+  const subject = '[' + slug + '] Unscanned Invoices (' + n + ' missing)';
+  const bandBg = theme.accent, bandText = theme.bannerFont, ink = theme.ink;
+  const bandSub = bandSubColor(bandBg, bandText);
+
+  let text = 'WEEKLY UNSCANNED INVOICES\n=========================\n\n';
+  text += UNSCANNED_INTRO + '\n\n';
+  text += 'Location: ' + location + '\n';
+  text += 'Orders:   ' + range + '\n';
+  text += 'Missing:  ' + n + '\n\n';
+  for (const row of missing) {
+    text += '  ' + unscannedWhen(row.date) + '  ' + row.vendor + '  ' + ntext(row.items, 'item', 'items')
+         + '  ' + ntext(row.days, 'day', 'days') + '\n';
+  }
+  text += '\n' + UNSCANNED_FOOTER + '\n';
+
+  let html = '<div style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;max-width:640px;margin:0 auto;color:#1f2937">';
+  html += '<table role="presentation" style="width:100%;border-collapse:collapse;margin:0 0 14px">';
+  html += '<tr><td style="background:' + bandBg + ';padding:18px 20px;border-radius:8px">';
+  html += '<div style="color:' + bandText + ';font-size:22px;font-weight:700;line-height:1.2">' + escHtml(location) + '</div>';
+  html += '<div style="color:' + bandText + ';font-size:15px;font-weight:600;margin-top:4px">Weekly Unscanned Invoices</div>';
+  html += '<div style="color:' + bandSub + ';font-size:12px;margin-top:6px">Orders ' + escHtml(range) + ' &middot; ' + ntext(n, 'missing invoice', 'missing invoices') + '</div>';
+  html += '</td></tr></table>';
+  html += '<p style="color:#444;font-size:13px;margin:0 0 18px;line-height:1.45">' + escHtml(UNSCANNED_INTRO) + '</p>';
+  html += '<h3 style="color:' + ink + ';margin:20px 0 6px;font-size:16px;border-bottom:2px solid ' + ink + ';padding-bottom:6px">Missing Invoices (' + n + ')</h3>';
+  html += '<table style="width:100%;border-collapse:collapse;font-size:14px">';
+  html += '<tr style="background:#f4f5f7">';
+  html += '<th style="padding:7px 8px;text-align:left;font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:#888">Order Date</th>';
+  html += '<th style="padding:7px 8px;text-align:left;font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:#888">Vendor</th>';
+  html += '<th style="padding:7px 8px;text-align:right;font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:#888">Items</th>';
+  html += '<th style="padding:7px 8px;text-align:right;font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:#888">Days Waiting</th>';
+  html += '</tr>';
+  for (const row of missing) {
+    const hot = Number(row.days) >= 5;
+    const dayStyle = hot ? 'color:#c2410c;font-weight:700' : 'color:#9aa0a6;font-weight:400';
+    html += '<tr>';
+    html += '<td style="padding:9px 8px;border-bottom:1px solid #eef0f2;color:#1f2937">' + escHtml(unscannedWhen(row.date)) + '</td>';
+    html += '<td style="padding:9px 8px;border-bottom:1px solid #eef0f2;color:#1f2937;font-weight:700">' + escHtml(row.vendor) + '</td>';
+    html += '<td style="padding:9px 8px;border-bottom:1px solid #eef0f2;text-align:right;color:#1f2937">' + escHtml(ntext(row.items, 'item', 'items')) + '</td>';
+    html += '<td style="padding:9px 8px;border-bottom:1px solid #eef0f2;text-align:right;' + dayStyle + '">' + escHtml(ntext(row.days, 'day', 'days')) + '</td>';
+    html += '</tr>';
+  }
+  html += '</table>';
+  html += '<p style="color:#888;font-size:12px;margin-top:22px;border-top:1px solid #e5e7eb;padding-top:12px">' + escHtml(UNSCANNED_FOOTER) + '</p>';
+  html += '</div>';
+  return { subject, text, html };
+}
+
+// The relay keeps a key 6 hours. Tries are 15 minutes apart, 3 at most, so a
+// retry of someone already accepted is answered, not sent again.
+export function unscannedIdempotencyKey(slug, sunday, email) {
+  const who = String(email || '').trim().toLowerCase();
+  return ('mog-unscanned/' + slug + '/' + sunday + '/' + who).slice(0, 256);
+}
+
+// One store's weekly email: claimed first, then one message per GM the claim
+// still owes, then the outcome. A quiet week (nothing missing) sends nothing.
+async function runUnscanned(db, mail, slug) {
+  const claim = await db.unscannedClaim(slug);
+  if (!claim || !claim.due) {
+    return { slug, step: 'unscanned', due: false, quiet: !!(claim && claim.quiet), reason: (claim && claim.reason) || null };
+  }
+  const email = unscannedEmail(claim);
+  const recipients = Array.isArray(claim.recipients) ? claim.recipients : [];
+  let sent = 0, failed = 0;
+  const sentTo = [], errors = [];
+  for (const r of recipients) {
+    let res;
+    try {
+      res = await mail.send({
+        name: RECAP_NAME, to: r.email, subject: email.subject, text: email.text, html: email.html,
+        idempotencyKey: unscannedIdempotencyKey(slug, claim.sunday, r.email) });
+    } catch (e) {
+      res = { ok: false, error: message(e) };
+    }
+    if (res && res.ok) { sent++; sentTo.push(String(r.email || '').trim().toLowerCase()); }
+    else { failed++; if (errors.length < 5) errors.push(String((res && res.error) || 'failed').slice(0, 200)); }
+  }
+  await db.unscannedDone(slug, claim.sunday, sentTo, failed,
+    Object.assign({ attempt: claim.attempt, recipients: recipients.length, missing: (claim.missing || []).length },
+                  errors.length ? { errors } : {}));
+  return { slug, step: 'unscanned', sunday: claim.sunday, sent, failed, missing: (claim.missing || []).length };
+}
+
+// One store's email to one address, so a maintainer can see it
+// (body: { step: 'unscanned_test', slug, to }). Does not mark the week sent;
+// the address is not logged.
+async function runUnscannedTest(db, mail, body) {
+  const slug = String(body.slug || ''), to = String(body.to || '').trim();
+  if (!slug || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+    return { ok: false, error: 'a test needs slug and to' };
+  }
+  const data = await db.unscannedTest(slug);
+  if (!data || !data.ok) return { ok: false, error: (data && data.error) || 'no data' };
+  const email = unscannedEmail(data);
+  let res;
+  try {
+    res = await mail.send({ name: RECAP_NAME, to, subject: email.subject, text: email.text, html: email.html,
+                            idempotencyKey: ('mog-unscanned-test/' + slug + '/' + data.sunday + '/' + to.toLowerCase()).slice(0, 256) });
+  } catch (e) {
+    res = { ok: false, error: message(e) };
+  }
+  await db.note(slug, 'unscanned_test', data.sunday, !!(res && res.ok), res && res.ok ? { sent: 1 } : { error: String(res && res.error) });
+  return { ok: !!(res && res.ok), subject: email.subject, error: res && res.ok ? null : res && res.error };
+}
+
 // The function's whole job. body.step 'test' sends a test email,
-// 'backup_test' a test of the backup alert and 'alert_test' a test of the
-// maintainer's alert; anything else does whatever
+// 'backup_test' a test of the backup alert, 'alert_test' a test of the
+// maintainer's alert and 'unscanned_test' a test of one store's weekly
+// unscanned-invoices email; anything else does whatever
 // mog.night_due names, closes first, one at a time, each in its own try so
 // one store's failure leaves the others alone (and is logged; it's due again
 // on the next tick).
@@ -476,6 +632,7 @@ export async function runNight(db, mail, body, opts) {
   if (body.step === 'test') return runTest(db, mail, body);
   if (body.step === 'backup_test') return runBackupTest(db, mail);
   if (body.step === 'alert_test') return runAlertTest(db, mail);
+  if (body.step === 'unscanned_test') return runUnscannedTest(db, mail, body);
 
   const started = clock();
   const due = (await db.due()) || [];
@@ -488,6 +645,7 @@ export async function runNight(db, mail, body, opts) {
       else if (d.step === 'shadow') ran.push(await runShadow(db, d.slug, clock));
       else if (d.step === 'backup') ran.push(await runBackup(db, mail));
       else if (d.step === 'alert') ran.push(await runAlert(db, mail));
+      else if (d.step === 'unscanned') ran.push(await runUnscanned(db, mail, d.slug));
     } catch (e) {
       ran.push({ slug: d.slug, step: d.step, error: message(e) });
       try { await db.note(d.slug, d.step, null, false, { error: message(e) }); } catch (e2) { /* the run's answer still has it */ }

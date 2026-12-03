@@ -1,7 +1,8 @@
-// MOG's nightly close and recap: the Edge Function `close`
-// (docs/MOG_SheetRetirement_Spec.md, step 2). pg_cron's tick posts here when
-// mog.night_due() names something (supabase/night_schedule.sql); the work
-// itself is core.mjs, which tests/night_close.test.js runs against the fake.
+// MOG's nightly close, recap and weekly unscanned-invoices email: the Edge
+// Function `close` (docs/MOG_SheetRetirement_Spec.md, step 2; schema v33).
+// pg_cron's tick posts here when mog.night_due() names something
+// (supabase/night_schedule.sql); the work itself is core.mjs, which
+// tests/night_close.test.js runs against the fake.
 //
 // This file is only the glue: the request's secret, the database calls, and
 // the mail relay's address. Deployed with verify_jwt off: the caller proves
@@ -53,7 +54,13 @@ const db = {
   alertClaim:  () => one(sql`select mog.night_alert_claim() as r`),
   alertDone:   (claimedAt: string, ok: boolean, detail: unknown) =>
               one(sql`select mog.night_alert_done(${claimedAt}::timestamptz, ${ok}, ${sql.json(detail as any)}) as r`),
-  alertTest:   () => one(sql`select mog.backup_test_data() || jsonb_build_object('problems', mog.night_problems()) as r`)
+  alertTest:   () => one(sql`select mog.backup_test_data() || jsonb_build_object('problems', mog.night_problems()) as r`),
+  // The weekly unscanned-invoices email (schema_v33.sql).
+  unscannedClaim: (slug: string) => one(sql`select mog.unscanned_claim(${slug}) as r`),
+  unscannedDone:  (slug: string, sunday: string, sent: unknown, failed: number, detail: unknown) =>
+              one(sql`select mog.unscanned_done(${slug}, ${sunday}::date, ${sql.json(sent as any)}, ${failed}::integer,
+                                                ${sql.json(detail as any)}) as r`),
+  unscannedTest:  (slug: string) => one(sql`select mog.unscanned_test_data(${slug}) as r`)
 };
 
 // One email per POST to the mail relay (core.mjs relayMailer).
