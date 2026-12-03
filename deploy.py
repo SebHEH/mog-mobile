@@ -78,15 +78,30 @@ def git(*args):
 
 
 def check_not_behind():
-    """Refuse a copy that is missing commits from origin/main."""
+    """Refuse a copy that isn't exactly what origin/main has: missing commits
+    from it, or holding commits not on it (a branch, an unpushed commit). The
+    relay is the one deploy that skips Pages and the pull request, so it ships
+    only main. A check that can't run refuses too (audit #84: a failed fetch or
+    rev-list used to let the deploy through)."""
     code, _ = git('fetch', '--quiet', 'origin', 'main')
     if code != 0:
-        print('WARNING: could not reach GitHub (git fetch failed); checking against the last fetch.')
+        die('could not reach GitHub (git fetch origin main failed), so this copy can\'t be compared with main.\n'
+            '  Try again online, or use --skip-git-check in an emergency.')
     code, behind = git('rev-list', '--count', 'HEAD..origin/main')
-    if code == 0 and behind not in ('', '0'):
+    if code != 0:
+        die('could not compare this copy with origin/main (git rev-list failed).\n'
+            '  Use --skip-git-check in an emergency.')
+    if behind not in ('', '0'):
         die('this copy is missing ' + behind + ' commit(s) that are on origin/main.\n'
             '  Deploying now could put an older relay back.\n'
             '  Run git pull (or merge main into your branch), then deploy again.')
+    code, ahead = git('rev-list', '--count', 'origin/main..HEAD')
+    if code != 0:
+        die('could not compare this copy with origin/main (git rev-list failed).\n'
+            '  Use --skip-git-check in an emergency.')
+    if ahead not in ('', '0'):
+        die('this copy has ' + ahead + ' commit(s) that are not on origin/main.\n'
+            '  The relay ships only what main has: push to main (or merge the pull request) first, then deploy.')
 
 
 def cmd_relay(args):

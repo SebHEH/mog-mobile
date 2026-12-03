@@ -22,8 +22,24 @@ Example:
 Pure stdlib, Python 3, zero deps. Ambiguous cases print a VERIFY note rather
 than guessing.
 """
+import json
+import os
 import sys
 import posixpath
+
+# The folders build.py writes (audit #83): HQ and every store in stores.json.
+_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", ".."))
+
+
+def _store_slugs():
+    try:
+        with open(os.path.join(_ROOT, "stores.json"), encoding="utf-8") as f:
+            return {s["slug"] for s in json.load(f) if isinstance(s, dict) and s.get("slug")}
+    except (OSError, ValueError, KeyError, TypeError):
+        return set()
+
+
+GENERATED_DIRS = {"hq"} | _store_slugs()
 
 # Single source of truth for the canary store. The canary is a ROLE (the store
 # we smoke-test first before fanning out), not a fixed identity: it moved from
@@ -52,8 +68,16 @@ ORDER = (SQL, BUILD, EDGE, RELAY, GIT)
 
 def classify(path):
     """Return (actions, layer, verify_note_or_None) for one path."""
-    p = path.replace("\\", "/").lstrip("./")
+    # normpath, not lstrip("./"): that stripped the dot of .claude/ and
+    # .github/ too, so neither ever matched (audit #83).
+    p = posixpath.normpath(path.replace("\\", "/"))
     base = posixpath.basename(p)
+    top = p.split("/")[0]
+
+    if top in GENERATED_DIRS and "/" in p:
+        return ({BUILD}, "GENERATED (do not edit)",
+                "build.py writes this folder: edit template/ (or apps-script/ for the Manage pages) and run "
+                "python build.py; a hand edit here is lost on the next build.")
 
     if p.startswith("apps-script/"):
         if base in CLOSE_SOURCES:
@@ -101,6 +125,10 @@ def classify(path):
         return ({GIT}, "Gates", "node tests/run_all.js; nothing deploys.")
     if p.startswith(".claude/"):
         return ({GIT}, "Skills", None)
+    if p.startswith(".github/"):
+        return ({GIT}, "CI workflow", "The next push runs it: watch that run (wait_live.py waits for the gates run).")
+    if "/" not in p and (base.endswith(".md") or base in ("package.json", "package-lock.json", ".gitignore", ".gitattributes")):
+        return ({GIT}, "Repo docs and config", None)
 
     return ({GIT}, "UNKNOWN", "Path didn't match a known rule: confirm the layer before shipping.")
 

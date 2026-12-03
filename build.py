@@ -638,7 +638,19 @@ def build_preview(stores, slug, like, dry_run):
     print(f"[done] serve the repo root and open /_preview/{slug}/ (the app) or /_preview/{slug}/editor/ (the editor)")
 
 
+def utf8_output():
+    """Print UTF-8 whatever the console: Python on Windows writes a piped
+    stdout in the ANSI code page, and a store named with a letter outside it
+    ("ĂN") stopped the build halfway (audit #82)."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding='utf-8', errors='replace')
+        except (AttributeError, ValueError):
+            pass
+
+
 def main():
+    utf8_output()
     dry_run = '--dry-run' in sys.argv
     preview = arg_after('--preview')
 
