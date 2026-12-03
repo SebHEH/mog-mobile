@@ -1721,6 +1721,44 @@
     return USER_FIELDS[t].every(f => v(f, row[f]) === v(f, want[f]));
   }
 
+  // A save worked out again on fresh tables after a CONFLICT (host.js
+  // callTool), merged three ways (audit #66). The pages send whole rows or
+  // whole lists, so the replay alone would put back whatever another editor
+  // changed meanwhile. first: the ops worked out on the tables the page held
+  // (oldT), i.e. what this person meant to change; again: the same call on the
+  // fresh tables (freshT). A field this save changes goes as it says; a field
+  // only the other editor changed keeps theirs; a field both changed, or a row
+  // they added or removed that this save would write, answers null: nothing is
+  // sent, and the person makes the change again on what's there now.
+  function mergeReplay(oldT, freshT, first, again) {
+    const v = (f, x) => (f === 'contact' ? contactKey(x) : f === 'meName' ? JSON.stringify(s_(x) || null)
+                         : JSON.stringify(x === undefined ? null : x));
+    const rowIn = (tables, t, key) => (tables[t] || []).find(r => keyOf(t, r) === key) || null;
+    const changed = (t, a, b) => USER_FIELDS[t].filter(f => v(f, a[f]) !== v(f, b[f]));
+    const mine = {};
+    for (const op of first || []) {
+      if (op.shift || op.rename) continue;
+      mine[op.t + '\u0001' + op.key] = (op.before && op.after) ? changed(op.t, op.before, op.after) : USER_FIELDS[op.t].slice();
+    }
+    const out = [];
+    for (const op of again || []) {
+      if (op.shift || op.rename) { out.push(op); continue; }
+      const was = rowIn(oldT, op.t, op.key), now = rowIn(freshT, op.t, op.key);
+      if (!was && !now) { out.push(op); continue; }        // this save's own new row
+      if (!was || !now) return null;                     // a row they added or removed
+      const theirs = changed(op.t, was, now);
+      if (!theirs.length) { out.push(op); continue; }     // nobody else touched it
+      if (!op.before || !op.after) return null;           // removing a row they changed
+      const mineHere = mine[op.t + '\u0001' + op.key] || [];
+      if (mineHere.some(f => theirs.indexOf(f) >= 0)) return null;   // both changed one field
+      const after = clone(op.after);
+      for (const f of theirs) after[f] = clone(now[f]);
+      if (!changed(op.t, op.before, after).length) continue;          // nothing of this save left on it
+      out.push({ t: op.t, key: op.key, before: op.before, after: after });
+    }
+    return out;
+  }
+
   // Apply ops to tables (a copy), as mog_editor_apply does: refused with
   // CONFLICT when a row isn't what the change expects. An updated item keeps
   // its own seq; an updated pick row takes the new one.
@@ -1935,7 +1973,7 @@
     return { result: result, ops: ops, label: ops.length ? describe(fn, args, tables, result, work) : '' };
   }
 
-  const api = { call: call, applyOps: applyOps, inverseOps: inverseOps, reads: Object.keys(READS),
+  const api = { call: call, applyOps: applyOps, inverseOps: inverseOps, mergeReplay: mergeReplay, reads: Object.keys(READS),
                 writes: Object.keys(WRITES), vendorList: vendorList, parseCsv: parseCsv,
                 multsFromDays: multsFromDays, daysFromMults: daysFromMults, matchVendor: matchVendor,
                 cleanLibrary: cleanLibrary, librarySeed: librarySeed, libraryAdd: libraryAdd, libraryLabel: libraryLabel,

@@ -195,11 +195,28 @@
 
   // A tool call. Reads answer from the tables; a write is sent, and kept
   // locally once Supabase took it. A row someone else changed in the
-  // meantime (CONFLICT): reload the tables and work the call out again, once.
+  // meantime (CONFLICT): reload the tables and work the call out again, once,
+  // merged with what they changed (CE.mergeReplay, audit #66): the pages send
+  // whole rows, and a plain replay put their change back. When both changed
+  // the same thing nothing is sent, and the tables the page drew from are put
+  // back, so saving the same draft again can't overwrite theirs either.
   async function callTool(fn, args) {
+    let first = null, held = null;
     for (let pass = 0; pass < 2; pass++) {
       const out = CE.call(H.tables, fn, args);
       if (!out.ops || !out.ops.length) return out.result;
+      if (pass === 0) first = out;
+      else {
+        const ops = CE.mergeReplay(held.tables, H.tables, first.ops, out.ops);
+        if (!ops) {
+          H.tables = held.tables; H.version = held.version;
+          throw new Error(tr('Someone else changed this just now, so your change wasn\'t saved. Reload the page and make it again.',
+                             'Alguien más acaba de cambiar esto, así que tu cambio no se guardó. Recarga la página y hazlo de nuevo.'));
+        }
+        if (!ops.length) return out.result;
+        out.ops = ops;
+        out.label = first.label;   // what this person changed, not the replay's view of it
+      }
       const by = whoName();
       const r = await rpc('mog_editor_apply', { p_token: H.token, p_label: out.label, p_by: by, p_ops: out.ops });
       if (r.ok) {
@@ -211,7 +228,7 @@
         return out.result;
       }
       if (r.error === 'SESSION_EXPIRED' || r.error === 'EDITOR_NOT_DIRECT') throw new Error('SESSION_EXPIRED');
-      if (r.error === 'CONFLICT' && pass === 0) { await refresh(); continue; }
+      if (r.error === 'CONFLICT' && pass === 0) { held = { tables: H.tables, version: H.version }; await refresh(); continue; }
       if (r.error === 'CONFLICT') {
         throw new Error(tr('Someone else changed this just now. Reload the page and try again.',
                            'Alguien más acaba de cambiar esto. Recarga la página e inténtalo de nuevo.'));
