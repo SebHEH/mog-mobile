@@ -4,6 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Overview · Rockville FOH</title>
+    <link rel="icon" type="image/png" href="../../icons/heh-192.png">
     <script>window.MOG_SUPABASE = {"url": "https://mnfwqmrstdeuczveyykv.supabase.co", "key": "sb_publishable_Rk1wXHSydLtczfnc98LJBg_yzQ0sl93", "slug": "tnyrf"}; window.MOG_EDITOR_PAGE = "overview";</script>
     <script src="orderMath.js"></script>
     <script src="catalogEdit.js"></script>
@@ -1948,10 +1949,10 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
         case 'nightly':
           return r.cycleDate
             ? { icon: 'alert', title: ovT('Last night’s close didn’t run', 'El cierre de anoche no se hizo'),
-                sub: ovT('The day open now is still ' + ovDay(r.cycleDate) + '. Open the app on a phone to start the new day; the nightly run is reinstalled from the Sheet’s Health Check.',
-                         'El día abierto sigue siendo ' + ovDay(r.cycleDate) + '. Abre la app en un teléfono para empezar el día nuevo; el cierre nocturno se reinstala desde el Chequeo de la hoja.') }
+                sub: ovT('The day open now is still ' + ovDay(r.cycleDate) + '. Nothing to do at the store: the close tries again every 15 minutes, and the maintainer gets an email when it’s still due at 1 AM.',
+                         'El día abierto sigue siendo ' + ovDay(r.cycleDate) + '. No hay nada que hacer en la tienda: el cierre se intenta de nuevo cada 15 minutos, y el encargado del sistema recibe un correo si a la 1 AM sigue pendiente.') }
             : { icon: 'alert', title: ovT('The store has no day in Supabase yet', 'La tienda todavía no tiene día en Supabase'),
-                sub: ovT('In the Sheet: Mobile API → Move this store to Supabase.', 'En la hoja: Mobile API → Move this store to Supabase.') };
+                sub: ovT('Tell the maintainer: this store was never set up in Supabase.', 'Avísale al encargado del sistema: esta tienda nunca se configuró en Supabase.') };
         case 'lockout':
           return { icon: 'lock', title: ovT('The PIN is locked for ' + r.minutes + (r.minutes === 1 ? ' more minute' : ' more minutes'),
                                             'El PIN está bloqueado ' + r.minutes + (r.minutes === 1 ? ' minuto más' : ' minutos más')),
