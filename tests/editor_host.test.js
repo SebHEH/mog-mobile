@@ -183,6 +183,45 @@ async function runSuite(srcOf) {
   else if (conflictOk) stats.conflicts++;
   if (!sameTables(s.tables, tab.H().tables)) fail('conflict', 'the editor\'s copy differs from Supabase after the retry');
 
+  // ---- #66: the retry keeps what the other editor changed ----
+  // The pages send whole rows (Items) or whole lists (Storage areas).
+  const pagePayload = (it, over) => Object.assign({ mode: 'edit', lookup: it.id, name: it.name, vendor: it.primaryVendor, pack: it.pack,
+    par: it.par, useMult: it.useMult, active: it.active, eligibleVendors: it.eligible, areaName: '' }, over);
+  const signedTab = async () => { const t = makeTab(sb, 'zzedit', srcOf); return { t, tok: (await t.run('editorAuth', '4321')).token }; };
+  try {
+    // A: they changed the par, this page renames: both land.
+    const a = await signedTab(), b = await signedTab();
+    const t0 = clone(s.tables.items.find(i => i.id === 'ITEM-0003'));
+    await a.t.tool(a.tok, 'commitUpsertItem', pagePayload(t0, { par: 9 }));
+    let err = '';
+    try { await b.t.tool(b.tok, 'commitUpsertItem', pagePayload(t0, { name: 'Tofu Firm' })); } catch (e) { err = e.message; }
+    const t1 = s.tables.items.find(i => i.id === 'ITEM-0003');
+    if (err) fail('merge', 'a rename after their par change failed: ' + err);
+    else if (t1.name !== 'Tofu Firm' || t1.par !== 9) fail('merge', 'after the retry: ' + JSON.stringify(t1));
+    const label = ((s.changeLog || [])[(s.changeLog || []).length - 1] || {}).label || '';
+    if (/par/.test(label) || !/Tofu Firm/.test(label)) fail('merge', 'the log says: ' + label);
+    if (!sameTables(s.tables, b.t.H().tables)) fail('merge', 'the editor\'s copy differs from Supabase after the merge');
+    // B: both changed the par: nothing sent, and the same draft again still isn't.
+    const c = await signedTab(), d = await signedTab();
+    const t2 = clone(s.tables.items.find(i => i.id === 'ITEM-0003'));
+    await c.t.tool(c.tok, 'commitUpsertItem', pagePayload(t2, { par: 11 }));
+    const logged2 = (s.changeLog || []).length;
+    for (let k = 1; k <= 2; k++) {
+      err = '';
+      try { await d.t.tool(d.tok, 'commitUpsertItem', pagePayload(t2, { par: 5 })); } catch (e) { err = e.message; }
+      if (!/Someone else changed this/.test(err)) fail('merge', 'both changed the par, try ' + k + ': ' + (err || 'saved'));
+    }
+    if (s.tables.items.find(i => i.id === 'ITEM-0003').par !== 11 || (s.changeLog || []).length !== logged2) fail('merge', 'the other editor\'s par was overwritten');
+    // C: they added an area (and reordered); this page's older list would delete it.
+    const e = await signedTab(), f = await signedTab();
+    const names = s.tables.areas.slice().sort((x, y) => x.ord - y.ord).map(x => x.name);
+    await e.t.tool(e.tok, 'commitStorageAreasDraft', [{ name: 'Bar', origName: null }].concat(names.map(n => ({ name: n, origName: n }))));
+    err = '';
+    try { await f.t.tool(f.tok, 'commitStorageAreasDraft', names.slice().reverse().map(n => ({ name: n, origName: n }))); } catch (x) { err = x.message; }
+    if (!/Someone else changed this/.test(err)) fail('merge', 'an older area list after their add: ' + (err || 'saved'));
+    if (!s.tables.areas.some(x => x.name === 'Bar')) fail('merge', 'the area the other editor added was deleted');
+  } catch (e) { fail('merge', 'threw: ' + (e.stack || e)); }
+
   // ---- Needs review: phones' one-day edits, applied or dismissed (schema v7) ----
   s.quickEdits = [
     { qid: 901, at: 'fake', cycle: '2026-10-18', by: 'Maria', active: true, review: 'open', kind: 'par_today', vendor: 'Amazon', id: 'ITEM-0002', parBefore: 1, parAfter: 4 },
@@ -420,7 +459,15 @@ const CONTROLS = [
   { name: 'a token from another store is accepted', scenario: 'stores',
     find: '    if (!data || !data.store || data.store.slug !== cfg.slug) return false;', replace: '    if (!data) return false;' },
   { name: 'a save someone else beat to the row is not retried', scenario: 'conflict',
-    find: "      if (r.error === 'CONFLICT' && pass === 0) { await refresh(); continue; }", replace: '' },
+    find: "      if (r.error === 'CONFLICT' && pass === 0) { held = { tables: H.tables, version: H.version }; await refresh(); continue; }", replace: '' },
+  { name: 'the retry puts back the other editor\'s change (#66)', scenario: 'merge', file: CE_FILE,
+    find: '      for (const f of theirs) after[f] = clone(now[f]);\n', replace: '' },
+  { name: 'a field both changed is sent anyway (#66)', scenario: 'merge', file: CE_FILE,
+    find: '      if (mineHere.some(f => theirs.indexOf(f) >= 0)) return null;   // both changed one field\n', replace: '' },
+  { name: 'a row the other editor added is deleted (#66)', scenario: 'merge', file: CE_FILE,
+    find: '      if (!was || !now) return null;                     // a row they added or removed\n', replace: '' },
+  { name: 'the same draft saved again overwrites theirs (#66)', scenario: 'merge',
+    find: '          H.tables = held.tables; H.version = held.version;\n', replace: '' },
   { name: 'a saved change is not kept in the editor\'s copy', scenario: 'tools',
     find: '        H.tables = CE.applyOps(H.tables, out.ops);', replace: '' },
   { name: 'saves do not say who made them', scenario: 'tools',
