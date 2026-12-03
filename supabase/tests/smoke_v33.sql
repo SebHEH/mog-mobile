@@ -20,6 +20,13 @@
 --   * the test data reads the week and writes nothing;
 --   * nothing new is open to anon; Invoices still is.
 --
+-- Live rows stay out of it. Vendor names, the alias and the MarginEdge unit
+-- ids are throwaways (ZZ33 …, units 9000033-37), and the night's list is read
+-- only for zztest33. A company-wide alias already in mog.me_vendor_aliases
+-- (B&T's row is one) cannot take an invoice this file inserted, and a real
+-- store due that Sunday is not counted. The file refuses to start when a
+-- throwaway row is already there.
+--
 -- Rolls itself back, like smoke_v25: every write happens inside one inner
 -- block that ends by raising 'mog_smoke33_rollback', which undoes all of it;
 -- the results ride out in that error's detail. Nothing is ever kept. Every
@@ -46,8 +53,8 @@ begin
   perform public.mog_sync_set_pins(p_slug, k, '4321', null);
   perform mog.replace_catalog_tables(p_slug, jsonb_build_object(
     'profile', jsonb_build_object('timeZone', 'America/New_York', 'location', 'Roll Play - Rosslyn', 'abbr', 'RPR', 'concept', 'roll-play'),
-    'vendors', '[{"name": "Sysco", "mults": [1,1,1,1,1,1,1], "cutoff": null},
-                 {"name": "Baldor", "mults": [1,1,1,1,1,1,1], "cutoff": null}]'::jsonb,
+    'vendors', '[{"name": "ZZ33 Sysco", "mults": [1,1,1,1,1,1,1], "cutoff": null},
+                 {"name": "ZZ33 Baldor", "mults": [1,1,1,1,1,1,1], "cutoff": null}]'::jsonb,
     'areas', '[]'::jsonb, 'items', '[]'::jsonb, 'pickRows', '[]'::jsonb));
   perform public.mog_sync_push_catalog(p_slug, k, 1, mog.catalog_from_tables(p_slug));
   insert into mog.store_state (slug, cycle_date, day_of_week) values (p_slug, date '2026-11-29', 'Sun')
@@ -80,12 +87,15 @@ returns text language sql as $$
    where o ->> 'date' = p_day and o ->> 'vendor' = p_vendor;
 $$;
 
--- Slugs the night names for the weekly email at this moment.
+-- Slugs this file's stores the night names for the weekly email at this moment.
+-- night_due also names every live linked store with an active GM; those are
+-- not this file's stores, so they are left out of the answer.
 create or replace function pg_temp.due33(p_at timestamptz)
 returns text[] language sql as $$
   select coalesce(array_agg(e ->> 'slug' order by e ->> 'slug'), '{}')
     from jsonb_array_elements(mog.night_due(p_at)) e
-   where e ->> 'step' = 'unscanned';
+   where e ->> 'step' = 'unscanned'
+     and e ->> 'slug' like 'zztest33%';
 $$;
 
 do $$
@@ -97,9 +107,16 @@ declare
   sun   date := date '2026-11-29';
 begin
   if exists (select 1 from mog.stores where slug like 'zztest33%')
-     or exists (select 1 from mog.me_invoices where me_order_id like 'zz33-%')
-     or exists (select 1 from mog.me_units where me_unit_id between 9000033 and 9000037) then
-    raise exception 'smoke_v33: a zztest33 store, a zz33 invoice or unit 9000033-37 already exists; this file never keeps one, so look before running';
+     or exists (select 1 from mog.me_invoices
+                 where me_order_id like 'zz33-%' or me_unit_id between 9000033 and 9000037)
+     or exists (select 1 from mog.me_units where me_unit_id between 9000033 and 9000037)
+     or exists (select 1 from mog.unscanned_runs where slug like 'zztest33%')
+     or exists (select 1 from mog.unscanned_sent where slug like 'zztest33%')
+     or exists (select 1 from mog.me_vendor_aliases a
+                 where a.me_vendor = 'ZZ33 Alias Distributors LLC' or a.vendor = 'ZZ33 Alias'
+                    or mog.vendor_key(a.me_vendor) like 'zz33 %'
+                    or mog.vendor_key(a.vendor) like 'zz33 %') then
+    raise exception 'smoke_v33: a zztest33 store, a zz33 invoice, unit 9000033-37, a ZZ33 alias or a week row already exists; this file never keeps one, so look before running';
   end if;
 
   begin
@@ -127,7 +144,7 @@ begin
     update mog.stores set location = 'Roll Play - Rosslyn', concept = 'roll-play' where slug = 'zztest33';
     update mog.stores set is_test = true, location = 'Lei Test', concept = 'leid' where slug = 'zztest33t';
     insert into mog.vendors (slug, name, mults, me_name)
-    values ('zztest33', 'Baldor', '{1,1,1,1,1,1,1}', 'Baldor Specialty Foods Inc.')
+    values ('zztest33', 'ZZ33 Baldor', '{1,1,1,1,1,1,1}', 'ZZ33 Baldor Specialty Foods Inc.')
     on conflict (slug, name) do update set me_name = excluded.me_name;
     perform pg_temp.chk('setup: the store signed in', t33 is not null and length(t33) > 20, null);
 
@@ -135,34 +152,37 @@ begin
       (9000033, 'zztest33'), (9000033, 'zztest33f'),
       (9000034, 'zztest33q'), (9000035, 'zztest33t'),
       (9000036, 'zztest33g'), (9000037, 'zztest33n');
-    insert into mog.me_vendor_aliases (me_vendor, vendor) values ('B&T Distributors LLC', 'B&T');
+    -- A throwaway alias, not the live B&T row. The invoice spelling adds a comma;
+    -- mog.vendor_key still makes it the same vendor as the alias.
+    insert into mog.me_vendor_aliases (me_vendor, vendor) values ('ZZ33 Alias Distributors LLC', 'ZZ33 Alias');
 
     -- The week, plus the Saturday after it (outside the email) and a line the
-    -- other store at the same location ordered.
-    perform pg_temp.order33('zztest33', date '2026-11-21', 'Sysco', 2);             -- invoice the next day
-    perform pg_temp.order33('zztest33', date '2026-11-22', 'IGF', 6);               -- missing
-    perform pg_temp.order33('zztest33', date '2026-11-22', 'Sysco', 1);             -- takes the next-day invoice
-    perform pg_temp.order33('zztest33', date '2026-11-23', 'Chef Center', 1);       -- invoice the same day: missing
-    perform pg_temp.order33('zztest33', date '2026-11-24', 'Organic Butcher', 4);   -- missing
-    perform pg_temp.order33('zztest33', date '2026-11-25', 'Baldor', 1);            -- MarginEdge name
-    perform pg_temp.order33('zztest33', date '2026-11-26', 'Chef Warehouse', 9);    -- missing; a credit does not clear it
-    perform pg_temp.order33('zztest33', date '2026-11-27', 'B&T', 1);               -- alias, invoice the next day
-    perform pg_temp.order33('zztest33', date '2026-11-28', 'Organic Butcher', 2);   -- Saturday: outside the email
-    perform pg_temp.order33('zztest33f', date '2026-11-22', 'Sysco', 1);            -- the invoice was taken by zztest33
-    perform pg_temp.order33('zztest33q', date '2026-11-24', 'Sysco', 1);            -- scanned: stay quiet
-    perform pg_temp.order33('zztest33g', date '2026-11-24', 'Gave Up', 1);
-    perform pg_temp.order33('zztest33t', date '2026-11-24', 'Test Vendor', 1);
-    perform pg_temp.order33('zztest33n', date '2026-11-24', 'No GM', 1);
-    perform pg_temp.order33('zztest33x', date '2026-11-24', 'Unlinked', 1);
+    -- other store at the same location ordered. Names are ZZ33 so a live alias
+    -- cannot move one of these invoices onto another order.
+    perform pg_temp.order33('zztest33', date '2026-11-21', 'ZZ33 Sysco', 2);             -- invoice the next day
+    perform pg_temp.order33('zztest33', date '2026-11-22', 'ZZ33 IGF', 6);               -- missing
+    perform pg_temp.order33('zztest33', date '2026-11-22', 'ZZ33 Sysco', 1);             -- takes the next-day invoice
+    perform pg_temp.order33('zztest33', date '2026-11-23', 'ZZ33 Chef Center', 1);       -- invoice the same day: missing
+    perform pg_temp.order33('zztest33', date '2026-11-24', 'ZZ33 Organic Butcher', 4);   -- missing
+    perform pg_temp.order33('zztest33', date '2026-11-25', 'ZZ33 Baldor', 1);            -- MarginEdge name
+    perform pg_temp.order33('zztest33', date '2026-11-26', 'ZZ33 Chef Warehouse', 9);    -- missing; a credit does not clear it
+    perform pg_temp.order33('zztest33', date '2026-11-27', 'ZZ33 Alias', 1);             -- alias, invoice the next day
+    perform pg_temp.order33('zztest33', date '2026-11-28', 'ZZ33 Organic Butcher', 2);   -- Saturday: outside the email
+    perform pg_temp.order33('zztest33f', date '2026-11-22', 'ZZ33 Sysco', 1);            -- the invoice was taken by zztest33
+    perform pg_temp.order33('zztest33q', date '2026-11-24', 'ZZ33 Sysco', 1);            -- scanned: stay quiet
+    perform pg_temp.order33('zztest33g', date '2026-11-24', 'ZZ33 Gave Up', 1);
+    perform pg_temp.order33('zztest33t', date '2026-11-24', 'ZZ33 Test Vendor', 1);
+    perform pg_temp.order33('zztest33n', date '2026-11-24', 'ZZ33 No GM', 1);
+    perform pg_temp.order33('zztest33x', date '2026-11-24', 'ZZ33 Unlinked', 1);
 
-    perform pg_temp.inv33('zz33-s21', 9000033, 'Sysco', date '2026-11-22', 'S-21', 10);
-    perform pg_temp.inv33('zz33-s22', 9000033, 'Sysco', date '2026-11-23', 'S-22', 20);
-    perform pg_temp.inv33('zz33-cc', 9000033, 'Chef Center', date '2026-11-23', 'CC-SAME', 12);
-    perform pg_temp.inv33('zz33-cr', 9000033, 'IGF', date '2026-11-23', 'CR', -5);
-    perform pg_temp.inv33('zz33-cw', 9000033, 'Chef Warehouse', date '2026-11-28', 'CW-CR', -9);
-    perform pg_temp.inv33('zz33-b', 9000033, 'Baldor Specialty Foods Inc.', date '2026-11-26', 'B-1', 30);
-    perform pg_temp.inv33('zz33-bt', 9000033, 'B&T Distributors, LLC', date '2026-11-28', 'BT-1', 40);
-    perform pg_temp.inv33('zz33-q', 9000034, 'Sysco', date '2026-11-25', 'Q-1', 15);
+    perform pg_temp.inv33('zz33-s21', 9000033, 'ZZ33 Sysco', date '2026-11-22', 'S-21', 10);
+    perform pg_temp.inv33('zz33-s22', 9000033, 'ZZ33 Sysco', date '2026-11-23', 'S-22', 20);
+    perform pg_temp.inv33('zz33-cc', 9000033, 'ZZ33 Chef Center', date '2026-11-23', 'CC-SAME', 12);
+    perform pg_temp.inv33('zz33-cr', 9000033, 'ZZ33 IGF', date '2026-11-23', 'CR', -5);
+    perform pg_temp.inv33('zz33-cw', 9000033, 'ZZ33 Chef Warehouse', date '2026-11-28', 'CW-CR', -9);
+    perform pg_temp.inv33('zz33-b', 9000033, 'ZZ33 Baldor Specialty Foods Inc.', date '2026-11-26', 'B-1', 30);
+    perform pg_temp.inv33('zz33-bt', 9000033, 'ZZ33 Alias Distributors, LLC', date '2026-11-28', 'BT-1', 40);
+    perform pg_temp.inv33('zz33-q', 9000034, 'ZZ33 Sysco', date '2026-11-25', 'Q-1', 15);
 
     insert into mog.recipients (slug, pos, name, email, active, gm) values
       ('zztest33', 1, 'Fionah', 'gm@example.com', true, true),
@@ -179,25 +199,25 @@ begin
     r := public.mog_invoices(t33, '2026-11-21', '2026-11-28');
     perform pg_temp.chk('match: 9 orders in the wider window, 4 scanned; the same-day invoice and the credit match nothing',
       (r ->> 'ok')::boolean and (r -> 'data' ->> 'expected')::int = 9 and (r -> 'data' ->> 'scanned')::int = 4
-        and pg_temp.matched33(r, '2026-11-21', 'Sysco') = 'S-21'
-        and pg_temp.matched33(r, '2026-11-22', 'Sysco') = 'S-22'
-        and pg_temp.matched33(r, '2026-11-22', 'IGF') is null
-        and pg_temp.matched33(r, '2026-11-23', 'Chef Center') is null
-        and pg_temp.matched33(r, '2026-11-24', 'Organic Butcher') is null
-        and pg_temp.matched33(r, '2026-11-25', 'Baldor') = 'B-1'
-        and pg_temp.matched33(r, '2026-11-26', 'Chef Warehouse') is null
-        and pg_temp.matched33(r, '2026-11-27', 'B&T') = 'BT-1'
-        and pg_temp.matched33(r, '2026-11-28', 'Organic Butcher') is null, r);
+        and pg_temp.matched33(r, '2026-11-21', 'ZZ33 Sysco') = 'S-21'
+        and pg_temp.matched33(r, '2026-11-22', 'ZZ33 Sysco') = 'S-22'
+        and pg_temp.matched33(r, '2026-11-22', 'ZZ33 IGF') is null
+        and pg_temp.matched33(r, '2026-11-23', 'ZZ33 Chef Center') is null
+        and pg_temp.matched33(r, '2026-11-24', 'ZZ33 Organic Butcher') is null
+        and pg_temp.matched33(r, '2026-11-25', 'ZZ33 Baldor') = 'B-1'
+        and pg_temp.matched33(r, '2026-11-26', 'ZZ33 Chef Warehouse') is null
+        and pg_temp.matched33(r, '2026-11-27', 'ZZ33 Alias') = 'BT-1'
+        and pg_temp.matched33(r, '2026-11-28', 'ZZ33 Organic Butcher') is null, r);
 
     -- ---- Who is missing that Sunday ----
     perform pg_temp.chk('missing: the four inside the window, oldest first, with the item count and the days waiting; Saturday is not there',
       mog.unscanned_missing('zztest33', sun) = '[
-        {"date":"2026-11-22","vendor":"IGF","items":6,"days":7},
-        {"date":"2026-11-23","vendor":"Chef Center","items":1,"days":6},
-        {"date":"2026-11-24","vendor":"Organic Butcher","items":4,"days":5},
-        {"date":"2026-11-26","vendor":"Chef Warehouse","items":9,"days":3}]'::jsonb, mog.unscanned_missing('zztest33', sun));
+        {"date":"2026-11-22","vendor":"ZZ33 IGF","items":6,"days":7},
+        {"date":"2026-11-23","vendor":"ZZ33 Chef Center","items":1,"days":6},
+        {"date":"2026-11-24","vendor":"ZZ33 Organic Butcher","items":4,"days":5},
+        {"date":"2026-11-26","vendor":"ZZ33 Chef Warehouse","items":9,"days":3}]'::jsonb, mog.unscanned_missing('zztest33', sun));
     perform pg_temp.chk('missing: the other store at the location does not get the invoice this store took',
-      mog.unscanned_missing('zztest33f', sun) = '[{"date":"2026-11-22","vendor":"Sysco","items":1,"days":7}]'::jsonb,
+      mog.unscanned_missing('zztest33f', sun) = '[{"date":"2026-11-22","vendor":"ZZ33 Sysco","items":1,"days":7}]'::jsonb,
       mog.unscanned_missing('zztest33f', sun));
 
     -- ---- The test read writes nothing ----
@@ -311,7 +331,7 @@ begin
       and not exists (select 1 from mog.order_log where slug like 'zztest33%')
       and not exists (select 1 from mog.me_invoices where me_order_id like 'zz33-%')
       and not exists (select 1 from mog.me_units where me_unit_id between 9000033 and 9000037)
-      and not exists (select 1 from mog.me_vendor_aliases where me_vendor = 'B&T Distributors LLC' and vendor = 'B&T')
+      and not exists (select 1 from mog.me_vendor_aliases where me_vendor = 'ZZ33 Alias Distributors LLC' and vendor = 'ZZ33 Alias')
       and not exists (select 1 from mog.unscanned_runs where slug like 'zztest33%')
       and not exists (select 1 from mog.unscanned_sent where slug like 'zztest33%')
       and not exists (select 1 from mog.recipients where slug like 'zztest33%'), null);
