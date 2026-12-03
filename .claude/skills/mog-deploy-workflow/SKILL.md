@@ -58,7 +58,7 @@ For an app change (`build.py` regenerating every store folder), do the canary fi
 
 **Two maintainers (since 2026-10-29):**
 - Nobody is told before a deploy: whoever continues pulls the latest (CLAUDE.md, Two maintainers).
-- `deploy.py --relay` fetches `origin/main` first and refuses when this copy is missing commits from it, or when `mail-relay/` has uncommitted changes, because clasp pushes the local folder as-is. `--skip-git-check` is for emergencies.
+- `deploy.py --relay` fetches `origin/main` first and refuses unless this copy is exactly it (missing commits, commits not on main, or a fetch or compare that fails: audit #84), or when `mail-relay/` has uncommitted changes, because clasp pushes the local folder as-is. `--skip-git-check` is for emergencies.
 - A deploy that changes nothing a live store does (code behind a switch that's off, a canary of it) runs without a question: run it, then report. Turning on a store's `close_direct`, or any other cutover, runs without a question too since 2026-11-15, one store first and the rest after its nights are clean; report what ran, the gate line and the rollback (CLAUDE.md, Working conventions 2).
 - Rollback is fix forward plus the nightly backup (`SebHEH/mog-backup`): there is no Apps Script to switch back to.
 

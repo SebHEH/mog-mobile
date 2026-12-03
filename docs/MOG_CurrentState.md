@@ -127,7 +127,8 @@ If this doc and `CLAUDE.md` conflict on a fact, `CLAUDE.md` wins for structure a
    - done later 2026-12-02: #45, #46 (re-probed, narrowed), #48 (app v0.39.0); #39 (decided: retry who it missed), #59, #60, #61 (schema v32), #49 (app v0.40.0); #58 decided: leave as is. `mog.night_alert_test()` live, one [TEST] alert sent (seen in the inbox: not confirmed yet);
    - done 2026-12-02 (night 2): the LOW items of areas 1 to 3: #41, #42 (the close version 8), #50 to #52, #54 to #56 (app v0.41.0; #55's toasts and old comments left); #53, #63, #64 closed with evidence (no change); #62 and #65 decided: leave as is (and #87's history stays); every area swept: #66 to #104 (none HIGH), #87 (phone numbers in a public doc) fixed at HEAD;
    - done later the same night: #66 (a Manage save retried after a CONFLICT keeps the other editor's change; `fcffde8`, `dfd7782`), #67 (Manage says just after midnight, a late close needs nothing at the store; Manage and HQ favicons; `cd6f5cc`, `afe6acb`);
-   - next, by value: #74 and #75 (HQ and Happy Supply saves that report the wrong outcome), #81 (CI never checks the build), #82 to #84 (build.py on an ĂN store, route.py's dot paths, deploy.py's git check); then the LOWs; #94 (the retired Apps Script) is a multi-session cleanup, spec first;
+   - then #74, #75 (HQ and Happy Supply say what a save really did; `c432cb4`) and #82 to #84 (build.py UTF-8, route.py's dot paths and generated folders, deploy.py ships only main; `fb7e099`); 53 gates;
+   - next, by value: #81 (CI never checks the build; a `build_output` gate that keeps the canary flow), then the LOWs of areas 4 to 8; #94 (the retired Apps Script) is a multi-session cleanup, spec first;
    - later, close the old `mog_recipients_save` once no phone runs an app before v0.40.0.
 
 0. **After the Sheet retirement (done 2026-11-20):**
