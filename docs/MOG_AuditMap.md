@@ -15,11 +15,11 @@ Redrawn for the Supabase-only system (the Sheets retired 2026-11-20). Each audit
 | 1 | Store app (PWA) | `template/index.html`, `template/sw.js`, `index.html`, `sw.js`, `manifest.json` | `fcd01d9` (2026-12-02) | #43 to #56 (#28, #32 carried as #50, #53) |
 | 2 | Supabase functions and tables | `supabase/schema*.sql`, `supabase/me_units.sql`, `supabase/backup_role.sql` (the night close's functions are area 3) | `fcd01d9` (2026-12-02) | #57 to #65 (#24, #25, #26 carried as #58, #57, #60) |
 | 3 | Nightly close and recap | `supabase/functions/close/` (not the generated `shared.mjs`), `supabase/night_schedule.sql`, `apps-script/OrderMath.gs`, `Concepts.gs`, `RecapEmail.gs`, `mail-relay/`, the SQL behind `mog.night_tick` / `mog.night_close` / `mog.close_cycle` | `fcd01d9` (2026-12-02) | #38 to #42 (#36 carried as #39) |
-| 4 | Manage pages | `template/editor/*`, `apps-script/EditorHome.html`, `apps-script/OrderHistory.html` and the includes `build.py` publishes with them | not yet | |
-| 5 | HQ and Happy Supply | `template/hq/*` | not yet | |
-| 6 | Build, deploy, CI and gates | `build.py`, `deploy.py`, `stores.json`, `.github/`, `tests/`, `supabase/tests/`, `.claude/skills/*/scripts/` | not yet | |
-| 7 | Retired Apps Script | the rest of `apps-script/` | not yet | |
-| 8 | Docs | `CLAUDE.md`, `ONBOARDING.md`, `README.md`, `MOG_ClaudeCodeTask_2026_10_30.md`, `docs/` (not `docs/archive/`) | not yet | |
+| 4 | Manage pages | `template/editor/*`, `apps-script/EditorHome.html`, `apps-script/OrderHistory.html` and the includes `build.py` publishes with them | `51c5f94` (2026-12-02) | #66 to #73, A11 re-judged (#28 carried as #50, fixed; #29 inert) |
+| 5 | HQ and Happy Supply | `template/hq/*` | `51c5f94` (2026-12-02) | #74 to #80 |
+| 6 | Build, deploy, CI and gates | `build.py`, `deploy.py`, `stores.json`, `.github/`, `tests/`, `supabase/tests/`, `.claude/skills/*/scripts/` | `51c5f94` (2026-12-02) | #81 to #92 (#21, #34 carried as #81, #86) |
+| 7 | Retired Apps Script | the rest of `apps-script/` | `51c5f94` (2026-12-02) | #93 to #96 (#30 regressed, as #96) |
+| 8 | Docs | `CLAUDE.md`, `ONBOARDING.md`, `README.md`, `MOG_ClaudeCodeTask_2026_10_30.md`, `docs/` (not `docs/archive/`) | `51c5f94` (2026-12-02) | #97 to #104, and #87 (#31 carried as #99) |
 
 The manifest before 2026-12-02 (four Apps Script-era areas, last swept `8a8de37` on 2026-07-29) is superseded; the 2026-10-30 audit ([MOG_Audit_2026_10_30.md](MOG_Audit_2026_10_30.md), items #20 to #37, A11) never landed its rows here.
 

@@ -86,14 +86,14 @@
 1. **HQ first use (Sebastian):**
    1. Invite yourself (`select mog.hq_invite('Sebastian');`) and sign in at `/hq/`.
    2. Do a test rollout on the TEST store (rprfotest).
-   3. Then add Happy Supply to every Roll Play store you use, with Chef Daniel's contact ((717) 992-9628, Daniel@hehfood.com, "Send the order guide to the Facebook chat") and its delivery days, which aren't known yet.
+   3. Then add Happy Supply to every Roll Play store you use, with Chef Daniel's contact (his phone and email, kept out of this public repo; "Send the order guide to the Facebook chat") and its delivery days, which aren't known yet.
    4. Donny gets his own invite.
 2. **Not seen on a screen yet** (the browser pane was hidden; all checks were by script):
    - the Vendors page layout;
    - the phone's Contact pill and sheet on a real phone (Rosslyn BOH and Founders BOH have contacts now);
    - the HQ page.
 3. **Contact gaps:**
-   - Rosslyn's Chef Center has no phone (Jayson at (571) 226-6010 is likely the same rep);
+   - Rosslyn's Chef Center has no phone (Jayson, the rep with a phone on file elsewhere, is likely the same rep);
    - Rosslyn's B&T Distributions has no contact;
    - Founders still lacks Samuel and Sons, which needs its delivery days.
 4. **Is Founders FOH (rpfrf) in use?** Unconfirmed; the notes list it as unused.
