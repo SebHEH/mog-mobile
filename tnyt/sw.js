@@ -8,8 +8,9 @@
 //   - HTML shell: NETWORK-FIRST with cache fallback. When online,
 //     always fetch fresh HTML so deployments take effect on the very
 //     next navigation (not the one after). When offline (or fetch
-//     fails), fall back to the cached shell so the app still launches
-//     from the home screen.
+//     fails, or answers an error such as a 404 or 500 while GitHub
+//     Pages deploys), fall back to the cached shell so the app still
+//     launches from the home screen.
 //
 //     Historical note: this used to be stale-while-revalidate, which
 //     paints instantly from cache and updates in the background. That
@@ -23,17 +24,17 @@
 //
 //   - Tabler Icons CDN (CSS + woff2 font): cache-first runtime
 //     caching. These are immutable enough that the first cached
-//     copy is the only one we'll ever need.
-//   - Apps Script API and everything else: passthrough. The SW
-//     never touches /macros/s/... requests; those flow through to
-//     the network normally and the page's own offline-aware code
-//     handles them.
+//     copy is the only one we'll ever need. The CSS <link> has no
+//     crossorigin, so its answer is opaque: it's cached anyway
+//     (audit #51), or an offline cold start shows no icons.
+//   - Everything else (Supabase above all): passthrough. The page's
+//     own offline-aware code handles it.
 //
 // Versioning: bump CACHE_VERSION when shipping a new HTML structure
 // or service-worker behavior that needs old caches evicted. Old
 // caches are deleted in the `activate` handler.
 
-const CACHE_VERSION = 'v86';
+const CACHE_VERSION = 'v87';
 const SHELL_CACHE   = 'mog-shell-' + CACHE_VERSION;
 const RUNTIME_CACHE = 'mog-runtime-' + CACHE_VERSION;
 
@@ -178,14 +179,6 @@ function isIconCdn_(url) {
   return url.hostname === 'cdn.jsdelivr.net';
 }
 
-// The Apps Script API. Any request whose path includes /macros/s/
-// is server work and must never be cached — application logic in
-// index.html handles offline behavior for these.
-function isAppsScriptApi_(url) {
-  return url.hostname.endsWith('.google.com') &&
-         url.pathname.indexOf('/macros/s/') >= 0;
-}
-
 // The app's own page: this folder or its index.html. Other pages under the
 // folder (the editor, at editor/) are not the app shell and must never be
 // cached as it.
@@ -234,10 +227,6 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
 
-  // API requests: passthrough. Do not even register a respondWith;
-  // let the browser handle the fetch normally.
-  if (isAppsScriptApi_(url)) return;
-
   // Navigation requests (i.e. the HTML document itself): NETWORK-FIRST
   // with cache fallback (see handleNavigation_). When online we always
   // fetch fresh HTML so deploys take effect on the next navigation; when
@@ -270,6 +259,13 @@ async function handleNavigation_(req) {
     // (no-cors fetches) can fill the cache with unusable entries.
     if (resp && resp.ok && (resp.type === 'basic' || resp.type === 'cors')) {
       cache.put('./index.html', resp.clone()).catch(() => {});
+      return resp;
+    }
+    // An error page (a 404 or 500 while GitHub Pages deploys): the cached
+    // app is better than the error, when there is one (audit #51).
+    if (resp && !resp.ok) {
+      const kept = await cache.match('./index.html') || await cache.match('./');
+      if (kept) return kept;
     }
     return resp;
   } catch (err) {
@@ -294,10 +290,11 @@ async function handleCdnAsset_(req) {
   if (cached) return cached;
   try {
     const resp = await fetch(req);
-    if (resp && resp.ok) {
-      // CDN responses are often opaque (no-cors). Cache them anyway;
-      // they'll render correctly even though we can't read their
-      // contents in JS.
+    if (resp && (resp.ok || resp.type === 'opaque')) {
+      // CDN responses are often opaque (no-cors: the CSS <link> has no
+      // crossorigin), and an opaque answer's ok is always false. Cache
+      // them anyway (audit #51); they render correctly even though we
+      // can't read their contents in JS.
       cache.put(req, resp.clone()).catch(() => {});
     }
     return resp;
