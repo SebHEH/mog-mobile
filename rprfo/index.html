@@ -8,6 +8,7 @@
   <meta name="apple-mobile-web-app-title" content="Ordering">
   <link rel="apple-touch-icon" href="../icons/rp-180.png">
   <link rel="manifest" href="../manifest.json">
+  <link rel="icon" type="image/png" href="../icons/heh-192.png">
   <meta name="theme-color" content="#0F6E56">
   <title>Master Ordering Guide</title>
 
@@ -2906,8 +2907,8 @@ function parFlagCutoff_(today) {
       <span class="lang-es">Está tardando más de lo normal</span>
     </h1>
     <p class="stale-sub">
-      <span class="lang-en">We couldn't confirm the new day started, so today's order isn't ready yet. Tap Refresh — it may have already gone through, and you'll go straight in.</span>
-      <span class="lang-es">No pudimos confirmar que el día nuevo empezó, así que el pedido de hoy no está listo. Toca Actualizar — puede que ya se haya hecho y entrarás directo.</span>
+      <span class="lang-en">The night's close hasn't finished yet, so today's order isn't ready. It runs just after midnight and can take up to 15 minutes. Tap Refresh to check again: once it's done you'll go straight in.</span>
+      <span class="lang-es">El cierre de la noche aún no termina, así que el pedido de hoy no está listo. Se hace justo después de la medianoche y puede tardar hasta 15 minutos. Toca Actualizar para revisar de nuevo: cuando termine entrarás directo.</span>
     </p>
 
     <button class="stale-cta" id="stale-reset-btn">
@@ -2942,7 +2943,7 @@ function parFlagCutoff_(today) {
          buttons are .tab[data-tab], so the tab wiring (and its unsaved-counts
          guard) covers them. Manage shows only where the store's editor has
          moved; each [data-manage] opens that editor page beside it (U2). -->
-    <nav class="rail" id="rail" aria-label="Main">
+    <nav class="rail" id="rail" aria-label="Main" data-aria-en="Main" data-aria-es="Principal">
       <div class="side-store">
         <span class="side-mark" aria-hidden="true">
           <svg class="side-logo side-logo-rp" aria-hidden="true"><use href="#mog-logo-rp"></use></svg>
@@ -2994,7 +2995,7 @@ function parFlagCutoff_(today) {
         <i class="ti ti-settings" aria-hidden="true"></i>
         <span><span class="lang-en">Settings</span><span class="lang-es">Ajustes</span></span>
       </button>
-      <div class="side-lang" role="group" aria-label="Language">
+      <div class="side-lang" role="group" aria-label="Language" data-aria-en="Language" data-aria-es="Idioma">
         <button type="button" data-lang="en">EN</button>
         <button type="button" data-lang="es">ES</button>
       </div>
@@ -3021,7 +3022,7 @@ function parFlagCutoff_(today) {
 
     <div class="topbar">
       <div class="topbar-side">
-        <button class="back-btn" id="back-btn" aria-label="Back" style="display:none">
+        <button class="back-btn" id="back-btn" aria-label="Back" data-aria-en="Back" data-aria-es="Atrás" style="display:none">
           <i class="ti ti-chevron-left" aria-hidden="true"></i>
           <span class="lang-en">Back</span><span class="lang-es">Atrás</span>
         </button>
@@ -3070,7 +3071,7 @@ function parFlagCutoff_(today) {
       <!-- A Manage page on a computer (spec U2): the editor's own page, in a
            frame, so the app never reloads when you switch. -->
       <div class="screen" id="view-manage" style="display:none">
-        <iframe id="manage-frame" title="Manage"></iframe>
+        <iframe id="manage-frame" title="Manage" data-title-en="Manage" data-title-es="Administrar"></iframe>
       </div>
     </div>
 
@@ -3856,7 +3857,6 @@ function parFlagCutoff_(today) {
       hsLineReceived:   { en: 'Checked in · {a} cases', es: 'Recibido · {a} cajas' },
       hsLineCancelled:  { en: '{num} cancelled by Happy Supply', es: '{num} cancelado por Happy Supply' },
       hsFrom:           { en: 'from', es: 'desde' },
-      hsShippedFrom:    { en: 'shipped from', es: 'enviado desde' },
       hsShippedOf:      { en: 'Shipped {a} of {b} ordered', es: 'Enviadas {a} de {b} pedidas' },
       hsShippedN:       { en: 'Shipped {a}', es: 'Enviadas {a}' },
       // Checking a delivery in (2026-11-04): its own list on Today and its own screen.
@@ -3882,7 +3882,6 @@ function parFlagCutoff_(today) {
       hsHeldHelp:       { en: "Order from {v} the way you do today. HEH's own items in it are recorded at tonight's close; check them in on Today when {v} delivers.", es: 'Pide a {v} como siempre. Los artículos propios de HEH se registran en el cierre de esta noche; recíbelos en Hoy cuando {v} entregue.' },
       hsLineOrdered:    { en: "HEH's items ordered {day} · {num}", es: 'Artículos de HEH pedidos el {day} · {num}' },
       hsOrderedN:       { en: 'Ordered {a}', es: 'Pedidas {a}' },
-      hsHeldFrom:       { en: "HEH's items ordered from {v}", es: 'Artículos de HEH pedidos a {v}' },
       hsChangeHeld:     { en: "Only HEH's own items are here; the rest of the {v} order isn't checked in. More or fewer than ordered is fine: type what came.", es: 'Aquí solo están los artículos propios de HEH; el resto del pedido de {v} no se registra aquí. Si llegaron más o menos, escribe lo que llegó.' },
       whoCounting:      { en: "Who's counting?", es: '¿Quién está contando?' },
       whoCountingHelp:  { en: 'Pick your name so others can see who is counting what.', es: 'Elige tu nombre para que los demás vean quién cuenta qué.' },
@@ -4012,7 +4011,6 @@ function parFlagCutoff_(today) {
       recipientsEmail:  { en: 'Email', es: 'Correo' },
       recipientsActive: { en: 'Active', es: 'Activo' },
       recipientsInactive: { en: 'Inactive', es: 'Inactivo' },
-      recipientsGmLock: { en: 'Managed by GM — edit in the spreadsheet', es: 'Gestionado por el GM — editar en la hoja' },
       recipientsGmLockApp: { en: 'The GM row is changed on a computer', es: 'La fila del GM se cambia en una computadora' },
       recipientsGmTitle: { en: 'The GM: kept on the email, changed only on a computer', es: 'El GM: siempre en el correo, se cambia solo en una computadora' },
       // People (T3)
@@ -4113,6 +4111,13 @@ function parFlagCutoff_(today) {
     localStorage.setItem('mog_lang', lang);
     document.getElementById('app').classList.toggle('en', lang === 'en');
     document.getElementById('app').classList.toggle('es', lang === 'es');
+    // Labels a screen reader reads, in the same language (audit #55).
+    document.querySelectorAll('[data-aria-en]').forEach(function (el) {
+      el.setAttribute('aria-label', el.getAttribute(lang === 'es' ? 'data-aria-es' : 'data-aria-en'));
+    });
+    document.querySelectorAll('[data-title-en]').forEach(function (el) {
+      el.setAttribute('title', el.getAttribute(lang === 'es' ? 'data-title-es' : 'data-title-en'));
+    });
   }
 
   // ms: how long it stays up (default 2.4s; longer for something to read).
@@ -4248,6 +4253,7 @@ function parFlagCutoff_(today) {
       // screen; clearing here means switching stores always gates cleanly
       // instead of depending on that.
       sessionStorage.removeItem('mog_pin_session');
+      sessionStorage.removeItem('mog_pin_session_slug');
     } catch (e) { /* non-fatal */ }
     window.location.href = '../?force_picker=1';
   }
@@ -4308,6 +4314,9 @@ function parFlagCutoff_(today) {
     mode: null,             // 'direct' once signed in, null before
     token: null, catalog: null, catalogVersion: null,
     snap: null, snapAt: 0, snapFlight: null, inputs: null, inputsFor: null,
+    // This phone's recent count saves, numbered, so a snapshot read that was
+    // out while one landed can put it back (audit #52; savedLately_).
+    saveSeq: 0, saves: [],
     netMs: [],              // the last few network times, for Settings
     // Live counting (schema v5, docs/MOG_OneApp_Spec.md Phase 1): who else is
     // here and on which vendor, the store's names, who saved each vendor's
@@ -4329,7 +4338,20 @@ function parFlagCutoff_(today) {
     }
     return id;
   }
-  function liveNameKey_() { return 'mog_name_' + ((window.MOG_SUPABASE && window.MOG_SUPABASE.slug) || ''); }
+  function liveNameKey_() { return 'mog_name_' + storeSlug_(); }
+  function storeSlug_() { return (window.MOG_SUPABASE && window.MOG_SUPABASE.slug) || ''; }
+
+  // The store PIN this tab kept for a reload, when it's this store's. Every
+  // store shares sessionStorage (one origin): a PIN kept at another store,
+  // tried here, would count toward this store's lockout (audit #54). One kept
+  // by an app before v0.41.0 has no store with it and is tried as before.
+  function pinSessionHere_() {
+    try {
+      const pin = sessionStorage.getItem('mog_pin_session') || '';
+      const slug = sessionStorage.getItem('mog_pin_session_slug');
+      return (!slug || slug === storeSlug_()) ? pin : '';
+    } catch (e) { return ''; }
+  }
   function liveName_() {
     try { const v = localStorage.getItem(liveNameKey_()); return v === null ? null : v; } catch (e) { return null; }
   }
@@ -4482,13 +4504,28 @@ function parFlagCutoff_(today) {
     if (direct.snap && Date.now() - direct.snapAt < DIRECT_REUSE_MS) return Promise.resolve(direct.snap);
     if (!direct.snapFlight) {
       const have = { p_have_version: direct.catalogVersion };
+      const seq = direct.saveSeq;
       direct.snapFlight = liveCall_('mog_snapshot2',
           Object.assign({ p_device: liveDeviceId_(), p_name: liveName_(), p_vendor: liveVendor_() }, have),
           'mog_snapshot', have)
-        .then(adoptSnapshot_)
+        .then(function (data) { const snap = adoptSnapshot_(data); savedSince_(seq); return snap; })
         .finally(function () { direct.snapFlight = null; });
     }
     return direct.snapFlight;
+  }
+
+  // A count save that went through: kept (the last 20) so a snapshot read
+  // already on its way, whose answer can predate it, doesn't put the old
+  // count back on screen for the 10 seconds to the next read (audit #52).
+  function savedLately_(cycle, rows) {
+    direct.saveSeq++;
+    direct.saves.push({ seq: direct.saveSeq, cycle: cycle, rows: rows });
+    if (direct.saves.length > 20) direct.saves.shift();
+  }
+
+  // The saves that landed after a read started (seq), applied to its answer.
+  function savedSince_(seq) {
+    for (const s of direct.saves) if (s.seq > seq) applySavedCounts_(s.cycle, s.rows);
   }
 
   // Force the next read to fetch (the 10-second live refresh).
@@ -4589,7 +4626,7 @@ function parFlagCutoff_(today) {
         const res = await liveCall_('mog_save_counts2',
           Object.assign({ p_by: liveName_() || null }, saveParams), 'mog_save_counts', saveParams);
         if (res.stale) directInvalidate_();   // the next read fetches the new cycle
-        else applySavedCounts_(cycle, save.rows);
+        else { applySavedCounts_(cycle, save.rows); savedLately_(cycle, save.rows); }
         // late: the counts went into a day whose order already closed, so
         // they were never ordered (the queue drain tells the KM).
         data = { saved: res.saved, vendor: save.vendor, late: !!res.stale };
@@ -4745,7 +4782,12 @@ function parFlagCutoff_(today) {
     if (!state.isManagerMode) {
       localStorage.setItem('mog_location', state.location);
       localStorage.setItem('mog_loc_abbr', state.locAbbr);
-      try { sessionStorage.setItem('mog_pin_session', pin); }
+      try {
+        sessionStorage.setItem('mog_pin_session', pin);
+        // Whose PIN it is: every store shares sessionStorage (one origin),
+        // and another store must not try it (audit #54; pinSessionHere_).
+        sessionStorage.setItem('mog_pin_session_slug', storeSlug_());
+      }
       catch (e) { /* non-fatal — reload just falls back to the PIN screen */ }
     }
     refreshManagerBanner_();
@@ -4973,7 +5015,9 @@ function parFlagCutoff_(today) {
         console.warn('PIN sign-in unexpected error:', m);
         errEl.textContent = t('pinServerHiccup');
       }
-      else errEl.textContent = m;
+      // A short server message is English: in Spanish, say what to do first
+      // and keep the message for whoever helps (audit #55).
+      else errEl.textContent = state.lang === 'es' ? t('pinServerHiccup') + ' (' + m + ')' : m;
       // (The reload escape hatch below the form is now always visible —
       // no reveal needed here. See the pin-reload-row markup comment.)
       return;
@@ -5043,8 +5087,11 @@ function parFlagCutoff_(today) {
     directInvalidate_();
     // Drop the reload-survival mirror too, or signing out then reloading would
     // silently sign the KM back in.
-    try { sessionStorage.removeItem('mog_pin_session'); }
+    try { sessionStorage.removeItem('mog_pin_session'); sessionStorage.removeItem('mog_pin_session_slug'); }
     catch (e) { /* non-fatal */ }
+    // "Who's counting?" asks again: on a shared phone the next KM's counts
+    // would otherwise carry the last person's name (audit #54).
+    try { localStorage.removeItem(liveNameKey_()); } catch (e) { /* non-fatal */ }
     // The manager PIN and the Manage session go too: a reload (an app
     // update reloads the PIN screen by itself) would otherwise reopen
     // manager mode, and /editor/ Manage, with no PIN typed (audit #47).
@@ -8910,7 +8957,7 @@ function parFlagCutoff_(today) {
             '<div class="recipient-name">' +
               escapeHtml(r.name) +
               (locked ? '<i class="ti ti-lock lock-icon" aria-hidden="true" title="' +
-                escapeHtml(t(direct.editorDirect === true ? 'recipientsGmLockApp' : 'recipientsGmLock')) + '"></i>' : '') +
+                escapeHtml(t('recipientsGmLockApp')) + '"></i>' : '') +
             '</div>' +
             '<div class="recipient-email">' + escapeHtml(r.email) + '</div>' +
           '</div>' +
@@ -9371,6 +9418,25 @@ function parFlagCutoff_(today) {
   // History on a computer where the editor has moved is its Order History.
   function historyIsManage_() { return isDesk_() && editorAvailable_(); }
 
+  // Every EN / ES switch once signed in (the top bar, the sidebar, Settings):
+  // the open screen redraws, and a Manage page opens in the new language. One
+  // on screen reloads now (its own unsaved edits ask first); one left loaded
+  // behind another screen reloads when it's opened again (audit #50: from
+  // Settings it kept the old language). Leaving Manage already asked about
+  // unsaved edits, so nothing is lost by the reload.
+  function changeLang_() {
+    setLang(state.lang === 'en' ? 'es' : 'en');
+    if (state.cache.dashboard) renderToday(state.cache.dashboard);
+    rerenderHistory_();
+    if (state.currentView === 'settings') renderSettings();
+    if (state.currentView === 'count') renderCount();
+    if (state.currentView === 'review') renderReview();
+    if (!state.managePage) return;
+    const page = state.managePage;
+    if (state.currentView === 'manage') leaveManage_(() => { state.managePage = null; openManage_(page); });
+    else state.managePage = null;
+  }
+
   // A sign-out: the open Manage page goes with the session.
   function resetManage_() {
     state.managePage = null;
@@ -9407,7 +9473,7 @@ function parFlagCutoff_(today) {
   function renderSettings() {
     const view = $('view-settings');
     const initials = (state.location || 'L').split(' ').map(s => s[0]).join('').slice(0, 2).toUpperCase();
-    const versionStr = '0.40.0';
+    const versionStr = '0.41.0';
     const langLabel = state.lang === 'en' ? 'English' : 'Español';
 
     view.innerHTML =
@@ -9471,12 +9537,7 @@ function parFlagCutoff_(today) {
 
       '<button class="cta-danger" id="signout-btn" style="margin-top:18px">' + escapeHtml(t('signOut')) + '</button>';
 
-    $('settings-lang').addEventListener('click', () => {
-      setLang(state.lang === 'en' ? 'es' : 'en');
-      renderSettings();
-      if (state.cache.dashboard) renderToday(state.cache.dashboard);
-      rerenderHistory_();
-    });
+    $('settings-lang').addEventListener('click', changeLang_);
     $('settings-recipients').addEventListener('click', openRecipients);
     if ($('settings-people')) $('settings-people').addEventListener('click', openPeople_);
     if ($('settings-name')) $('settings-name').addEventListener('click', async () => {
@@ -10211,23 +10272,10 @@ function parFlagCutoff_(today) {
       leaveManage_(() => openManage_(page));
     });
   });
-  $('lang-btn').addEventListener('click', () => {
-    setLang(state.lang === 'en' ? 'es' : 'en');
-    if (state.cache.dashboard) renderToday(state.cache.dashboard);
-    rerenderHistory_();
-    if (state.currentView === 'settings') renderSettings();
-    if (state.currentView === 'count') renderCount();
-    if (state.currentView === 'review') renderReview();
-    // A Manage page opens in the app's language: reload it in the new one
-    // (its own unsaved edits ask first).
-    if (state.currentView === 'manage' && state.managePage) {
-      const page = state.managePage;
-      leaveManage_(() => { state.managePage = null; openManage_(page); });
-    }
-  });
+  $('lang-btn').addEventListener('click', changeLang_);
   // The sidebar's EN / ES (a computer has no top-bar toggle, spec U7).
   document.querySelectorAll('.side-lang [data-lang]').forEach(b => {
-    b.addEventListener('click', () => { if (b.getAttribute('data-lang') !== state.lang) $('lang-btn').click(); });
+    b.addEventListener('click', () => { if (b.getAttribute('data-lang') !== state.lang) changeLang_(); });
   });
   // The computer sign-in's brand panel and the splash, from stores.json
   // (build.py), so they show before anyone has signed in (spec U5).
@@ -10451,9 +10499,7 @@ function parFlagCutoff_(today) {
   // screen. Validated server-side via tryPin's ping exactly like the master
   // path; a stale or now-wrong value is discarded and falls through to the PIN
   // screen rather than being trusted.
-  let sessionPin = '';
-  try { sessionPin = sessionStorage.getItem('mog_pin_session') || ''; }
-  catch (e) { sessionPin = ''; }
+  const sessionPin = pinSessionHere_();
 
   if (masterPin) {
     tryPin(masterPin)
