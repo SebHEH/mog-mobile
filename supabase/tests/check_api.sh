@@ -281,6 +281,12 @@ check "v33 helper: unscanned_test_data not exposed" 404 ''   -X POST "${J[@]}" -
 check "v33 helper: unscanned_missing not exposed"   404 ''   -X POST "${J[@]}" -d '{"p_slug":"nosuchstore","p_sunday":"2026-11-29"}' "$(rpc unscanned_missing)"
 check "v33 helper: me_matched_orders not exposed"   404 ''   -X POST "${J[@]}" -d '{"p_units":[1],"p_from":"2026-11-21","p_to":"2026-11-27"}' "$(rpc me_matched_orders)"
 
+# schema v34 (Store Reports reads closed order lines; a bogus key only, no store PIN)
+check "v34 sr_stores table: not reachable"         404 ''   "$URL/rest/v1/sr_stores"
+check "v34 sr_read table: not reachable"           404 ''   "$URL/rest/v1/sr_read"
+check "v34 orders_export: bad key refused"         200 'BAD_READ_KEY' -X POST "${J[@]}" -d '{"p_key":"bogus"}' "$(rpc mog_orders_export)"
+check "v34 helper: sr_read_new_key not exposed"    404 ''   -X POST "${J[@]}" -d '{}' "$(rpc sr_read_new_key)"
+
 echo "---"
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
