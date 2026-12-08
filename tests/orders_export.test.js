@@ -20,6 +20,7 @@ const path = require('path');
 
 const REPO = path.join(__dirname, '..');
 const SQL = fs.readFileSync(path.join(REPO, 'supabase/schema_v34.sql'), 'utf8');
+const SQL36 = fs.readFileSync(path.join(REPO, 'supabase/schema_v36.sql'), 'utf8');
 const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'fake_supabase.js'), 'utf8');
 
 const MAP = [
@@ -73,6 +74,12 @@ check('schema: anon is granted the export and not the key function',
   SQL.includes("'public.mog_orders_export(text, text, date, integer)'")
     && /grant execute on function %s to anon, authenticated/.test(SQL)
     && !/grant execute on function mog\.sr_read_new_key/.test(SQL));
+check('schema v36: each location is matched on its own cycles, and meDeleted stays',
+  SQL36.includes('mog.me_matched_orders(array[rec.me_unit_id], rec.dfrom, rec.dto)')
+    && SQL36.includes('mog.sr_picked_cycles')
+    && SQL36.includes("'meDeleted'")
+    && !SQL36.includes('me_matched_orders(v_units')
+    && !/\bdelete\b/i.test(SQL36) && !/\btruncate\b/i.test(SQL36));
 
 // ---- The fake's refusals, and a stored quantity ----
 function seed(Fk) {
