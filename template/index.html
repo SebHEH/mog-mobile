@@ -826,14 +826,18 @@
     .inv-stat.ok .inv-num { color: var(--green-dark); }
     .inv-stat.missing { background: var(--amber-light); border-color: transparent; }
     .inv-stat.missing .inv-num { color: var(--amber-dark); }
+    .inv-stat.deleted { background: #fdecea; border-color: transparent; }
+    .inv-stat.deleted .inv-num { color: #9b1c1c; }
     .inv-num { display: block; font-size: 22px; font-weight: 700; line-height: 1.1; }
     .inv-lbl { display: block; font-size: 12px; color: var(--text-2); margin-top: 2px; }
     .inv-asof { font-size: 12px; color: var(--text-3); margin: 0 0 4px; }
     .inv-row { display: flex; align-items: center; justify-content: space-between; gap: 10px;
       padding: 10px 0; border-bottom: 0.5px solid var(--border); }
     .inv-vendor { font-size: 14px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
-    .inv-state { flex-shrink: 0; font-size: 12px; font-weight: 600; color: var(--amber-dark); }
+    .inv-state { flex-shrink: 0; font-size: 12px; font-weight: 600; color: var(--amber-dark); text-align: right; }
     .inv-state.ok { color: var(--green-dark); font-weight: 500; }
+    .inv-state.deleted { color: #9b1c1c; font-weight: 700; max-width: 62%; }
+    .inv-deleted-meta { display: block; font-size: 11px; font-weight: 500; margin-top: 2px; }
     .inv-state i { margin-right: 3px; }
 
     /* Count screen */
@@ -2886,6 +2890,9 @@
       invScanned:       { en: 'scanned', es: 'escaneadas' },
       invMissing:       { en: 'not scanned yet', es: 'sin escanear' },
       invNotScanned:    { en: 'Not scanned yet', es: 'Sin escanear' },
+      invDeleted:       { en: 'deleted', es: 'eliminadas' },
+      invDeletedEmail:  { en: 'Deleted in MarginEdge', es: 'Eliminada en MarginEdge' },
+      invDeletedSweep:  { en: 'No longer in MarginEdge', es: 'Ya no está en MarginEdge' },
       invScannedOne:    { en: 'Scanned', es: 'Escaneada' },
       invAsOf:          { en: 'Last 30 days · MarginEdge data as of {t}', es: 'Últimos 30 días · Datos de MarginEdge al {t}' },
       invNoData:        { en: 'Last 30 days · no MarginEdge data yet', es: 'Últimos 30 días · aún no hay datos de MarginEdge' },
@@ -7524,11 +7531,14 @@
     if (!data.linked) return empty('invNotLinked');
     const orders = data.orders || [];
     if (!orders.length) return empty('invNoOrders');
-    const scanned = orders.filter(o => o.invoice).length, missing = orders.length - scanned;
+    const scanned = orders.filter(o => o.invoice).length;
+    const deletedN = orders.filter(o => !o.invoice && o.deleted).length;
+    const missing = orders.length - scanned - deletedN;
     const stat = (n, key, cls) => '<div class="inv-stat' + (cls ? ' ' + cls : '') + '"><span class="inv-num">' + n + '</span>' +
       '<span class="inv-lbl">' + escapeHtml(t(key)) + '</span></div>';
     html += '<div class="inv-summary">' + stat(orders.length, 'invExpected') + stat(scanned, 'invScanned', 'ok') +
-      stat(missing, 'invMissing', missing ? 'missing' : '') + '</div>' +
+      stat(missing, 'invMissing', missing ? 'missing' : '') +
+      stat(deletedN, 'invDeleted', deletedN ? 'deleted' : '') + '</div>' +
       '<p class="inv-asof">' + escapeHtml(data.asOf ? t('invAsOf').replace('{t}', data.asOf) : t('invNoData')) + '</p>';
     let lastDate = null;
     for (const o of orders) {
@@ -7536,12 +7546,20 @@
         html += '<div class="area-header">' + formatHistoryDate(o.date) + '</div>';
         lastDate = o.date;
       }
-      html += '<div class="inv-row' + (o.invoice ? '' : ' missing') + '">' +
+      const gone = !o.invoice && o.deleted;
+      const meta = gone ? [o.deleted.reason, o.deleted.deleted].filter(Boolean).join(' · ') : '';
+      const label = gone
+        ? (o.deleted.source === 'sweep' ? t('invDeletedSweep') : t('invDeletedEmail')) + (o.deleted.number ? ' #' + o.deleted.number : '')
+        : '';
+      html += '<div class="inv-row' + (o.invoice ? '' : gone ? ' deleted' : ' missing') + '">' +
         '<span class="inv-vendor">' + escapeHtml(o.vendor) + '</span>' +
         (o.invoice
           ? '<span class="inv-state ok"><i class="ti ti-check" aria-hidden="true"></i>' +
               escapeHtml(o.invoice.number ? '#' + o.invoice.number : t('invScannedOne')) + '</span>'
-          : '<span class="inv-state">' + escapeHtml(t('invNotScanned')) + '</span>') +
+          : gone
+            ? '<span class="inv-state deleted">' + escapeHtml(label) +
+                (meta ? '<span class="inv-deleted-meta">' + escapeHtml(meta) + '</span>' : '') + '</span>'
+            : '<span class="inv-state">' + escapeHtml(t('invNotScanned')) + '</span>') +
       '</div>';
     }
     return html;
@@ -8571,7 +8589,7 @@
   function renderSettings() {
     const view = $('view-settings');
     const initials = (state.location || 'L').split(' ').map(s => s[0]).join('').slice(0, 2).toUpperCase();
-    const versionStr = '0.41.0';
+    const versionStr = '0.42.0';
     const langLabel = state.lang === 'en' ? 'English' : 'Español';
 
     view.innerHTML =

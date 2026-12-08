@@ -305,6 +305,10 @@
     /* The Invoices tab (schema v28): an order whose invoice isn't scanned yet. */
     .inv-missing-tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
                        background: #fdecea; color: #b3261e; }
+    /* A removed MarginEdge invoice: solid red, not the pale "not scanned" pill. */
+    .inv-deleted-tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
+                       background: #9b1c1c; color: #fff; }
+    tbody tr.inv-deleted { background: #fff5f5; }
     .inv-status { color: #666; font-size: 12px; }
 
     /* ── Item History: per-item accordion ── */
@@ -2411,6 +2415,7 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
       to:' to ', allDates:'All',
       colOrdered:'Ordered', colInvoice:'Invoice', colInvDate:'Invoice Date', colStatus:'Status',
       invExpected:' expected', invScanned:' scanned', invMissing:' not scanned yet', notScanned:'Not scanned yet',
+      invDeleted:' deleted', invDeletedEmail:'Deleted in MarginEdge', invDeletedSweep:'No longer in MarginEdge',
       invNotSetUp:'Invoices aren\'t set up yet', invNotSetUpSub:'Supabase needs schema v28 first.',
       invNotLinked:'Not linked to MarginEdge', invNotLinkedSub:'This store isn\'t linked to a MarginEdge location yet.',
       invNoOrders:'No orders in this range', invAsOf:'MarginEdge data as of ', invNoData:'No MarginEdge data yet'
@@ -2439,6 +2444,7 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
       to:' a ', allDates:'Todo',
       colOrdered:'Pedido', colInvoice:'Factura', colInvDate:'Fecha de Factura', colStatus:'Estado',
       invExpected:' esperadas', invScanned:' escaneadas', invMissing:' sin escanear', notScanned:'Sin escanear',
+      invDeleted:' eliminadas', invDeletedEmail:'Eliminada en MarginEdge', invDeletedSweep:'Ya no está en MarginEdge',
       invNotSetUp:'Las facturas aún no están configuradas', invNotSetUpSub:'Supabase necesita primero el esquema v28.',
       invNotLinked:'Sin vínculo con MarginEdge', invNotLinkedSub:'Esta tienda aún no está vinculada a una ubicación de MarginEdge.',
       invNoOrders:'No hay pedidos en este rango', invAsOf:'Datos de MarginEdge al ', invNoData:'Aún no hay datos de MarginEdge'
@@ -3006,7 +3012,8 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
     var orders = (data && data.orders) || [];
     if (vendorFilter && vendorFilter !== 'ALL') orders = orders.filter(function(o) { return o.vendor === vendorFilter; });
     var scanned = orders.filter(function(o) { return !!o.invoice; }).length;
-    return { orders: orders, expected: orders.length, scanned: scanned, missing: orders.length - scanned };
+    var deleted = orders.filter(function(o) { return !o.invoice && o.deleted; }).length;
+    return { orders: orders, expected: orders.length, scanned: scanned, missing: orders.length - scanned - deleted, deleted: deleted };
   }
 
   // MarginEdge's status as words: IMAGE_PENDING is "Image pending".
@@ -3022,13 +3029,19 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
     html += '</tr></thead><tbody>';
     orders.forEach(function(o) {
       var inv = o.invoice;
-      html += '<tr class="' + (inv ? 'inv-scanned' : 'inv-missing') + '">';
+      var del = !inv && o.deleted;
+      html += '<tr class="' + (inv ? 'inv-scanned' : del ? 'inv-deleted' : 'inv-missing') + '">';
       html += '<td class="col-date">' + esc(fmtDateDisplay(o.date)) + '</td>';
       html += '<td class="col-vendor">' + esc(o.vendor) + '</td>';
       if (inv) {
         html += '<td>' + esc(inv.number || '—') + '</td>';
         html += '<td class="col-date">' + esc(fmtDateDisplay(inv.date)) + '</td>';
         html += '<td class="inv-status">' + esc(invStatus(inv.status)) + '</td>';
+      } else if (del) {
+        var label = (del.source === 'sweep' ? t('invDeletedSweep') : t('invDeletedEmail'))
+          + (del.number ? ' #' + del.number : '');
+        var tip = [del.reason, del.deleted].filter(Boolean).join(' · ');
+        html += '<td colspan="3"><span class="inv-deleted-tag" title="' + esc(tip) + '">' + esc(label) + '</span></td>';
       } else {
         html += '<td colspan="3"><span class="inv-missing-tag">' + esc(t('notScanned')) + '</span></td>';
       }
@@ -3051,7 +3064,7 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
     rbar.style.display = 'flex';
     document.getElementById('invoices-count').textContent = r.expected + t('invExpected');
     document.getElementById('invoices-desc').textContent =
-      '· ' + r.scanned + t('invScanned') + (r.missing ? ' · ' + r.missing + t('invMissing') : '');
+      '· ' + r.scanned + t('invScanned') + ' · ' + r.missing + t('invMissing') + ' · ' + r.deleted + t('invDeleted');
     document.getElementById('invoices-note').textContent = data.asOf ? t('invAsOf') + data.asOf : t('invNoData');
   }
 

@@ -293,9 +293,16 @@ function signIn(who) {
                       orderTotal: 120 + ago });
     }
   }
+  // One order whose only invoice was removed, so the preview shows the third state.
+  s.log.push({ cycleDate: day(2), seq: 951, vendor: 'ZZ Preview Dairy', id: item.id, name: item.name, pack: item.pack, area: '', onHandPrev: 0, qty: 1, loggedAt: null });
+  invoices.push({ orderId: 'pv35-gone', vendorName: 'ZZ Preview Dairy', vendorId: '135', invoiceNumber: 'GONE-35',
+                  invoiceDate: day(1), createdDate: day(1), status: 'CLOSED', orderTotal: 42 });
   sb.meLink(9000001, APP, 'Roll Play - Rosslyn (TEST)');
-  const r = sb.handle('mog_invoices_put', { p_key: sb.meNewKey(), p_unit: 9000001, p_unit_name: 'Roll Play - Rosslyn (TEST)', p_invoices: invoices });
+  const key = sb.meNewKey();
+  const r = sb.handle('mog_invoices_put', { p_key: key, p_unit: 9000001, p_unit_name: 'Roll Play - Rosslyn (TEST)', p_invoices: invoices });
   if (!r.ok) throw new Error('mog_invoices_put: ' + JSON.stringify(r));
+  const gone = sb.handle('mog_invoices_deleted', { p_key: key, p_unit: 9000001, p_deleted: [{ orderId: 'pv35-gone', reason: 'missing page' }] });
+  if (!gone.ok || gone.data.marked !== 1) throw new Error('mog_invoices_deleted: ' + JSON.stringify(gone));
 }
 
 // ---- The server ------------------------------------------------------------------
