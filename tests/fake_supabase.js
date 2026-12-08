@@ -205,6 +205,9 @@ class FakeSupabase {
     // schema_v28.sql: MarginEdge invoices (mog.me_invoices by orderId), which stores each
     // MarginEdge location covers (mog.me_units), the aliases, Grok Bot's key hash.
     this.me = { units: [], invoices: new Map(), aliases: [], keyHash: null, lastPut: null };
+    // schema_v34.sql: Store Reports' read key (its hash) and the lines a test seeds.
+    // scanned on a line is the SQL's mog.me_matched_orders result; this fake does not match invoices.
+    this.sr = { keyHash: null, lastLines: null, map: [], lines: [] };
   }
 
   // UTC date of "now": the fixtures' dates are UTC and so is the fake formatDate.
@@ -384,6 +387,7 @@ class FakeSupabase {
     if (HQ_FNS[fn]) return this.handleHq(fn, p);
     if (WH_FNS[fn]) return this.handleWh(fn, p);
     if (fn === 'mog_invoices_put') return this.handleInvoicesPut(p);
+    if (fn === 'mog_orders_export') return this.handleOrdersExport(p);
     const s = this.stores.get(p.p_slug);
     const ok = data => ({ ok: true, data });
     const err = error => ({ ok: false, error });
@@ -2781,6 +2785,51 @@ FakeSupabase.prototype.invoicesFor = function (slug, from, to, today) {
   const last = me.invoices.size ? Math.max.apply(null, Array.from(me.invoices.values()).filter(i => units.indexOf(i.unit) >= 0).map(i => i.updatedAt).concat([-Infinity])) : -Infinity;
   out.asOf = isFinite(last) ? new Date(last).toISOString().replace('T', ' ').slice(0, 16) : null;
   return out;
+};
+
+// schema_v34.sql: mog.sr_read_new_key. The raw key is returned once; only its hash is kept.
+FakeSupabase.prototype.srNewKey = function () {
+  const key = require('crypto').randomBytes(32).toString('hex');
+  this.sr.keyHash = sha256hex(key);
+  return key;
+};
+
+// mog_orders_export, with the SQL's refusals in its order. qty is the quantity the
+// test stored on the line. This does not work a quantity out from par, and it does
+// not match invoices: scanned is whatever the line was given.
+FakeSupabase.prototype.handleOrdersExport = function (p) {
+  const ok = data => ({ ok: true, data });
+  const err = error => ({ ok: false, error });
+  const sr = this.sr;
+  const key = p.p_key == null ? '' : String(p.p_key);
+  if (!sr.keyHash || key === '' || sha256hex(key) !== sr.keyHash) return err('BAD_READ_KEY');
+  const slug = p.p_slug == null ? '' : String(p.p_slug).trim();
+  const cycle = p.p_cycle == null || p.p_cycle === '' ? null : String(p.p_cycle);
+  const cycles = p.p_cycles == null || p.p_cycles === '' ? null : Number(p.p_cycles);
+  if (cycle !== null && cycles !== null) return err('REJECTED: pass a cycle or a number of cycles, not both');
+  if (cycles !== null && (!Number.isInteger(cycles) || cycles < 1 || cycles > 14)) {
+    return err('REJECTED: cycles must be from 1 to 14');
+  }
+  const n = cycles === null ? 1 : cycles;
+  const readable = sr.map.filter(m => !m.isTest && (!slug || m.slug === slug)).slice().sort((a, b) => a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0);
+  if (slug && readable.length === 0) return err('UNKNOWN_STORE');
+  const lines = [];
+  const stores = readable.map(m => {
+    const dates = Array.from(new Set(sr.lines.filter(l => l.slug === m.slug && l.qty > 0 && (!cycle || l.cycle === cycle)).map(l => l.cycle))).sort();
+    const picked = cycle ? dates : dates.slice(-n);
+    for (const d of picked) {
+      sr.lines.filter(l => l.slug === m.slug && l.cycle === d && l.qty > 0).sort((a, b) => a.seq - b.seq).forEach(l => {
+        lines.push({
+          slug: m.slug, srStore: m.srStore, dept: m.dept, cycle: d,
+          vendor: l.vendor, itemId: l.itemId, item: l.item, pack: l.pack || '',
+          qty: l.qty, par: l.par == null ? null : l.par, scanned: l.scanned == null ? null : l.scanned
+        });
+      });
+    }
+    return { slug: m.slug, srStore: m.srStore, dept: m.dept, cycles: picked };
+  });
+  sr.lastLines = lines.length;
+  return ok({ slug: slug || null, cycle: cycle, cycles: cycle ? null : n, stores: stores, lines: lines });
 };
 
 module.exports = { FakeSupabase, fakeScriptApp, fakeContentService, toOnHand, compileStep4, FAKE_GRANT_URL,

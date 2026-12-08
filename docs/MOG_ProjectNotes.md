@@ -124,6 +124,59 @@ Facts and gotchas every Claude session in this repo needs, whoever is running it
 - **An invoice counts only when its date is after the order date** (schema v33). MarginEdge dates the invoice the delivery day, the day after the MOG order, so an invoice on the order's own day was clearing the wrong order. The Invoices tab and the weekly email share `mog.me_matched_orders`.
 - **Sunday 8:00 AM ET, each linked store's active GMs get one email** of the orders from 8 days before that Sunday through the Friday before it (2 days before) that are still unscanned. No email when nothing is missing, when there is no active GM, when the store is not in `mog.me_units`, or when it is a test store. A failed send is tried again 15 minutes later, 3 times. A maintainer previews one store with `select mog.unscanned_test('<slug>', '<address>');` after [supabase/night_schedule.sql](../supabase/night_schedule.sql) is re-run; that does not mark the week sent.
 
+## Store Reports order export (schema v34)
+
+- **What it answers:** the order lines a store already closed, for the separate Store Reports Apps Script app. A manager opening a screen and the nightly pull into its sheet use the same call. MOG does not push, and there is no webhook. Store Reports never writes MOG.
+- **Not live until a maintainer runs it.** The file is [supabase/schema_v34.sql](../supabase/schema_v34.sql). Nothing in the pull request applies it. After it is merged, in this order, on the maintainer's go:
+  1. Paste [supabase/schema_v34.sql](../supabase/schema_v34.sql) in the SQL Editor for project `mnfwqmrstdeuczveyykv` (it has no `delete` or `truncate`, so the connector can run it too). It only adds the read.
+  2. Paste [supabase/tests/smoke_v34.sql](../supabase/tests/smoke_v34.sql). Every row should say PASS. It rolls itself back, including the read key, so a key already set is left as it was.
+  3. `bash supabase/tests/check_api.sh <project_url> <publishable_key>`, both from [apps-script/Sync.gs](../apps-script/Sync.gs). The new lines are a bogus key refused and the key function not exposed.
+  4. `select mog.sr_read_new_key();` once. Put the result straight into Store Reports' script properties. Only its hash is kept. Running it again replaces the key. Never paste the key into a chat or the repo.
+  No `build.py`, no Edge Function redeploy, no mail-relay deploy.
+- **The key reads, and only the ten stores.** It is one purpose key, like Grok Bot's intake key, not a per-store sync key and not the service-role key. A leaked key can read closed order lines for the mapped stores and cannot write. `leidtyson` is not in the map. A store with `is_test` set is never returned, even if a row is added for it. A store made later is not readable until its row is in `mog.sr_stores` (a later schema version, or one row a maintainer has seen).
+- **The map** (`mog.sr_stores`): `rpr`/`rprfo` → `rp_ross`, `rpt`/`rptfo` → `rp_tys`, `rpfr`/`rpfrf` → `rp_fc`, `tnyt`/`tnytf` → `tny_tys`, `tnyr`/`tnyrf` → `tny_rockville`. The first of each pair is `boh`; the `fo`/`f` store is `foh`.
+- **The call.** `POST https://mnfwqmrstdeuczveyykv.supabase.co/rest/v1/rpc/mog_orders_export`
+  - headers: `apikey: <the publishable key>` (`SUPABASE_PUBLISHABLE_KEY` in [apps-script/Sync.gs](../apps-script/Sync.gs), public by design) and `Content-Type: application/json`. No `Authorization` header. The publishable key is not the read key.
+  - a live screen, latest closed cycle for one store: `{"p_key":"<read key>","p_slug":"rpr"}`
+  - one cycle: `{"p_key":"<read key>","p_slug":"rpr","p_cycle":"2026-12-07"}`
+  - the nightly pull, the last 7 closed cycles of every store the key may read: `{"p_key":"<read key>","p_cycles":7}`
+  - `p_slug` null or omitted is every mapped store. `p_cycles` is 1 to 14, the newest closed cycles **per store** (a store that missed a night does not shift the others). Omit both `p_cycle` and `p_cycles` for each store's newest closed cycle. Passing both is refused. At most 20000 lines; more is refused so the caller asks for fewer cycles.
+  - HTTP 200 with `{ "ok": false, "error": "..." }` for a refusal (`BAD_READ_KEY`, `UNKNOWN_STORE`, `REJECTED: ...`). A missing function is HTTP 404, which is what the call returns until v34 has been run.
+- **The line.** `qty` is `mog.order_log.qty_ordered`, the quantity the close stored from OrderMath. This call does not work the quantity out again. `par` is the item's catalog par **now** (`mog.items.par`); the close does not store the par it used that night, and `par` is JSON null when the item is no longer in the catalog. `item` and `pack` are the name and pack that were logged. `scanned` is the vendor order's invoice flag from `mog.me_matched_orders` (the same match as Order history's Invoices): `true` when that order took an invoice, `false` when the store is linked to MarginEdge and it did not, `null` when the store is not linked. Every line of that vendor on that cycle shares it.
+- **Example of a latest-cycle read for one store.** The values are an example of the shape the function returns (smoke_v34 pins the same keys); they are not a live store's rows.
+
+```json
+{
+  "ok": true,
+  "data": {
+    "slug": "rpr",
+    "cycle": null,
+    "cycles": 1,
+    "stores": [
+      {"slug": "rpr", "srStore": "rp_ross", "dept": "boh", "cycles": ["2026-12-07"]}
+    ],
+    "lines": [
+      {
+        "slug": "rpr",
+        "srStore": "rp_ross",
+        "dept": "boh",
+        "cycle": "2026-12-07",
+        "vendor": "Sysco",
+        "itemId": "CHK-THIGH",
+        "item": "Chicken thigh",
+        "pack": "6/5 lb",
+        "qty": 3,
+        "par": 4,
+        "scanned": false
+      }
+    ]
+  }
+}
+```
+
+  A refusal is the same HTTP 200: `{"ok": false, "error": "BAD_READ_KEY"}`. `cycle` is the date when `p_cycle` was passed, and `cycles` is then JSON null. Lines are ordered by store slug, cycle date, then the order the close logged. A store with nothing in the window is still in `stores`, with `"cycles": []`.
+- **Apps Script.** `UrlFetchApp.fetch` with `method: 'post'`, `contentType: 'application/json'`, `muteHttpExceptions: true`, the `apikey` header, and `payload: JSON.stringify({ p_key: props.getProperty('MOG_READ_KEY'), p_cycles: 7 })`. Read `getResponseCode()` and `JSON.parse(getContentText())`. Use the body only when the code is 200 and `body.ok` is true.
+
 ## Happy Supply, the warehouse (schema v13)
 
 - **Roles:** every HQ person has `hq`, `warehouse` or both (`mog.hq_users.roles`). Everyone invited before v13 has both. HQ's catalog pages answer only `hq`; the Happy Supply pages only `warehouse`. The HQ page shows each person the sections their roles open.
