@@ -24,8 +24,14 @@
 --     tables.
 --
 -- Live rows stay out of it. Vendor names and the MarginEdge unit are
--- throwaways (ZZ34 …, unit 9000034). The file refuses to start when a
--- throwaway row is already there, and it puts the read key back as it was.
+-- throwaways (ZZ34 …, unit 9000034). A null slug means every mapped store,
+-- and on the live database that is the ten production stores: the invoice
+-- match then walks their orders and the run does not finish. For this run
+-- those map rows are pointed at zz34* stores marked as tests, which the
+-- export skips, so a null slug reads only the throwaways. The live orders
+-- are not matched. The file refuses to start
+-- when a throwaway row is already there, and it puts the map and the read
+-- key back as they were.
 --
 -- Rolls itself back, like smoke_v25: every write happens inside one inner
 -- block that ends by raising 'mog_smoke34_rollback', which undoes all of it;
@@ -69,6 +75,7 @@ declare
   v_hash_before text;
   v_read_before timestamptz;
   v_lines_before integer;
+  v_map_before jsonb;
   v_out text;
   key34 text;
   key2  text;
@@ -76,18 +83,25 @@ declare
   one   jsonb;
   day   jsonb;
   n_log integer;
+  v_live text;
   ten   text[] := array['rpr','rprfo','rpt','rptfo','rpfr','rpfrf','tnyt','tnytf','tnyr','tnyrf'];
 begin
   select m.key_hash, m.last_read_at, m.last_read_lines
     into v_hash_before, v_read_before, v_lines_before
     from mog.sr_read m where m.id;
+  select coalesce(jsonb_agg(jsonb_build_object('slug', m.slug, 'sr_store', m.sr_store, 'dept', m.dept) order by m.slug), '[]'::jsonb)
+    into v_map_before
+    from mog.sr_stores m
+   where m.slug = any (ten) or m.slug like 'zz34r%' or m.slug like 'zz34t%';
 
   if exists (select 1 from mog.stores where slug like 'zztest34%')
      or exists (select 1 from mog.sr_stores where slug like 'zztest34%')
      or exists (select 1 from mog.order_log where slug like 'zztest34%')
      or exists (select 1 from mog.items where slug like 'zztest34%')
      or exists (select 1 from mog.me_invoices where me_order_id like 'zz34-%' or me_unit_id = 9000034)
-     or exists (select 1 from mog.me_units where me_unit_id = 9000034) then
+     or exists (select 1 from mog.me_units where me_unit_id = 9000034)
+     or exists (select 1 from mog.stores where slug like 'zz34r%' or slug like 'zz34t%')
+     or exists (select 1 from mog.sr_stores where slug like 'zz34r%' or slug like 'zz34t%') then
     raise exception 'smoke_v34: a zztest34 store, map row, zz34 invoice or unit 9000034 already exists; this file never keeps one, so look before running';
   end if;
 
@@ -154,6 +168,15 @@ begin
          where s.is_test and s.slug not like 'zztest34%')
         and (select side = 'BOH' from mog.stores where slug = 'zztest34')
         and (select side = 'FOH' from mog.stores where slug = 'zztest34f'), null);
+
+    -- Point each live map row at a zz34* store so a null slug cannot read it.
+    foreach v_live in array ten loop
+      if exists (select 1 from mog.sr_stores where slug = v_live) then
+        perform mog.provision_store('zz34' || v_live);
+        update mog.stores set is_test = true where slug = 'zz34' || v_live;
+        update mog.sr_stores set slug = 'zz34' || v_live where slug = v_live;
+      end if;
+    end loop;
 
     -- ---- The key, before one exists for this call ----
     r := pg_temp.ex('not-the-key', null, null, null);
@@ -297,6 +320,11 @@ begin
       and not exists (select 1 from mog.vendors where slug like 'zztest34%')
       and not exists (select 1 from mog.me_invoices where me_order_id like 'zz34-%')
       and not exists (select 1 from mog.me_units where me_unit_id = 9000034)
+      and not exists (select 1 from mog.stores where slug like 'zz34r%' or slug like 'zz34t%')
+      and (select coalesce(jsonb_agg(jsonb_build_object('slug', m.slug, 'sr_store', m.sr_store, 'dept', m.dept) order by m.slug), '[]'::jsonb)
+             from mog.sr_stores m
+            where m.slug = any (ten) or m.slug like 'zz34r%' or m.slug like 'zz34t%')
+          is not distinct from v_map_before
       and (select key_hash from mog.sr_read where id) is not distinct from v_hash_before
       and (select last_read_at from mog.sr_read where id) is not distinct from v_read_before
       and (select last_read_lines from mog.sr_read where id) is not distinct from v_lines_before, null);
