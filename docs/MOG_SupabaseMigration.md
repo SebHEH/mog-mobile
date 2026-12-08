@@ -255,6 +255,7 @@ Tables live in the private schema `mog`, which the Data API doesn't expose. **Th
 | `mog.me_deleted_json(invoice)` (v35) | `mog.me_matched_orders` | none (internal); closed to anon |
 | `mog.sr_read_new_key()` (v34) | a maintainer, once, in the SQL Editor | none (internal); closed to anon. 64 hex characters shown once; only the hash is kept in `mog.sr_read`. Running it again replaces the key |
 | `mog_orders_export` (replaced v36, same signature); `mog.sr_picked_cycles` (v36) | Store Reports, same call | same read key. The cycles are still the last N per store. Each MarginEdge location is then matched on its own (`mog.me_matched_orders` with that one unit), so a quiet store does not pull the others into one span and an invoice stays at its own location. v35's `meDeleted` stays. `sr_picked_cycles` is closed to anon |
+| `mog_orders_export` (replaced v37, same signature) | Store Reports, same call | same read key. Adds a line's `meInvoice` (number, date, status of the live invoice its vendor and night took, from the same match as `scanned`) and a linked store's `meAsOf` (its location's invoices last sent in, the store's time zone), each only where it has a value |
 
 **Per-store sync keys instead of the service-role key:** a bound script's Script Properties can be read by anyone who can edit that store's Sheet. A leaked sync key reaches only that one store; the service-role key would expose every store. The service-role key is never used outside the Supabase dashboard.
 
