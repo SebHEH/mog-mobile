@@ -292,6 +292,9 @@ check "v35 invoices_deleted: bad key refused"      200 'BAD_INTAKE_KEY' -X POST 
 check "v35 invoices_sweep: bad key refused"        200 'BAD_INTAKE_KEY' -X POST "${J[@]}" -d '{"p_key":"bogus","p_unit":1,"p_from":"2026-11-01","p_to":"2026-11-21","p_order_ids":[]}' "$(rpc mog_invoices_sweep)"
 check "v35 helper: me_deleted_json not exposed"    404 ''   -X POST "${J[@]}" -d '{}' "$(rpc me_deleted_json)"
 
+# schema v36 (the all-stores read matches one location at a time). No new public entry point.
+check "v36 helper: sr_picked_cycles not exposed"   404 ''   -X POST "${J[@]}" -d '{"p_slugs":["nosuchstore"],"p_cycle":null,"p_n":3}' "$(rpc sr_picked_cycles)"
+
 echo "---"
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
