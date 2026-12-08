@@ -191,6 +191,83 @@ function fakeProblems(Fk) {
   return { out, sb, key };
 }
 
+// schema v35: a removed invoice is not scanned. Its own server, so smoke_v28's rows stay as they were.
+function deletionProblems(Fk) {
+  const out = [];
+  const bad = (what, detail) => out.push('removed: ' + what + (detail ? ' (' + JSON.stringify(detail).slice(0, 180) + ')' : ''));
+  const sb = makeServer(Fk);
+  sb.meLink(9000028, 'zztest28');
+  sb.meLink(9000029, 'zztest28x');
+  const key = sb.meNewKey();
+  const put = (unit, rows) => sb.handle('mog_invoices_put', { p_key: key, p_unit: unit, p_unit_name: '', p_invoices: rows });
+  const mark = (unit, rows) => sb.handle('mog_invoices_deleted', { p_key: key, p_unit: unit, p_deleted: rows });
+  const sweep = (from, to, ids) => sb.handle('mog_invoices_sweep', { p_key: key, p_unit: 9000028, p_from: from, p_to: to, p_order_ids: ids });
+  const order = (day, vendor) => sb.stores.get('zztest28').log.push(
+    { cycleDate: day, seq: 1, vendor, id: 'ITEM-0001', name: 'Thing', pack: '', area: '', onHandPrev: null, qty: 1, loggedAt: null });
+  order('2026-12-01', 'ZZ35 Sysco');
+  order('2026-12-02', 'ZZ35 Baldor');
+  order('2026-12-03', 'ZZ35 Chef');
+  const tok = sb.handle('mog_editor_login', { p_slug: 'zztest28', p_pin: PIN }).data.token;
+  const read = () => sb.handle('mog_invoices', { p_token: tok, p_from: '2026-12-01', p_to: '2026-12-07' });
+  const row = id => sb.me.invoices.get(id);
+
+  if (sb.handle('mog_invoices_deleted', { p_key: 'nope', p_unit: 9000028, p_deleted: [] }).error !== 'BAD_INTAKE_KEY') bad('a wrong key on a notice');
+  if (sb.handle('mog_invoices_sweep', { p_key: '', p_unit: 9000028, p_from: '2026-12-01', p_to: '2026-12-21', p_order_ids: [] }).error !== 'BAD_INTAKE_KEY') bad('a blank key on a sweep');
+
+  put(9000028, [
+    inv('zz35-aold', 'ZZ35 Sysco', '2026-12-02', '11', 'AOLD-1'),
+    inv('zz35-live', 'ZZ35 Sysco', '2026-12-02', '40', 'LIVE-1'),
+    inv('zz35-gone', 'ZZ35 Baldor', '2026-12-03', '20', 'GONE-1'),
+    inv('zz35-miss', 'ZZ35 Chef', '2026-12-04', '30', 'MISS-1'),
+    inv('zz35-miss2', 'ZZ35 Other', '2026-12-04', '31', 'MISS-2'),
+    inv('zz35-out', 'ZZ35 Sysco', '2026-10-01', '5', 'OUT-1'),
+    inv('zz35-s1', 'ZZ35 Filler', '2026-12-20', '1', 'S-1'),
+    inv('zz35-s2', 'ZZ35 Filler', '2026-12-20', '1', 'S-2'),
+    inv('zz35-s3', 'ZZ35 Filler', '2026-12-20', '1', 'S-3'),
+    inv('zz35-s4', 'ZZ35 Filler', '2026-12-20', '1', 'S-4')
+  ]);
+
+  let r = mark(9000029, [{ orderId: 'zz35-gone', reason: 'missing page' }]);
+  if (!(r.ok && r.data.marked === 0 && same(r.data.unknown, ['zz35-gone']) && !row('zz35-gone').deletedAt)) bad('wrong unit marks nothing', r);
+  r = mark(9000028, [
+    { orderId: 'zz35-aold', reason: 'unclear image' },
+    { orderId: 'zz35-gone', reason: 'missing page' },
+    { orderId: 'zz35-nope', reason: 'missing page' }
+  ]);
+  if (!(r.ok && r.data.marked === 2 && same(r.data.unknown, ['zz35-nope']) && !sb.me.invoices.has('zz35-nope'))) bad('unknown id reported, not created', r);
+  if (!(row('zz35-gone').deletedSource === 'email' && row('zz35-gone').deletedReason === 'missing page' && row('zz35-aold').deletedReason === 'unclear image')) bad('the reason is kept');
+
+  r = sweep('2026-12-15', '2026-12-21', ['zz35-s1']);
+  if (r.error !== 'REJECTED: invoice list looks partial (1 ids, 1 matching, for 4 in-window invoices); nothing flagged' || row('zz35-s4').missingCount !== 0) bad('a short list is refused', r);
+  r = sweep('2026-12-15', '2026-12-21', ['zz35-s1', 'zz35-s2', 'zz35-s3']);
+  if (!(r.ok && r.data.flagged === 0 && row('zz35-s4').missingCount === 1 && !row('zz35-s4').deletedAt)) bad('the first absence does not flag', r);
+  if (row('zz35-out').missingCount !== 0 || row('zz35-out').deletedAt) bad('an invoice outside the window is untouched', row('zz35-out'));
+  r = sweep('2026-12-15', '2026-12-21', ['zz35-s1', 'zz35-s2', 'zz35-s3']);
+  if (!(r.ok && r.data.flagged === 1 && row('zz35-s4').deletedSource === 'sweep' && row('zz35-s4').deletedReason === 'No longer in MarginEdge')) bad('the second absence flags', r);
+  r = sweep('2026-12-15', '2026-12-21', ['zz35-s1', 'zz35-s2', 'zz35-s3', 'zz35-s4']);
+  if (!(r.ok && r.data.revived === 1 && !row('zz35-s4').deletedAt && row('zz35-s4').missingCount === 0)) bad('present again clears a sweep flag', r);
+
+  sweep('2026-12-03', '2026-12-05', ['zz35-miss2']);
+  r = sweep('2026-12-03', '2026-12-05', ['zz35-miss2']);
+  if (!(r.ok && row('zz35-miss').deletedSource === 'sweep' && row('zz35-out').missingCount === 0)) bad('two absences flag the in-window invoice only', r);
+
+  r = read();
+  const at = (day, vendor) => (r.data.orders || []).find(o => o.date === day && o.vendor === vendor);
+  const sys = at('2026-12-01', 'ZZ35 Sysco'), bal = at('2026-12-02', 'ZZ35 Baldor'), chef = at('2026-12-03', 'ZZ35 Chef');
+  if (!(r.data.expected === 3 && r.data.scanned === 1 && r.data.deleted === 2)) bad('counts keep scanned and deleted apart', r.data);
+  if (!(sys && sys.invoice && sys.invoice.number === 'LIVE-1' && !sys.deleted)) bad('a live invoice wins', sys);
+  if (!(bal && !bal.invoice && bal.deleted && bal.deleted.source === 'email' && bal.deleted.number === 'GONE-1' && bal.deleted.reason === 'missing page' && bal.deleted.deleted === '2026-11-08')) bad('a deleted-only order', bal);
+  if (!(chef && !chef.invoice && chef.deleted && chef.deleted.source === 'sweep' && chef.deleted.number === 'MISS-1')) bad('a sweep-only order', chef);
+
+  put(9000028, [inv('zz35-gone', 'ZZ35 Baldor', '2026-12-03', '20', 'GONE-1')]);
+  if (row('zz35-gone').deletedAt || row('zz35-gone').missingCount !== 0) bad('sending the invoice again clears the flag');
+  if (row('zz35-aold').deletedSource !== 'email') bad('a different flagged invoice stays flagged');
+  r = read();
+  const bal2 = (r.data.orders || []).find(o => o.date === '2026-12-02' && o.vendor === 'ZZ35 Baldor');
+  if (!(r.data.scanned === 2 && r.data.deleted === 1 && bal2 && bal2.invoice && bal2.invoice.number === 'GONE-1' && !bal2.deleted)) bad('the order scans again', r.data);
+  return out;
+}
+
 // The editor page's host, as editor_host.test.js builds it.
 function makeTab(sb, srcOf) {
   const store = new Map();
@@ -266,7 +343,7 @@ function viewProblems(srcOf, data) {
     vm.runInContext(slices(html, ['invoicesViewHtml_', 'historyTabsHtml_']), ctx);
     const v = ctx.invoicesViewHtml_(withOdd(data));
     const nums = (v.match(/class="inv-num">(\d+)</g) || []).map(x => Number(/>(\d+)</.exec(x)[1]));
-    if (!same(nums, [EXP, SCAN, MISS])) out.push('phone view: counts should be ' + [EXP, SCAN, MISS] + ' (expected, scanned, not scanned): ' + JSON.stringify(nums));
+    if (!same(nums, [EXP, SCAN, MISS, 0])) out.push('phone view: counts should be ' + [EXP, SCAN, MISS, 0] + ' (expected, scanned, not scanned, deleted): ' + JSON.stringify(nums));
     if (count(v, /class="inv-row/g) !== EXP || count(v, /class="inv-row missing"/g) !== MISS) out.push('phone view: one row per order, the missing ones marked');
     if (count(v, />invNotScanned</g) !== MISS || v.indexOf('#S-1') < 0) out.push('phone view: "Not scanned yet" on each missing order, and the invoice number');
     if (count(v, /class="area-header"/g) !== DAYS) out.push('phone view: one day header per order day');
@@ -275,6 +352,15 @@ function viewProblems(srcOf, data) {
     if (ctx.invoicesViewHtml_({ installed: false }).indexOf('invNotSetUp') < 0) out.push('phone view: not set up');
     if (ctx.invoicesViewHtml_({ installed: true, linked: false, orders: [] }).indexOf('invNotLinked') < 0) out.push('phone view: not linked');
     if (ctx.invoicesViewHtml_({ installed: true, linked: true, orders: [] }).indexOf('invNoOrders') < 0) out.push('phone view: no orders');
+    const flagged = ctx.invoicesViewHtml_({ installed: true, linked: true, orders: [
+      { date: '2026-11-04', vendor: 'Baldor', invoice: null, deleted: { number: 'G-1', source: 'email', reason: 'missing page', deleted: '2026-12-08' } },
+      { date: '2026-11-05', vendor: 'Chef', invoice: null, deleted: { number: 'C-1', source: 'sweep', reason: 'No longer in MarginEdge', deleted: '2026-12-07' } }
+    ] });
+    const fn = (flagged.match(/class="inv-num">(\d+)</g) || []).map(x => Number(/>(\d+)</.exec(x)[1]));
+    if (!same(fn, [2, 0, 0, 2])) out.push('phone view: deleted is its own count: ' + JSON.stringify(fn));
+    if (flagged.indexOf('invDeletedEmail #G-1') < 0 || flagged.indexOf('invDeletedSweep #C-1') < 0) out.push('phone view: the two removal labels');
+    if (flagged.indexOf('missing page · 2026-12-08') < 0 || flagged.indexOf('class="inv-row deleted"') < 0) out.push('phone view: the reason and date are on the row');
+    if (flagged.indexOf('invNotScanned') >= 0 || flagged.indexOf('class="inv-row missing"') >= 0) out.push('phone view: a flagged invoice is not "not scanned"');
   } catch (e) { out.push('phone view did not load: ' + e.message); }
 
   // The computer: OrderHistory.html's invoiceRows / invoicesTableHtml / invStatus.
@@ -296,6 +382,18 @@ function viewProblems(srcOf, data) {
     if (ctx.invStatus('IMAGE_PENDING') !== 'Image pending' || ctx.invStatus('') !== '—') out.push('tab: the status in words');
     vm.runInContext('LANG = "es"', ctx);
     if (count(ctx.invoicesTableHtml(all.orders), /Sin escanear/g) !== MISS) out.push('tab: Spanish');
+    const flaggedOrders = [
+      { date: '2026-11-04', vendor: 'Baldor', invoice: null, deleted: { number: 'G-1', source: 'email', reason: 'missing page', deleted: '2026-12-08' } },
+      { date: '2026-11-05', vendor: 'Chef', invoice: null, deleted: { number: 'C-1', source: 'sweep', reason: 'No longer in MarginEdge', deleted: '2026-12-07' } }
+    ];
+    const flaggedRows = ctx.invoiceRows({ orders: flaggedOrders }, 'ALL');
+    if (!same([flaggedRows.expected, flaggedRows.scanned, flaggedRows.missing, flaggedRows.deleted], [2, 0, 0, 2])) out.push('tab: deleted is its own count');
+    const flaggedTable = ctx.invoicesTableHtml(flaggedOrders);
+    if (flaggedTable.indexOf('Eliminada en MarginEdge #G-1') < 0 || flaggedTable.indexOf('Ya no está en MarginEdge #C-1') < 0) out.push('tab: Spanish removal labels');
+    if (flaggedTable.indexOf('title="missing page · 2026-12-08"') < 0 || flaggedTable.indexOf('inv-deleted-tag') < 0) out.push('tab: the reason and date are the tooltip');
+    if (flaggedTable.indexOf('Sin escanear') >= 0 || flaggedTable.indexOf('inv-missing') >= 0) out.push('tab: a flagged invoice is not the missing tag');
+    vm.runInContext('LANG = "en"', ctx);
+    if (ctx.invoicesTableHtml(flaggedOrders).indexOf('Deleted in MarginEdge #G-1') < 0) out.push('tab: English removal label');
   } catch (e) { out.push('the tab did not load: ' + e.message); }
   return out;
 }
@@ -305,6 +403,8 @@ async function problems(srcOf) {
   try { Fk = loadFake(srcOf('tests/fake_supabase.js')); } catch (e) { return ['the fake did not load: ' + e.message]; }
   const one = fakeProblems(Fk);
   if (one.out.length) return one.out;
+  const removed = deletionProblems(Fk);
+  if (removed.length) return removed;
   const two = await clientProblems(Fk, srcOf, one.sb);
   return two.out.concat(viewProblems(srcOf, two.data));
 }
@@ -337,7 +437,20 @@ const CONTROLS = [
   { name: 'tab: no "Not scanned yet" tag', file: 'apps-script/OrderHistory.html',
     find: "'<td colspan=\"3\"><span class=\"inv-missing-tag\">' + esc(t('notScanned')) + '</span></td>'", replace: "'<td colspan=\"3\"></td>'" },
   { name: 'tab: the vendor\'s name unescaped', file: 'apps-script/OrderHistory.html',
-    find: "html += '<td class=\"col-vendor\">' + esc(o.vendor) + '</td>';", replace: "html += '<td class=\"col-vendor\">' + o.vendor + '</td>';" }
+    find: "html += '<td class=\"col-vendor\">' + esc(o.vendor) + '</td>';", replace: "html += '<td class=\"col-vendor\">' + o.vendor + '</td>';" },
+  { name: 'the fake treats a flagged invoice as live', file: 'tests/fake_supabase.js',
+    find: 'const pick = pickOf(invoices.filter(i => !i.deletedAt));', replace: 'const pick = pickOf(invoices);' },
+  { name: 'the fake flags an invoice on the first absence', file: 'tests/fake_supabase.js',
+    find: 'if (i.missingCount >= 2) {', replace: 'if (i.missingCount >= 1) {' },
+  { name: 'the fake accepts a short sweep list', file: 'tests/fake_supabase.js',
+    find: 'if (live > 0 && (ids.length * 2 < live || matched * 2 < live)) {', replace: 'if (false && (ids.length * 2 < live || matched * 2 < live)) {' },
+  { name: 'the fake keeps a flag when the invoice is sent again', file: 'tests/fake_supabase.js',
+    find: 'deletedAt: null, deletedReason: null, deletedSource: null, missingCount: 0',
+    replace: 'deletedAt: (me.invoices.get(id) || {}).deletedAt || null, deletedReason: (me.invoices.get(id) || {}).deletedReason || null, deletedSource: (me.invoices.get(id) || {}).deletedSource || null, missingCount: (me.invoices.get(id) || {}).missingCount || 0' },
+  { name: 'phone view: a flagged invoice shows as not scanned', file: 'template/index.html',
+    find: "'<span class=\"inv-state deleted\">' + escapeHtml(label) +", replace: "'<span class=\"inv-state\">' + escapeHtml(t('invNotScanned')) +" },
+  { name: 'tab: a flagged invoice shows as not scanned', file: 'apps-script/OrderHistory.html',
+    find: '      } else if (del) {', replace: '      } else if (false) {' }
 ];
 
 (async () => {

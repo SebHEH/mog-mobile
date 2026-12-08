@@ -491,6 +491,18 @@ function ntext(n, one, many) {
   return n + ' ' + (Number(n) === 1 ? one : many);
 }
 
+// A flagged invoice is still missing (it is not scanned). The line says which
+// kind, so the store knows to upload it again. No note when the row has none.
+function unscannedDeletedNote(row) {
+  const d = row && row.deleted;
+  if (!d || typeof d !== 'object') return '';
+  const head = d.source === 'sweep' ? 'No longer in MarginEdge' : 'Deleted in MarginEdge';
+  const num = d.number ? ' #' + d.number : '';
+  const why = d.reason && d.reason !== head ? ' — ' + d.reason : '';
+  const when = d.deleted ? ' (' + d.deleted + ')' : '';
+  return head + num + why + when + '. Re-upload it to MarginEdge.';
+}
+
 // Sub-line colour that reads on the band, the same luminance pick as the recap.
 function bandSubColor(bandBg, bandText) {
   let hex = String(bandBg || '').replace('#', '');
@@ -520,8 +532,9 @@ export function unscannedEmail(claim) {
   text += 'Orders:   ' + range + '\n';
   text += 'Missing:  ' + n + '\n\n';
   for (const row of missing) {
+    const note = unscannedDeletedNote(row);
     text += '  ' + unscannedWhen(row.date) + '  ' + row.vendor + '  ' + ntext(row.items, 'item', 'items')
-         + '  ' + ntext(row.days, 'day', 'days') + '\n';
+         + '  ' + ntext(row.days, 'day', 'days') + (note ? '  ' + note : '') + '\n';
   }
   text += '\n' + UNSCANNED_FOOTER + '\n';
 
@@ -546,7 +559,10 @@ export function unscannedEmail(claim) {
     const dayStyle = hot ? 'color:#c2410c;font-weight:700' : 'color:#9aa0a6;font-weight:400';
     html += '<tr>';
     html += '<td style="padding:9px 8px;border-bottom:1px solid #eef0f2;color:#1f2937">' + escHtml(unscannedWhen(row.date)) + '</td>';
-    html += '<td style="padding:9px 8px;border-bottom:1px solid #eef0f2;color:#1f2937;font-weight:700">' + escHtml(row.vendor) + '</td>';
+    const note = unscannedDeletedNote(row);
+    html += '<td style="padding:9px 8px;border-bottom:1px solid #eef0f2;color:#1f2937;font-weight:700">' + escHtml(row.vendor)
+         + (note ? '<div style="color:#9b1c1c;font-size:12px;font-weight:600;margin-top:2px">' + escHtml(note) + '</div>' : '')
+         + '</td>';
     html += '<td style="padding:9px 8px;border-bottom:1px solid #eef0f2;text-align:right;color:#1f2937">' + escHtml(ntext(row.items, 'item', 'items')) + '</td>';
     html += '<td style="padding:9px 8px;border-bottom:1px solid #eef0f2;text-align:right;' + dayStyle + '">' + escHtml(ntext(row.days, 'day', 'days')) + '</td>';
     html += '</tr>';

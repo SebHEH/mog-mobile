@@ -145,6 +145,10 @@ mog-mobile/
 │                                tny_tys / tny_rockville, boh or foh; leidtyson left out), mog.sr_read (the read key's hash),
 │                                mog.sr_read_new_key, mog_orders_export (read-only; qty from the order log; scanned from
 │                                mog.me_matched_orders). Run after v33 (connector-safe: no delete).
+│   ├── schema_v35.sql           A removed MarginEdge invoice is a third state: deleted_at / deleted_reason / deleted_source /
+│                                missing_count on mog.me_invoices; mog_invoices_deleted (a removal notice) and mog_invoices_sweep
+│                                (absent from two syncs); me_matched_orders, mog_invoices, unscanned_missing and mog_orders_export
+│                                count it apart from scanned. Run after v34 (connector-safe: no delete).
 │   ├── me_units.sql             Run once after v28: which stores each MarginEdge location covers (BOH and FOH share one).
 │   ├── night_schedule.sql       Run once after v23 (again after v24, v31 and v33): pg_cron + pg_net, the Vault secret, mog.night_tick every 15 minutes,
 │                                mog.night_test (a test email), mog.backup_watch_test (the watchdog's test email), mog.night_alert_test (v31's alert),
@@ -154,7 +158,7 @@ mog-mobile/
 │   ├── phones_direct.sql        Turns phone_direct on for every moved store (Move does it itself since 2026-10-17; this is the fallback).
 │   ├── backup_role.sql          The nightly backup's read-only login, mog_backup (pasted by a maintainer in the SQL Editor: it shows the
 │                                new password once, for the private repo SebHEH/mog-backup's secret). Re-running rotates the password.
-│   └── tests/                   smoke.sql … smoke_v34.sql (logic, run in the SQL Editor or the connector; v25 on rolls itself back) + check_api.sh (public-key lockout)
+│   └── tests/                   smoke.sql … smoke_v35.sql (logic, run in the SQL Editor or the connector; v25 on rolls itself back) + check_api.sh (public-key lockout)
 │                                + test_store_elpis.sql (SQL Editor: two nights' held-place deliveries on the TEST store, which never closes, by route since v21)
 │                                + run_pglite.mjs (every schema and smoke file in PGlite; CI runs it)
 │                                + backup_role_pglite.mjs (backup_role.sql as a non-superuser like Supabase's postgres; CI runs it)

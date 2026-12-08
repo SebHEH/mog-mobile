@@ -287,6 +287,11 @@ check "v34 sr_read table: not reachable"           404 ''   "$URL/rest/v1/sr_rea
 check "v34 orders_export: bad key refused"         200 'BAD_READ_KEY' -X POST "${J[@]}" -d '{"p_key":"bogus"}' "$(rpc mog_orders_export)"
 check "v34 helper: sr_read_new_key not exposed"    404 ''   -X POST "${J[@]}" -d '{}' "$(rpc sr_read_new_key)"
 
+# schema v35 (a removed MarginEdge invoice: a notice and a sweep, both the intake key)
+check "v35 invoices_deleted: bad key refused"      200 'BAD_INTAKE_KEY' -X POST "${J[@]}" -d '{"p_key":"bogus","p_unit":1,"p_deleted":[]}' "$(rpc mog_invoices_deleted)"
+check "v35 invoices_sweep: bad key refused"        200 'BAD_INTAKE_KEY' -X POST "${J[@]}" -d '{"p_key":"bogus","p_unit":1,"p_from":"2026-11-01","p_to":"2026-11-21","p_order_ids":[]}' "$(rpc mog_invoices_sweep)"
+check "v35 helper: me_deleted_json not exposed"    404 ''   -X POST "${J[@]}" -d '{}' "$(rpc me_deleted_json)"
+
 echo "---"
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -1,0 +1,45 @@
+{
+  "smoke": "smoke_v35.sql",
+  "plants": [
+    {
+      "name": "a flagged invoice still counts as live",
+      "file": "schema_v35.sql",
+      "old": "       and i.deleted_at is null\n       and not (i.me_order_id = any (v_used))",
+      "new": "       and not (i.me_order_id = any (v_used))",
+      "count": 1,
+      "row": "a live invoice wins"
+    },
+    {
+      "name": "the first absence flags",
+      "file": "schema_v35.sql",
+      "old": "i.missing_count + 1 >= 2",
+      "new": "i.missing_count + 1 >= 1",
+      "count": 3,
+      "row": "the first absence counts and does not flag"
+    },
+    {
+      "name": "a short list is accepted",
+      "file": "schema_v35.sql",
+      "old": "if v_live > 0 and (v_listed * 2 < v_live or v_matched * 2 < v_live) then",
+      "new": "if false and (v_listed * 2 < v_live or v_matched * 2 < v_live) then",
+      "count": 1,
+      "row": "a short list is refused"
+    },
+    {
+      "name": "sending an invoice again keeps the flag",
+      "file": "schema_v35.sql",
+      "old": "      deleted_at = null, deleted_reason = null, deleted_source = null, missing_count = 0,\n",
+      "new": "\n",
+      "count": 1,
+      "row": "the flagged invoice is live"
+    },
+    {
+      "name": "a notice flags another unit's row",
+      "file": "schema_v35.sql",
+      "old": "     where i.me_order_id = v_id and i.me_unit_id = p_unit;",
+      "new": "     where i.me_order_id = v_id;",
+      "count": 1,
+      "row": "wrong unit"
+    }
+  ]
+}

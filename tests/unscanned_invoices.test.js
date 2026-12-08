@@ -114,6 +114,15 @@ async function suite(core) {
     if (tny.subject !== '[TNYT] Unscanned Invoices (1 missing)') bad('A', 'the slug is upper case', tny.subject);
     if (core.unscannedRange('2026-11-21', '2026-11-27') !== 'Nov 21 \u2013 Nov 27, 2026') bad('A', 'the real window reads Nov 21 through Nov 27', core.unscannedRange('2026-11-21', '2026-11-27'));
     if (core.unscannedRange('2026-12-28', '2027-01-01') !== 'Dec 28, 2026 \u2013 Jan 1, 2027') bad('A', 'a range across a year names both years', core.unscannedRange('2026-12-28', '2027-01-01'));
+    const flagged = core.unscannedEmail({ slug: 'rpr', location: 'Rosslyn', concept: 'roll-play', from: '2026-11-22', to: '2026-11-28', missing: [
+      { date: '2026-11-22', vendor: 'Sysco', items: 1, days: 7, deleted: { source: 'email', number: 'S-9', reason: 'missing page', deleted: '2026-12-08' } },
+      { date: '2026-11-24', vendor: 'Chef', items: 2, days: 5, deleted: { source: 'sweep', number: 'C-1', reason: 'No longer in MarginEdge', deleted: '2026-12-07' } }
+    ] });
+    if (flagged.subject !== '[RPR] Unscanned Invoices (2 missing)') bad('A', 'a flagged invoice still counts as missing', flagged.subject);
+    if (flagged.text.indexOf('Deleted in MarginEdge #S-9 — missing page (2026-12-08). Re-upload it to MarginEdge.') < 0) bad('A', 'the email names an email-confirmed removal', flagged.text);
+    if (flagged.text.indexOf('No longer in MarginEdge #C-1 (2026-12-07). Re-upload it to MarginEdge.') < 0) bad('A', 'the email names a sweep removal', flagged.text);
+    if (flagged.html.indexOf('Deleted in MarginEdge #S-9') < 0 || flagged.html.indexOf('color:#9b1c1c') < 0) bad('A', 'the html names the removal');
+    if (e.text.indexOf('Re-upload it to MarginEdge.') >= 0) bad('A', 'a row that is simply unscanned has no removal note');
   }
 
   // ---- B. The send ----

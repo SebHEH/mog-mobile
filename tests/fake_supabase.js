@@ -387,6 +387,8 @@ class FakeSupabase {
     if (HQ_FNS[fn]) return this.handleHq(fn, p);
     if (WH_FNS[fn]) return this.handleWh(fn, p);
     if (fn === 'mog_invoices_put') return this.handleInvoicesPut(p);
+    if (fn === 'mog_invoices_deleted') return this.handleInvoicesDeleted(p);
+    if (fn === 'mog_invoices_sweep') return this.handleInvoicesSweep(p);
     if (fn === 'mog_orders_export') return this.handleOrdersExport(p);
     const s = this.stores.get(p.p_slug);
     const ok = data => ({ ok: true, data });
@@ -2720,14 +2722,97 @@ FakeSupabase.prototype.handleInvoicesPut = function (p) {
       continue;
     }
     if (me.invoices.has(id)) updated++; else inserted++;
+    // A later put is a live invoice again: the removal flag does not come along.
     me.invoices.set(id, { id, unit, vendor, vendorKey: vendorKey(vendor), vendorId: meText(one.vendorId).slice(0, 80) || null,
                           number: meText(one.invoiceNumber).slice(0, 80) || null, date: day, added: meDate(one.createdDate),
-                          status: meText(one.status).slice(0, 40), total: meNum(one.orderTotal), updatedAt: this.nowMs });
+                          status: meText(one.status).slice(0, 40), total: meNum(one.orderTotal), updatedAt: this.nowMs,
+                          deletedAt: null, deletedReason: null, deletedSource: null, missingCount: 0 });
   }
   const name = meText(p.p_unit_name).slice(0, 120);
   if (name) me.units.forEach(u => { if (u.unit === unit) u.name = name; });
   me.lastPut = { at: this.nowMs, unit, count: inserted + updated };
   return ok({ inserted, updated, skipped });
+};
+
+// The intake key and a known MarginEdge unit, shared by the put and the two removal calls.
+FakeSupabase.prototype.intakeGate = function (p) {
+  const me = this.me;
+  if (!me.keyHash || meText(p.p_key) === '' || sha256hex(p.p_key) !== me.keyHash) return { ok: false, error: 'BAD_INTAKE_KEY' };
+  const unit = p.p_unit == null ? null : Number(p.p_unit);
+  if (unit === null || Number.isNaN(unit) || !me.units.some(u => u.unit === unit)) return { ok: false, error: 'UNKNOWN_UNIT' };
+  return { ok: true, unit };
+};
+
+// schema_v35.sql: a removal notice. Match is (unit, orderId). An unknown id is reported, not created.
+FakeSupabase.prototype.handleInvoicesDeleted = function (p) {
+  const gate = this.intakeGate(p);
+  if (!gate.ok) return gate;
+  if (!Array.isArray(p.p_deleted)) return { ok: false, error: 'REJECTED: deleted must be a list' };
+  if (p.p_deleted.length > 2000) return { ok: false, error: 'REJECTED: at most 2000 invoices per call' };
+  let marked = 0;
+  const unknown = [];
+  for (const one of p.p_deleted) {
+    if (!one || typeof one !== 'object' || Array.isArray(one)) { unknown.push(null); continue; }
+    const id = meText(one.orderId).slice(0, 80);
+    if (!id) { unknown.push(null); continue; }
+    const row = this.me.invoices.get(id);
+    if (!row || row.unit !== gate.unit) { unknown.push(id); continue; }
+    const reason = meText(one.reason).slice(0, 200);
+    row.deletedAt = this.today();
+    row.deletedReason = reason || null;
+    row.deletedSource = 'email';
+    row.missingCount = 0;
+    row.updatedAt = this.nowMs;
+    marked++;
+  }
+  return { ok: true, data: { marked, unknown } };
+};
+
+// schema_v35.sql: the day's orderId list. Two absences flag; a return clears a sweep flag;
+// a short list, or one that matches under half the live in-window rows, writes nothing.
+FakeSupabase.prototype.handleInvoicesSweep = function (p) {
+  const gate = this.intakeGate(p);
+  if (!gate.ok) return gate;
+  const from = p.p_from == null ? '' : String(p.p_from);
+  const to = p.p_to == null ? '' : String(p.p_to);
+  const span = from && to ? Math.round((Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / 86400000) : NaN;
+  if (!from || !to || !(span >= 0) || span > 30) return { ok: false, error: 'REJECTED: the window must be 1 to 31 days' };
+  if (!Array.isArray(p.p_order_ids)) return { ok: false, error: 'REJECTED: order ids must be a list' };
+  if (p.p_order_ids.some(x => typeof x !== 'string')) return { ok: false, error: 'REJECTED: order ids must be strings' };
+  if (p.p_order_ids.length > 5000) return { ok: false, error: 'REJECTED: at most 5000 order ids per call' };
+  const ids = Array.from(new Set(p.p_order_ids.map(s => meText(s).slice(0, 80)).filter(Boolean)));
+  const inWindow = i => i.unit === gate.unit && i.date >= from && i.date <= to;
+  const liveRows = Array.from(this.me.invoices.values()).filter(i => inWindow(i) && !i.deletedAt);
+  const live = liveRows.length;
+  const matched = liveRows.filter(i => ids.indexOf(i.id) >= 0).length;
+  if (live > 0 && (ids.length * 2 < live || matched * 2 < live)) {
+    return { ok: false, error: 'REJECTED: invoice list looks partial (' + ids.length + ' ids, ' + matched
+      + ' matching, for ' + live + ' in-window invoices); nothing flagged' };
+  }
+  let missed = 0, flagged = 0, reset = 0, revived = 0;
+  for (const i of this.me.invoices.values()) {
+    if (!inWindow(i)) continue;
+    if (ids.indexOf(i.id) >= 0) {
+      if ((i.missingCount || 0) !== 0 || i.deletedSource === 'sweep') {
+        const wasSweep = i.deletedSource === 'sweep';
+        i.missingCount = 0;
+        if (wasSweep) { i.deletedAt = null; i.deletedReason = null; i.deletedSource = null; revived++; }
+        i.updatedAt = this.nowMs;
+        reset++;
+      }
+    } else if (!i.deletedAt) {
+      i.missingCount = (i.missingCount || 0) + 1;
+      missed++;
+      if (i.missingCount >= 2) {
+        i.deletedAt = this.today();
+        i.deletedReason = 'No longer in MarginEdge';
+        i.deletedSource = 'sweep';
+        flagged++;
+      }
+      i.updatedAt = this.nowMs;
+    }
+  }
+  return { ok: true, data: { live, listed: ids.length, matched, missed, flagged, reset, revived } };
 };
 
 // mog_invoices' answer for one store: at its MarginEdge location (the orders of every store it
@@ -2740,7 +2825,7 @@ FakeSupabase.prototype.handleInvoicesPut = function (p) {
 FakeSupabase.prototype.invoicesFor = function (slug, from, to, today) {
   const me = this.me;
   const units = Array.from(new Set(me.units.filter(u => u.slug === slug).map(u => u.unit)));
-  const out = { linked: units.length > 0, from, to, today, asOf: null, expected: 0, scanned: 0, orders: [] };
+  const out = { linked: units.length > 0, from, to, today, asOf: null, expected: 0, scanned: 0, deleted: 0, orders: [] };
   if (!units.length) return out;
   const slugs = new Set(me.units.filter(u => units.indexOf(u.unit) >= 0).map(u => u.slug));
   const lo = addDays(from, -14), hi = addDays(to, 14);
@@ -2771,15 +2856,24 @@ FakeSupabase.prototype.invoicesFor = function (slug, from, to, today) {
     const lastDay = next && next < addDays(o.date, 14) ? next : addDays(o.date, 14);
     const keys = new Set([o.vkey].concat(o.mkey ? [o.mkey] : [],
                                          me.aliases.filter(a => vendorKey(a.vendor) === o.vkey).map(a => vendorKey(a.meVendor))));
-    const pick = invoices.filter(i => !used.has(i.id) && keys.has(i.vendorKey) && i.date > o.date && i.date <= lastDay)
+    // A flagged invoice is not a live match. It is reported only when nothing live fits.
+    const pickOf = pool => pool.filter(i => !used.has(i.id) && keys.has(i.vendorKey) && i.date > o.date && i.date <= lastDay)
       .sort((a, b) => cmp(a.date, b.date) || cmp(a.id, b.id))[0] || null;
+    const pick = pickOf(invoices.filter(i => !i.deletedAt));
+    const gone = pick ? null : pickOf(invoices.filter(i => i.deletedAt));
     if (pick) used.add(pick.id);
+    if (gone) used.add(gone.id);
     if (o.slug !== slug || o.date < from || o.date > to) continue;
     out.expected++;
     if (pick) out.scanned++;
-    out.orders.push({ date: o.date, vendor: o.vendor,
-                      invoice: pick ? { number: pick.number, date: pick.date, added: pick.added, status: pick.status,
-                                        total: pick.total, vendor: pick.vendor } : null });
+    else if (gone) out.deleted++;
+    const row = { date: o.date, vendor: o.vendor,
+                  invoice: pick ? { number: pick.number, date: pick.date, added: pick.added, status: pick.status,
+                                    total: pick.total, vendor: pick.vendor } : null };
+    if (gone) row.deleted = { number: gone.number, date: gone.date, added: gone.added, status: gone.status,
+                              total: gone.total, vendor: gone.vendor, reason: gone.deletedReason,
+                              source: gone.deletedSource, deleted: gone.deletedAt };
+    out.orders.push(row);
   }
   out.orders.sort((a, b) => cmp(b.date, a.date) || cmp(a.vendor, b.vendor));
   const last = me.invoices.size ? Math.max.apply(null, Array.from(me.invoices.values()).filter(i => units.indexOf(i.unit) >= 0).map(i => i.updatedAt).concat([-Infinity])) : -Infinity;
