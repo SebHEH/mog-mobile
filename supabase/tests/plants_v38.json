@@ -1,0 +1,141 @@
+{
+  "smoke": "smoke_v38.sql",
+  "plants": [
+    {
+      "name": "a used code signs in again",
+      "file": "schema_v38.sql",
+      "old": "     and x.used_at is null\n",
+      "new": "",
+      "count": 1,
+      "row": "the same code again is SIGNIN_EXPIRED"
+    },
+    {
+      "name": "an expired code signs in",
+      "file": "schema_v38.sql",
+      "old": "     and x.expires_at > now()\n",
+      "new": "",
+      "count": 1,
+      "row": "an expired code is SIGNIN_EXPIRED"
+    },
+    {
+      "name": "a code works at another store",
+      "file": "schema_v38.sql",
+      "old": "     and x.slug = v_slug\n",
+      "new": "",
+      "count": 1,
+      "row": "a code made for another store is SIGNIN_EXPIRED there"
+    },
+    {
+      "name": "the code kept instead of its hash",
+      "file": "schema_v38.sql",
+      "old": "  values (mog.sha256_hex(v_code), v_slug, v_name, now(), now() + interval '60 seconds');",
+      "new": "  values (v_code, v_slug, v_name, now(), now() + interval '60 seconds');",
+      "count": 1,
+      "row": "code: only its hash is kept"
+    },
+    {
+      "name": "a code lives 10 minutes",
+      "file": "schema_v38.sql",
+      "old": "v_name, now(), now() + interval '60 seconds');",
+      "new": "v_name, now(), now() + interval '10 minutes');",
+      "count": 1,
+      "row": "made now, for 60 seconds"
+    },
+    {
+      "name": "a test store gets a code",
+      "file": "schema_v38.sql",
+      "old": "join mog.stores s on s.slug = m.slug and not s.is_test",
+      "new": "join mog.stores s on s.slug = m.slug",
+      "count": 1,
+      "row": "or a test store is UNKNOWN_STORE"
+    },
+    {
+      "name": "a name over 60 characters kept",
+      "file": "schema_v38.sql",
+      "old": "' ', 'g')), 60));",
+      "new": "' ', 'g')), 200));",
+      "count": 1,
+      "row": "a long name is cut to 60 characters"
+    },
+    {
+      "name": "codes not counted on the key row",
+      "file": "schema_v38.sql",
+      "old": "         codes_made = codes_made + 1",
+      "new": "         codes_made = codes_made",
+      "count": 1,
+      "row": "the key row counts the codes it made"
+    },
+    {
+      "name": "a key never set lets a guess in",
+      "file": "schema_v38.sql",
+      "old": "  if v_hash is null or v_key = '' or mog.sha256_hex(v_key) <> v_hash then",
+      "new": "  if v_key = '' or mog.sha256_hex(v_key) <> coalesce(v_hash, mog.sha256_hex('anything')) then",
+      "count": 1,
+      "row": "with no key set, a request is BAD_SIGNIN_KEY"
+    },
+    {
+      "name": "the snapshot made as a manager's",
+      "file": "schema_v38.sql",
+      "old": "  v_snap := mog.snapshot_json(s.slug, 'store', null);",
+      "new": "  v_snap := mog.snapshot_json(s.slug, 'master', null);",
+      "count": 1,
+      "row": "the store PIN's answer, plus srName"
+    },
+    {
+      "name": "srName left out",
+      "file": "schema_v38.sql",
+      "old": "      'srName',    c.name));",
+      "new": "      'srName',    ''));",
+      "count": 1,
+      "row": "the store PIN's answer, plus srName"
+    },
+    {
+      "name": "the session made as a manager's",
+      "file": "schema_v38.sql",
+      "old": "  values (mog.sha256_hex(v_token), s.slug, 'store', now() + interval '12 hours');",
+      "new": "  values (mog.sha256_hex(v_token), s.slug, 'master', now() + interval '12 hours');",
+      "count": 1,
+      "row": "a store session for 12 hours"
+    },
+    {
+      "name": "the session lasts a day",
+      "file": "schema_v38.sql",
+      "old": "  values (mog.sha256_hex(v_token), s.slug, 'store', now() + interval '12 hours');",
+      "new": "  values (mog.sha256_hex(v_token), s.slug, 'store', now() + interval '24 hours');",
+      "count": 1,
+      "row": "a store session for 12 hours"
+    },
+    {
+      "name": "a code clears the PIN lockout",
+      "file": "schema_v38.sql",
+      "old": "  update mog.sr_signins set used_at = now() where code_hash = c.code_hash;",
+      "new": "  update mog.stores set fail_count = 0, locked_until = null where slug = s.slug;\n  update mog.sr_signins set used_at = now() where code_hash = c.code_hash;",
+      "count": 1,
+      "row": "a code never counts toward the PIN lockout or clears it"
+    },
+    {
+      "name": "a store locked out by wrong PINs refuses a good code",
+      "file": "schema_v38.sql",
+      "old": "  v_snap := mog.snapshot_json(s.slug, 'store', null);",
+      "new": "  if s.locked_until > now() then\n    return jsonb_build_object('ok', false, 'error', 'Too many attempts');\n  end if;\n  v_snap := mog.snapshot_json(s.slug, 'store', null);",
+      "count": 1,
+      "row": "still takes a good code"
+    },
+    {
+      "name": "a refused store state uses up the code",
+      "file": "schema_v38.sql",
+      "old": "  select * into s from mog.stores where slug = v_slug;",
+      "new": "  update mog.sr_signins set used_at = now() where code_hash = c.code_hash;\n  select * into s from mog.stores where slug = v_slug;",
+      "count": 1,
+      "row": "phones off is USE_EXEC"
+    },
+    {
+      "name": "the key function opened to the public key",
+      "file": "schema_v38.sql",
+      "old": "    'public.mog_sr_signin(text, text)'\n  ] loop",
+      "new": "    'public.mog_sr_signin(text, text)',\n    'mog.sr_signin_new_key()'\n  ] loop",
+      "count": 1,
+      "row": "grants: anon may call the two entry points"
+    }
+  ]
+}

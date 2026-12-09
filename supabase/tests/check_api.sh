@@ -299,6 +299,14 @@ check "v36 helper: sr_picked_cycles not exposed"   404 ''   -X POST "${J[@]}" -d
 # mog_orders_export is replaced with the same signature, and its bad-key refusal is v34's check above.
 check "v37 orders_export: still refuses a bad key"  200 'BAD_READ_KEY' -X POST "${J[@]}" -d '{"p_key":"bogus","p_cycles":14}' "$(rpc mog_orders_export)"
 
+# schema v38 (Store Reports' sign-in: a one-time code for a store session). A bogus key or
+# code only, at a store that doesn't exist; a code never touches a PIN lockout anyway.
+check "v38 sr_signin table: not reachable"          404 ''   "$URL/rest/v1/sr_signin"
+check "v38 sr_signins table: not reachable"         404 ''   "$URL/rest/v1/sr_signins"
+check "v38 sr_signin_new: bad key refused"          200 'BAD_SIGNIN_KEY' -X POST "${J[@]}" -d '{"p_key":"bogus","p_slug":"nosuchstore","p_name":"x"}' "$(rpc mog_sr_signin_new)"
+check "v38 sr_signin: bogus code refused"           200 'SIGNIN_EXPIRED' -X POST "${J[@]}" -d '{"p_slug":"nosuchstore","p_code":"bogus"}' "$(rpc mog_sr_signin)"
+check "v38 helper: sr_signin_new_key not exposed"   404 ''   -X POST "${J[@]}" -d '{}' "$(rpc sr_signin_new_key)"
+
 echo "---"
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
