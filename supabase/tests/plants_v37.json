@@ -1,0 +1,45 @@
+{
+  "smoke": "smoke_v37.sql",
+  "plants": [
+    {
+      "name": "the invoice's status left out",
+      "file": "schema_v37.sql",
+      "old": "'status', l.inv ->> 'status'))",
+      "new": "'status', null))",
+      "count": 1,
+      "row": "carries its number, date and status"
+    },
+    {
+      "name": "a removed invoice sent as meInvoice",
+      "file": "schema_v37.sql",
+      "old": "                 and coalesce(h.hit, false)\n                then h.inv end as inv",
+      "new": "                then coalesce(h.inv, h.gone) end as inv",
+      "count": 1,
+      "row": "a removed invoice sends meDeleted and no meInvoice"
+    },
+    {
+      "name": "the invoice matched by vendor and night, not by store",
+      "file": "schema_v37.sql",
+      "old": "         where mt.slug = l.slug\n           and mt.cycle_date = l.cycle_date",
+      "new": "         where mt.cycle_date = l.cycle_date",
+      "count": 1,
+      "row": "only the store that took the invoice carries it"
+    },
+    {
+      "name": "meAsOf from every location's invoices",
+      "file": "schema_v37.sql",
+      "old": "             where u.slug = m.slug) as me_as_of",
+      "new": "            ) as me_as_of",
+      "count": 1,
+      "row": "an unlinked store says nothing new"
+    },
+    {
+      "name": "meAsOf in UTC, not the store's time zone",
+      "file": "schema_v37.sql",
+      "old": "at time zone mog.store_tz(m.slug), 'YYYY-MM-DD HH24:MI')",
+      "new": "at time zone 'UTC', 'YYYY-MM-DD HH24:MI')",
+      "count": 1,
+      "row": "a linked store says when its invoices were last sent in"
+    }
+  ]
+}

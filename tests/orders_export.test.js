@@ -21,6 +21,7 @@ const path = require('path');
 const REPO = path.join(__dirname, '..');
 const SQL = fs.readFileSync(path.join(REPO, 'supabase/schema_v34.sql'), 'utf8');
 const SQL36 = fs.readFileSync(path.join(REPO, 'supabase/schema_v36.sql'), 'utf8');
+const SQL37 = fs.readFileSync(path.join(REPO, 'supabase/schema_v37.sql'), 'utf8');
 const FAKE_SRC = fs.readFileSync(path.join(__dirname, 'fake_supabase.js'), 'utf8');
 
 const MAP = [
@@ -80,6 +81,24 @@ check('schema v36: each location is matched on its own cycles, and meDeleted sta
     && SQL36.includes("'meDeleted'")
     && !SQL36.includes('me_matched_orders(v_units')
     && !/\bdelete\b/i.test(SQL36) && !/\btruncate\b/i.test(SQL36));
+
+// Schema v37 (2026-12-08): each line's live invoice from the same match (meInvoice: number, date and status, never the
+// total or MarginEdge's vendor name), only on a line whose vendor-night took one; a store's meAsOf from its own
+// location's invoices, in its time zone. v36's per-location match, meDeleted and the grant are unchanged, and the
+// file can go through the connector (no delete, truncate or drop). smoke_v37.sql pins the values in PGlite.
+const v37Ok = sql => sql.includes("then e -> 'invoice' end as inv")
+    && /and coalesce\(h\.hit, false\)\s+then h\.inv end as inv/.test(sql)
+    && /'meInvoice', jsonb_build_object\(\s*'number', l\.inv ->> 'number',\s*'date', l\.inv ->> 'date',\s*'status', l\.inv ->> 'status'\)\)/.test(sql)
+    && !/'meInvoice'[\s\S]{0,200}'total'/.test(sql)
+    && /where u\.slug = m\.slug\) as me_as_of/.test(sql) && sql.includes('at time zone mog.store_tz(m.slug)')
+    && sql.includes("jsonb_build_object('meAsOf', s.me_as_of)")
+    && sql.includes('mog.me_matched_orders(array[rec.me_unit_id], rec.dfrom, rec.dto)') && sql.includes("'meDeleted'")
+    && sql.includes("'public.mog_orders_export(text, text, date, integer)'")
+    && !/\b(delete|truncate|drop)\b/i.test(sql);
+check('schema v37: meInvoice from the live match only, number/date/status; meAsOf per linked store; v36 kept', v37Ok(SQL37));
+// The control: a v37 that also sent the invoice's total must fail the check above.
+check('control: an meInvoice carrying the total is caught',
+  !v37Ok(SQL37.replace("'status', l.inv ->> 'status'))", "'status', l.inv ->> 'status', 'total', l.inv ->> 'total'))")));
 
 // ---- The fake's refusals, and a stored quantity ----
 function seed(Fk) {

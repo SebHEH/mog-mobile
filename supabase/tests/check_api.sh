@@ -295,6 +295,10 @@ check "v35 helper: me_deleted_json not exposed"    404 ''   -X POST "${J[@]}" -d
 # schema v36 (the all-stores read matches one location at a time). No new public entry point.
 check "v36 helper: sr_picked_cycles not exposed"   404 ''   -X POST "${J[@]}" -d '{"p_slugs":["nosuchstore"],"p_cycle":null,"p_n":3}' "$(rpc sr_picked_cycles)"
 
+# schema v37 (each line's MarginEdge invoice, meInvoice, and a store's meAsOf). No new entry point:
+# mog_orders_export is replaced with the same signature, and its bad-key refusal is v34's check above.
+check "v37 orders_export: still refuses a bad key"  200 'BAD_READ_KEY' -X POST "${J[@]}" -d '{"p_key":"bogus","p_cycles":14}' "$(rpc mog_orders_export)"
+
 echo "---"
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
