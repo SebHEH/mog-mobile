@@ -293,8 +293,8 @@ naive rebuild silently loses.*
   hands it, because whoever has the Sheet open is already trusted. Why: the current backend runs with
   the owner's rights for any visitor, so any other entry point would be a way around the PIN (found
   and closed 2026-10-16). Phones sign in to the database the same way: the store or master PIN buys
-  a 12-hour session. PINs are stored there only as hashes, with the same lockout, and so are the
-  sign-in key and its codes. *(Confirmed: `checkPin_`, lockout, `sessionStorage` mirror re-validated
+  a 12-hour session. PINs are stored there only as hashes, with the same lockout; the sign-in key
+  and its codes are stored only as hashes too. *(Confirmed: `checkPin_`, lockout, `sessionStorage` mirror re-validated
   via `tryPin` on boot, `webedit_call` + `tests/public_surface.test.js`, `mog_login`; owner-confirmed
   why. The second door: `mog_sr_signin_new`, `mog_sr_signin`, smoke_v38 and gate `sr_signin`;
   decided by Donny, 2026-12-09.)*
