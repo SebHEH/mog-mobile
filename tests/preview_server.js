@@ -14,6 +14,7 @@
 //   /hq/                   HQ and Happy Supply (name + passphrase, or /__signin)
 //   /__signin?who=both     signs an HQ person in and opens /hq/ (who: both, hq, warehouse)
 //   /__token?who=both      that person's fresh HQ token, as text
+//   /__srlink?name=Ana     as Store Reports' button: a one-time code (schema v38), then the app signed in
 //   /rest/v1/rpc/<fn>      the fake Supabase
 //
 // The app and editor come from _preview/rprfotest/, rebuilt at every start by
@@ -169,6 +170,18 @@ function signIn(who) {
   const r = sb.handle('mog_hq_login', { p_name: person[0], p_passphrase: PASSPHRASE });
   if (!r.ok) throw new Error('HQ sign-in for ' + person[0] + ': ' + JSON.stringify(r));
   return r.data;
+}
+
+// Store Reports' sign-in (schema v38): the app's store in Store Reports' map and a
+// sign-in key, so /__srlink can play Store Reports' server: a one-time code for a
+// name, then the app at /rprfotest/#sr=<code>.
+sb.sr.map.push({ slug: APP, srStore: 'rp_ross', dept: 'foh', isTest: false });
+const SR_KEY = sb.srSigninNewKey();
+function srLink(name) {
+  sb.nowMs = Date.now();
+  const r = sb.handle('mog_sr_signin_new', { p_key: SR_KEY, p_slug: APP, p_name: name });
+  if (!r.ok) throw new Error('Store Reports code: ' + JSON.stringify(r));
+  return '/' + APP + '/#sr=' + r.data.code;
 }
 
 // The W1 mockup's sample: two freezers, Ruby Seas, three products, a delivery
@@ -329,6 +342,7 @@ function home() {
     '<h1>MOG preview</h1><p>Every page here talks to the fake Supabase in this server. Nothing reaches a real store; a restart starts over.</p><ul>' +
     link('/' + APP + '/', 'Store app', 'Rosslyn FOH (TEST), PIN ' + PIN) +
     link('/' + APP + '/editor/', 'Editor', 'same PIN') +
+    link('/__srlink?name=Ana%20P%C3%A9rez', 'Store app from Store Reports', 'a one-time code (schema v38), as Ana Pérez') +
     link('/__signin?who=both', 'HQ and Happy Supply as ' + PEOPLE.both[0], 'both roles') +
     link('/__signin?who=hq', 'HQ as ' + PEOPLE.hq[0], 'hq only') +
     link('/__signin?who=warehouse', 'Happy Supply as ' + PEOPLE.warehouse[0], 'warehouse only') +
@@ -370,6 +384,12 @@ http.createServer((req, res) => {
       "localStorage.removeItem('mog_hq_token');localStorage.removeItem('mog_hq_roles');" +
       "sessionStorage.setItem('mog_hq_token', " + js(auth.token) + ");sessionStorage.setItem('mog_hq_roles', " + js(JSON.stringify(auth.roles)) +
       ");location.replace('/hq/');</script>");
+    return;
+  }
+  if (p === '/__srlink') {
+    // As Store Reports' button: a one-time code for this name, then the app with it.
+    res.writeHead(302, { Location: srLink(url.searchParams.get('name') || 'Ana Pérez') });
+    res.end();
     return;
   }
   if (p === '/') { send(res, 200, 'text/html; charset=utf-8', home()); return; }
