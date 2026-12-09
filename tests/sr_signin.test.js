@@ -29,13 +29,11 @@
 //
 // Run bare: node tests/sr_signin.test.js. A passing run ends with "sr_signin: ALL PASS".
 
-const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const F = require('./fake_apps_script.js');
 const { slices } = require('./slice_js.js');
 
-const REPO = path.join(__dirname, '..');
 const T_FILE = 'template/index.html';
 const SQL_FILE = 'supabase/schema_v38.sql';
 const SMOKE_FILE = 'supabase/tests/smoke_v38.sql';
