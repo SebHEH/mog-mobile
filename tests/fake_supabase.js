@@ -1319,7 +1319,44 @@ FakeSupabase.prototype.hqStores = function (by, p) {
     }
     return ok({ stores: this.stores.size, signedOut: out });
   }
-  return rej('HQ can create a store, or set a PIN or the manager PIN');
+  // v39: mog.store_edit. The site, the code, the address and the test tick;
+  // a key left out keeps what the store has; a new name or code goes to the
+  // phones' catalog; a save that changes nothing writes nothing.
+  if (p.p_action === 'edit') {
+    const slug = str('slug').trim().toLowerCase(), s = this.stores.get(slug);
+    if (!s) return rej('there\'s no store ' + (slug || '(none)'));
+    const cname = CONCEPT_NAMES_V26[s.profile.concept || ''];
+    const side = s.side != null ? s.side : sideFromLocation(s.profile.location);
+    const was = s.profile.location || null;
+    if (!cname) return rej((was || slug) + ' has no concept HQ knows, so its name can\'t be made here');
+    if (side !== 'BOH' && side !== 'FOH') return rej((was || slug) + ' has no side (BOH or FOH), so its name can\'t be made here');
+    const site = str('site').trim().replace(/\s+/g, ' ');
+    const abbr = str('abbr').trim().toUpperCase();
+    const address = Object.prototype.hasOwnProperty.call(row, 'address') ? (str('address').trim() || null) : (s.address || null);
+    const isTest = Object.prototype.hasOwnProperty.call(row, 'isTest') && row.isTest != null ? (row.isTest === true || row.isTest === 'true') : !!s.isTest;
+    if (site.length < 2 || site.length > 40) return rej('the site is 2 to 40 letters (the place, like Ballston)');
+    if (/\b(BOH|FOH)\b/i.test(site)) return rej('leave BOH or FOH out of the site: the side stays ' + side);
+    if (site.toLowerCase().indexOf(cname.toLowerCase()) === 0) return rej('the site is the place only (like Ballston), without the concept');
+    const loc = cname + ' ' + site + ' ' + side + (isTest ? ' (TEST)' : '');
+    if (Array.from(this.stores.entries()).some(([k, x]) => k !== slug && String(x.profile.location || '').toLowerCase() === loc.toLowerCase())) {
+      return rej('there\'s already a store called ' + loc);
+    }
+    if (!/^[A-Z0-9]{2,10}$/.test(abbr)) return rej('the store code is 2 to 10 capital letters or digits');
+    if (address && address.length > 200) return rej('the address is 200 characters at most');
+    const changed = [];
+    if (was !== loc) changed.push('name');
+    if ((s.profile.abbr || null) !== abbr) changed.push('code');
+    if ((s.address || null) !== address) changed.push('address');
+    if (!!s.isTest !== isTest) changed.push('test');
+    if (changed.length) {
+      s.profile.location = loc; s.profile.abbr = abbr; s.address = address; s.isTest = isTest;
+      s.editedAt = nowIso; s.editedBy = by;
+    }
+    if (changed.indexOf('name') >= 0 || changed.indexOf('code') >= 0) this.editorPublish(s);
+    return ok({ slug, location: loc, was, abbr, address, isTest, wasTest: changed.indexOf('test') >= 0 ? !isTest : isTest,
+                changed, web: changed.some(c => c === 'name' || c === 'address' || c === 'test') });
+  }
+  return rej('HQ can create or edit a store, or set a PIN or the manager PIN');
 };
 // ---- HQ control (schema_v11.sql, v12) ---------------------------------------
 // People with their own lockout (5 wrong, 15 minutes), a one-use invite that
@@ -1580,6 +1617,8 @@ FakeSupabase.prototype.handleHq = function (fn, p) {
       // v26: what HQ → Stores shows
       timeZone: s.profile.timeZone || 'America/New_York', address: s.address || null,
       createdAt: s.createdAt || null, createdBy: s.createdBy || null, pinSetAt: s.pinSetAt || null, pinSetBy: s.pinSetBy || null,
+      // v39: who last edited it in HQ
+      editedAt: s.editedAt || null, editedBy: s.editedBy || null,
       hasPin: !!s.pins.pin, phoneDirect: !!s.phoneDirect, closeDirect: !!s.closeDirect,
       recipients: (s.recipients || []).filter(r => r.active && String(r.email || '') !== '').length,
       managerPin: !!mp && s.pins.master === mp.pin }))

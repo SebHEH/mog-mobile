@@ -307,6 +307,10 @@ check "v38 sr_signin_new: bad key refused"          200 'BAD_SIGNIN_KEY' -X POST
 check "v38 sr_signin: bogus code refused"           200 'SIGNIN_EXPIRED' -X POST "${J[@]}" -d '{"p_slug":"nosuchstore","p_code":"bogus"}' "$(rpc mog_sr_signin)"
 check "v38 helper: sr_signin_new_key not exposed"   404 ''   -X POST "${J[@]}" -d '{}' "$(rpc sr_signin_new_key)"
 
+# schema v39 (HQ → Stores → Edit store; a bogus token only)
+check "v39 hq_stores edit: bad token refused"       200 'SESSION_EXPIRED' -X POST "${J[@]}" -d '{"p_token":"bogus","p_action":"edit","p_row":{"slug":"nosuchstore","site":"Nowhere","abbr":"NO"}}' "$(rpc mog_hq_stores)"
+check "v39 helper: store_edit not exposed"          404 ''   -X POST "${J[@]}" -d '{"p_by":"x","p_row":{}}' "$(rpc store_edit)"
+
 echo "---"
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -466,9 +466,10 @@
           <section class="card"><div class="scroll" id="links"></div><div class="status" id="links-status" role="status"></div></section>
         </section>
 
-        <!-- Stores and New store (schema v26, stores.js fills them) -->
+        <!-- Stores and New store (schema v26), Edit store (v39); stores.js fills them -->
         <section class="view" id="v-stores" aria-labelledby="st-h" hidden></section>
         <section class="view" id="v-newstore" aria-labelledby="ns-h" hidden></section>
+        <section class="view" id="v-editstore" aria-labelledby="es-h" hidden></section>
 
         <!-- Recent -->
         <section class="view" id="v-recent" aria-labelledby="rc-h" hidden>
@@ -866,7 +867,7 @@
     function renderNav() {
       document.querySelectorAll('.nav[data-nav]').forEach(b => {
         const v = b.getAttribute('data-nav');
-        if (v === S.view || (v === 'libraries' && S.view === 'setup') || (v === 'stores' && S.view === 'newstore')) b.setAttribute('aria-current', 'page');
+        if (v === S.view || (v === 'libraries' && S.view === 'setup') || (v === 'stores' && (S.view === 'newstore' || S.view === 'editstore'))) b.setAttribute('aria-current', 'page');
         else b.removeAttribute('aria-current');
       });
       for (const v of ['rollout', 'libraries', 'setup', 'vendor', 'links', 'recent'].concat(WH ? WH.views : [], LT ? LT.views : [], ST ? ST.views : [])) $('v-' + v).hidden = S.view !== v;
