@@ -1228,10 +1228,11 @@ FakeSupabase.prototype.editorPublish = function (s) {
   return s.version;
 };
 
-// ---- HQ → Stores (schema_v26.sql) -------------------------------------------
-// A new store in one go, a store PIN set in HQ, the one manager PIN. The
-// rules and their order are mog.store_create, mog.store_set_pin and
-// mog.manager_pin_set; the messages are the SQL's, word for word. Dates are
+// ---- HQ → Stores (schema_v26.sql, v39) --------------------------------------
+// A new store in one go, a store PIN set in HQ, the one manager PIN, and (v39)
+// a test store taken away. The rules and their order are mog.store_create,
+// mog.store_set_pin, mog.manager_pin_set and mog.store_retire; the messages
+// are the SQL's, word for word (hq_stores checks the retire's). Dates are
 // UTC like every date here (smoke_v26.sql pins the store's own time zone).
 // The trigger stores_manager_pin is lockedManagerPin: once HQ set the
 // manager PIN, every store has it whatever writes the store.
@@ -1273,6 +1274,7 @@ FakeSupabase.prototype.hqStores = function (by, p) {
     if (!/^[a-z0-9]{2,20}$/.test(slug)) return rej('the web address is 2 to 20 lowercase letters or digits, no spaces or dashes');
     if (RESERVED_SLUGS_V26.indexOf(slug) >= 0) return rej('the web address ' + slug + ' is taken by the site itself');
     if (this.stores.has(slug)) return rej('the web address ' + slug + ' is taken');
+    if (H.retired && H.retired.has(slug)) return rej('the web address ' + slug + ' belonged to a deleted store: pick another (phones may still hold its counts)');
     if (!/^[A-Z0-9]{2,10}$/.test(abbr)) return rej('the store code is 2 to 10 capital letters or digits');
     try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); } catch (e) { return rej(tz + ' isn\'t a time zone'); }
     if (address && address.length > 200) return rej('the address is 200 characters at most');
@@ -1319,7 +1321,42 @@ FakeSupabase.prototype.hqStores = function (by, p) {
     }
     return ok({ stores: this.stores.size, signedOut: out });
   }
-  return rej('HQ can create a store, or set a PIN or the manager PIN');
+  // v39: a test store taken away (mog.store_retire). The preview's counts are
+  // mog.store_rows' keys, from what this fake keeps (0 for what it doesn't).
+  if (p.p_action === 'retirePreview' || p.p_action === 'retire') {
+    const slug = str('slug').trim().toLowerCase(), s = this.stores.get(slug);
+    if (!s) return rej('there\'s no store ' + (str('slug').trim() || '(none)'));
+    const loc = s.profile.location;
+    if (!s.isTest) return rej(loc + ' is a real store: only a test store can be deleted');
+    const W = this.whState();
+    const held = W.locations.filter(l => l.heldStore === slug).map(l => l.name).sort()[0];
+    if (held) return rej('the Happy Supply place ' + held + ' is held at ' + loc + ': move it to another store first');
+    const rows = this.storeRows(slug);
+    if (p.p_action === 'retirePreview') return ok({ slug, location: loc, rows, retired: false });
+    if (str('confirm').trim().toLowerCase() !== slug) return rej('type the web address ' + slug + ' to delete ' + loc);
+    this.stores.delete(slug);
+    H.links = H.links.filter(l => l.slug !== slug);
+    H.ltoStores = H.ltoStores.filter(x => x.slug !== slug);
+    W.orders = W.orders.filter(o => o.slug !== slug);
+    if (!H.retired) H.retired = new Map();
+    H.retired.set(slug, { location: loc, concept: s.profile.concept, isTest: true, madeBy: s.createdBy || null,
+                          madeAt: s.createdAt || null, retiredAt: nowIso, retiredBy: by, rows });
+    return ok({ slug, location: loc, rows, retired: true });
+  }
+  return rej('HQ can create a store, set a PIN or the manager PIN, or delete a test store');
+};
+// mog.store_rows (v39): every table that names a store, by its key.
+FakeSupabase.prototype.storeRows = function (slug) {
+  const s = this.stores.get(slug), H = this.hqState(), W = this.whState(), t = s.tables || {};
+  const len = a => (Array.isArray(a) ? a.length : 0);
+  let counts = 0;
+  for (const m of s.counts.values()) counts += m.size;
+  return { items: len(t.items), vendors: len(t.vendors), areas: len(t.areas), pickRows: len(t.pickRows), counts,
+           orderLines: len(s.log), nightLog: 0, recipients: len(s.recipients), people: s.people.size,
+           changes: len(s.changeLog), quickEdits: len(s.quickEdits), whOrders: W.orders.filter(o => o.slug === slug).length,
+           ltoSent: H.ltoStores.filter(x => x.slug === slug).length, hqLinks: H.links.filter(l => l.slug === slug).length,
+           sessions: s.sessions.size, presence: s.presence.size, catalog: s.catalog ? 1 : 0, cycle: s.state ? 1 : 0,
+           alerts: 0, unscanned: 0, unscannedTo: 0, srCodes: 0, meUnits: 0, srMap: 0 };
 };
 // ---- HQ control (schema_v11.sql, v12) ---------------------------------------
 // People with their own lockout (5 wrong, 15 minutes), a one-use invite that

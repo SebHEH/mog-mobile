@@ -53,10 +53,10 @@ function suite(src) {
   // #83
   const r = placed(ROUTE, src[ROUTE]);
   const r83 = spawnSync(PY, ['-B', r.at, '.claude/skills/x/SKILL.md', '.github/workflows/gates.yml', 'hq/index.html', 'rpr/index.html',
-                              'leidtyson/sw.js', './template/sw.js', 'CLAUDE.md'], { cwd: F.REPO, encoding: 'utf8' });
+                              'leidtysonsf/sw.js', './template/sw.js', 'CLAUDE.md'], { cwd: F.REPO, encoding: 'utf8' });
   const out = r83.stdout || '';
   const want = [['.claude/skills/x/SKILL.md', '[Skills]'], ['.github/workflows/gates.yml', '[CI workflow]'], ['hq/index.html', '[GENERATED'],
-                ['rpr/index.html', '[GENERATED'], ['leidtyson/sw.js', '[GENERATED'], ['./template/sw.js', '[Per-store PWA'], ['CLAUDE.md', '[Repo docs']];
+                ['rpr/index.html', '[GENERATED'], ['leidtysonsf/sw.js', '[GENERATED'], ['./template/sw.js', '[Per-store PWA'], ['CLAUDE.md', '[Repo docs']];
   for (const [p, label] of want) {
     const line = out.split('\n').find(l => l.indexOf('- ' + p + '  ->') >= 0) || '';
     if (line.indexOf(label) < 0) bad('#83 route.py ' + p + ' should say ' + label, line || out);

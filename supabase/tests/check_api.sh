@@ -307,6 +307,14 @@ check "v38 sr_signin_new: bad key refused"          200 'BAD_SIGNIN_KEY' -X POST
 check "v38 sr_signin: bogus code refused"           200 'SIGNIN_EXPIRED' -X POST "${J[@]}" -d '{"p_slug":"nosuchstore","p_code":"bogus"}' "$(rpc mog_sr_signin)"
 check "v38 helper: sr_signin_new_key not exposed"   404 ''   -X POST "${J[@]}" -d '{}' "$(rpc sr_signin_new_key)"
 
+# schema v39 (HQ takes a test store away: mog_hq_stores 'retirePreview' and 'retire'). No new
+# entry point; a bogus token only, at a store that doesn't exist.
+check "v39 stores_retired table: not reachable"     404 ''   "$URL/rest/v1/stores_retired"
+check "v39 hq_stores retirePreview: bad token"      200 'SESSION_EXPIRED' -X POST "${J[@]}" -d '{"p_token":"bogus","p_action":"retirePreview","p_row":{"slug":"nosuchstore"}}' "$(rpc mog_hq_stores)"
+check "v39 hq_stores retire: bad token refused"     200 'SESSION_EXPIRED' -X POST "${J[@]}" -d '{"p_token":"bogus","p_action":"retire","p_row":{"slug":"nosuchstore","confirm":"nosuchstore"}}' "$(rpc mog_hq_stores)"
+check "v39 helper: store_retire not exposed"        404 ''   -X POST "${J[@]}" -d '{"p_by":"x","p_slug":"nosuchstore","p_confirm":null}' "$(rpc store_retire)"
+check "v39 helper: store_rows not exposed"          404 ''   -X POST "${J[@]}" -d '{"p_slug":"nosuchstore"}' "$(rpc store_rows)"
+
 echo "---"
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
