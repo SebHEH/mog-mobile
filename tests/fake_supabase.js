@@ -208,6 +208,10 @@ class FakeSupabase {
     // schema_v34.sql: Store Reports' read key (its hash) and the lines a test seeds.
     // scanned on a line is the SQL's mog.me_matched_orders result; this fake does not match invoices.
     this.sr = { keyHash: null, lastLines: null, map: [], lines: [] };
+    // schema_v38.sql: Store Reports' sign-in key (its hash, mog.sr_signin) and the
+    // one-time codes it made (mog.sr_signins, by the code's hash). Mapped stores are
+    // this.sr.map, as for the export.
+    this.srIn = { keyHash: null, codesMade: 0, codes: new Map() };
   }
 
   // UTC date of "now": the fixtures' dates are UTC and so is the fake formatDate.
@@ -390,6 +394,8 @@ class FakeSupabase {
     if (fn === 'mog_invoices_deleted') return this.handleInvoicesDeleted(p);
     if (fn === 'mog_invoices_sweep') return this.handleInvoicesSweep(p);
     if (fn === 'mog_orders_export') return this.handleOrdersExport(p);
+    if (fn === 'mog_sr_signin_new') return this.handleSrSigninNew(p);
+    if (fn === 'mog_sr_signin') return this.handleSrSignin(p);
     const s = this.stores.get(p.p_slug);
     const ok = data => ({ ok: true, data });
     const err = error => ({ ok: false, error });
@@ -2924,6 +2930,50 @@ FakeSupabase.prototype.handleOrdersExport = function (p) {
   });
   sr.lastLines = lines.length;
   return ok({ slug: slug || null, cycle: cycle, cycles: cycle ? null : n, stores: stores, lines: lines });
+};
+
+// schema_v38.sql: mog.sr_signin_new_key. The raw key is returned once; only its hash is kept.
+FakeSupabase.prototype.srSigninNewKey = function () {
+  const key = require('crypto').randomBytes(32).toString('hex');
+  this.srIn.keyHash = sha256hex(key);
+  return key;
+};
+
+// mog_sr_signin_new: Store Reports' server asks for a one-time code, with the SQL's
+// refusals in its order. The slug must be mapped (this.sr.map) and not a test; the
+// name is trimmed, each run of whitespace one space, at most 60 characters.
+FakeSupabase.prototype.handleSrSigninNew = function (p) {
+  const err = error => ({ ok: false, error });
+  const sr = this.srIn;
+  const key = p.p_key == null ? '' : String(p.p_key).trim();
+  if (!sr.keyHash || key === '' || sha256hex(key) !== sr.keyHash) return err('BAD_SIGNIN_KEY');
+  const slug = String(p.p_slug == null ? '' : p.p_slug).trim().toLowerCase();
+  if (!this.sr.map.some(m => m.slug === slug && !m.isTest)) return err('UNKNOWN_STORE');
+  const name = String(p.p_name == null ? '' : p.p_name).replace(/\s+/g, ' ').trim().slice(0, 60).trim();
+  const code = require('crypto').randomBytes(32).toString('hex');
+  sr.codes.set(sha256hex(code), { slug, name, madeAt: this.nowMs, expiresAt: this.nowMs + 60000, usedAt: null });
+  sr.codesMade++;
+  return { ok: true, data: { code, slug, expiresInSec: 60 } };
+};
+
+// mog_sr_signin: the app trades a code for the session a store PIN gives. The code
+// first (a wrong, used or expired one, or another store's, is SIGNIN_EXPIRED), then
+// the store as mog_login answers it (the code stays unused then). A good code is used
+// once. The PIN lockout (failCount, lockedUntil) is never read or moved.
+FakeSupabase.prototype.handleSrSignin = function (p) {
+  const err = error => ({ ok: false, error });
+  const slug = String(p.p_slug == null ? '' : p.p_slug).trim().toLowerCase();
+  const c = this.srIn.codes.get(sha256hex(String(p.p_code == null ? '' : p.p_code).trim().toLowerCase()));
+  if (!c || c.slug !== slug || c.usedAt !== null || !(c.expiresAt > this.nowMs)) return err('SIGNIN_EXPIRED');
+  const s = this.stores.get(slug);
+  if (!s) return err('Unknown store');
+  if (!s.phoneDirect) return err('USE_EXEC');
+  const snap = this.snapshot(slug, s, null, 'store');
+  if (!snap.ok) return snap;
+  c.usedAt = this.nowMs;
+  const token = 'srtok' + (++this.tokenSeq) + '-' + slug;
+  s.sessions.set(token, { authType: 'store', expires: this.nowMs + 12 * 3600000 });
+  return { ok: true, data: Object.assign(snap.data, { token, expiresAt: 'fake', srName: c.name }) };
 };
 
 module.exports = { FakeSupabase, fakeScriptApp, fakeContentService, toOnHand, compileStep4, FAKE_GRANT_URL,

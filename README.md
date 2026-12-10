@@ -86,6 +86,7 @@ The master PIN is stored in `sessionStorage`, which dies when the browser tab cl
 | `/?force_picker=1` | Skip auto-redirect this once. Useful for KMs switching stores from their phone. The flag is consumed (removed from URL) on load. |
 | `/?master_failed=1` | Set automatically when a `/<slug>/` rejects a master PIN. Shows a clear "Master code not accepted" banner on the picker. |
 | `/<slug>/` | The store PWA directly. Works the same as before the hub existed. |
+| `/<slug>/#sr=<code>` | Store Reports' button (schema v38): a one-time code, good for 60 seconds, that signs in as the store PIN does. The app takes it out of the address at once; an expired or used one shows the PIN screen with a line saying so. Contract: `docs/MOG_ProjectNotes.md`, Store Reports sign-in. |
 
 ## What NOT to edit
 

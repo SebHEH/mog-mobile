@@ -283,13 +283,21 @@ naive rebuild silently loses.*
   re-entered after a full close, but survives a reload, so the app can restart itself (to pick up a
   new version, say) without pushing anyone back to the sign-in screen. Re-authentication is always
   validated against the server, never assumed from stored state. **Every server action goes through
-  the PIN-checked door; there is no other way in.** A Sheet dialog uses a session the Sheet's own menu
+  the PIN-checked door, or (since 2026-12-09, schema v38, Donny) a second door: a one-time code that
+  Store Reports asks for, with a key of its own, for a person Store Reports has signed in; there is
+  no other way in.** Store Reports decides who gets a code (shift leads and up) and for which store
+  and side; MOG trusts only the key. The code buys the same store-level session the store PIN buys
+  (never manager mode), lives 60 seconds and is used once; it is not a PIN guess, so it never counts
+  toward the lockout or clears it. With no PIN behind it, its session also survives a reload, and when
+  it ends the app goes to the PIN screen saying so. A Sheet dialog uses a session the Sheet's own menu
   hands it, because whoever has the Sheet open is already trusted. Why: the current backend runs with
   the owner's rights for any visitor, so any other entry point would be a way around the PIN (found
   and closed 2026-10-16). Phones sign in to the database the same way: the store or master PIN buys
-  a 12-hour session. PINs are stored there only as hashes, with the same lockout. *(Confirmed:
-  `checkPin_`, lockout, `sessionStorage` mirror re-validated via `tryPin` on boot, `webedit_call` +
-  `tests/public_surface.test.js`, `mog_login`; owner-confirmed why.)*
+  a 12-hour session. PINs are stored there only as hashes, with the same lockout; the sign-in key
+  and its codes are stored only as hashes too. *(Confirmed: `checkPin_`, lockout, `sessionStorage` mirror re-validated
+  via `tryPin` on boot, `webedit_call` + `tests/public_surface.test.js`, `mog_login`; owner-confirmed
+  why. The second door: `mog_sr_signin_new`, `mog_sr_signin`, smoke_v38 and gate `sr_signin`;
+  decided by Donny, 2026-12-09.)*
 - **R15a. PINs are set in HQ, and there is one manager PIN for every store** (since 2026-11-15,
   schema v26). A store's PIN is changed in HQ → Stores by someone with the hq role; the change ends
   every sign-in at that store, and who changed it and when are kept. The manager (master) PIN is
@@ -720,9 +728,13 @@ per store; a rebuild would model them as tables. Column letters are breadcrumbs 
   par-review flags are the seed of a system that could recommend par changes from history plus sales,
   while leaving the final call to the GM/KM (R19).
 - **One portal, many tools.** MOG may become a module in a company-wide operations app alongside the
-  visual schedule, prep schedule, and store reports. Whether they share one login and one
-  people/store system is not yet decided, so the Store entity, the PIN/access model, and the
-  recipients list should be built to be swapped for a shared identity/roster later.
+  visual schedule, prep schedule, and store reports. **The login with Store Reports is decided
+  (2026-12-09, Donny):** Store Reports opens a store's Order Guide already signed in through a
+  one-time code it asks for with its own key (R15's second door, schema v38), so a person signed in
+  to Store Reports doesn't type the store PIN; each app keeps its own sign-in and its own people.
+  Whether they later share one people/store system is not decided, so the Store entity, the
+  PIN/access model, and the recipients list should still be built to be swapped for a shared
+  identity/roster later.
 - **Editability and per-concept flexibility.** A stated pain with the current version is how hard it
   is to adjust behavior per concept and to edit safely; a rebuild should make store/concept
   configuration a first-class, low-risk activity.

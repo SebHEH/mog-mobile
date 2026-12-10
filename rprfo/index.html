@@ -32,6 +32,12 @@
       } catch (e) { /* the main script decides */ }
       var back = false;
       try { back = !!(sessionStorage.getItem('mog_pin_session') || sessionStorage.getItem('mog_master_pin')); } catch (e) { back = false; }
+      // Store Reports' sign-in (schema v38): a link carrying its one-time
+      // code, or the session it gave this tab, signs in too (srTakeCode_).
+      try {
+        back = back || !!(sessionStorage.getItem('mog_sr_session') || sessionStorage.getItem('mog_sr_code')) ||
+               String(location.hash || '').indexOf('#sr=') === 0;
+      } catch (e) { /* as above */ }
       h.classList.add(back ? 'restoring' : 'on-pin');
       if (back) setTimeout(function () { h.classList.remove('restoring'); }, 20000);   // never stuck on the splash
     })();
@@ -1377,6 +1383,15 @@
       color: var(--red); font-size: 13px; font-weight: 500;
       min-height: 18px; margin-bottom: 14px;
     }
+    /* A line above the PIN box: Store Reports' link has expired, or the
+       session it gave has ended (showPinScreen's note, schema v38). */
+    .pin-note {
+      width: 100%; max-width: 280px; margin: -12px 0 18px; padding: 10px 12px;
+      border: 0.5px solid var(--warn-border); border-radius: var(--r-md);
+      background: var(--warn-fill); color: var(--warn-text);
+      font-size: 13px; line-height: 1.4; text-align: center;
+    }
+    .pin-note[hidden] { display: none; }
     .pin-cta {
       width: 100%; max-width: 280px;
       background: var(--teal); color: white; border: none;
@@ -1859,6 +1874,7 @@
     html.desk .pin-title-desk { display: inline; }
     html.desk .pin-title { font-size: 32px; text-align: left; margin-bottom: 8px; }
     html.desk .pin-sub, html.desk .pin-help, html.desk .pin-switch-store, html.desk .pin-error { text-align: left; }
+    html.desk .pin-note { text-align: left; }
     html.desk .pin-input { text-align: left; padding-left: 18px; }
 
     /* Signing back in (a reload while signed in): this instead of the PIN
@@ -2858,6 +2874,9 @@ function parFlagCutoff_(today) {
       <span class="lang-en">Enter the location PIN to continue.</span>
       <span class="lang-es">Ingresa el PIN para continuar.</span>
     </p>
+    <!-- Store Reports' link has expired, or the session it gave has ended
+         (showPinScreen's note, schema v38). -->
+    <p class="pin-note" id="pin-note" role="status" hidden></p>
     <input class="pin-input" id="pin-input" type="password" inputmode="numeric"
            autocomplete="off" maxlength="8" placeholder="••••">
     <p class="pin-error" id="pin-error"></p>
@@ -3174,6 +3193,9 @@ function parFlagCutoff_(today) {
     // manager master PIN (set by the hub via sessionStorage before
     // redirect). Drives the manager-mode banner and the exit path.
     isManagerMode: false,
+    // True while a code from Store Reports' link is being traded (srSignIn_,
+    // schema v38): the page answers the store worker's busy check.
+    srSigningIn: false,
     lang:       localStorage.getItem('mog_lang') || 'en',
     location:   localStorage.getItem('mog_location') || '',
     locAbbr:    localStorage.getItem('mog_loc_abbr') || '',
@@ -4005,6 +4027,9 @@ function parFlagCutoff_(today) {
       pinConfigError:   { en: 'App not configured. Contact your GM.', es: 'App no configurada. Contacta tu gerente.' },
       pinLockedError:   { en: 'Too many attempts. Try again in {minutes} minute(s).', es: 'Demasiados intentos. Espera {minutes} minuto(s).' },
       pinServerHiccup:  { en: 'The server hiccupped. Tap Sign in again.', es: 'El servidor falló. Toca Iniciar sesión otra vez.' },
+      // Store Reports' sign-in (schema v38): its link expired, or the session it gave ended.
+      srLinkExpired:    { en: 'This Store Reports link has expired. Enter the store PIN, or open it from Store Reports again.',
+                          es: 'Este enlace de Store Reports ya venció. Ingresa el PIN de la tienda o ábrelo otra vez desde Store Reports.' },
       // Recipients management
       recipientsTitle:  { en: 'Recipients', es: 'Destinatarios' },
       recipientsHelp:   { en: 'Who gets the daily order email', es: 'Quién recibe el correo diario' },
@@ -4261,6 +4286,7 @@ function parFlagCutoff_(today) {
       // instead of depending on that.
       sessionStorage.removeItem('mog_pin_session');
       sessionStorage.removeItem('mog_pin_session_slug');
+      sessionStorage.removeItem('mog_sr_session');   // and a Store Reports session (schema v38)
     } catch (e) { /* non-fatal */ }
     window.location.href = '../?force_picker=1';
   }
@@ -4320,6 +4346,10 @@ function parFlagCutoff_(today) {
   const direct = {
     mode: null,             // 'direct' once signed in, null before
     token: null, catalog: null, catalogVersion: null,
+    // Store Reports signed this session in (schema v38, directSrLogin_): there
+    // is no PIN to sign in again with, so when it ends directLogin_ calls
+    // onSrEnd (the PIN screen, set at BOOT) instead.
+    sr: false, onSrEnd: null,
     snap: null, snapAt: 0, snapFlight: null, inputs: null, inputsFor: null,
     // This phone's recent count saves, numbered, so a snapshot read that was
     // out while one landed can put it back (audit #52; savedLately_).
@@ -4431,6 +4461,19 @@ function parFlagCutoff_(today) {
   // memory only: every app start signs in again, which is also what notices
   // a changed PIN.
   async function directLogin_(timeoutMs) {
+    // A session Store Reports signed in (schema v38) has no PIN behind it:
+    // once it ends (12 hours, or a PIN change in HQ) there is nothing to sign
+    // in again with. It ends here, once, and the app goes to the PIN screen
+    // (onSrEnd); nothing is sent, and every call after it stops at the line
+    // below until someone signs in.
+    if (direct.sr && !state.pin) {
+      direct.sr = false;
+      direct.mode = null;
+      direct.token = null;
+      directInvalidate_();
+      if (typeof direct.onSrEnd === 'function') direct.onSrEnd();
+      throw new Error('SIGNIN_EXPIRED');
+    }
     // Not signed in yet (the save queue drains at start, before the PIN):
     // never send an empty PIN, which would count against every phone's
     // lockout at the store. The drain keeps its entries and runs again
@@ -4443,6 +4486,28 @@ function parFlagCutoff_(today) {
     direct.token = body.data.token;
     adoptSnapshot_(body.data);
     return body.data;
+  }
+
+  // Sign in with a one-time code Store Reports asked for (schema v38,
+  // mog_sr_signin): the same store session and snapshot a store PIN gives,
+  // with no PIN held. A wrong, used or expired code is SIGNIN_EXPIRED; one
+  // that isn't 64 hex characters is never sent.
+  async function directSrLogin_(code, timeoutMs) {
+    const c = String(code || '').trim().toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(c)) throw new Error('SIGNIN_EXPIRED');
+    const body = await directFetch_('mog_sr_signin',
+      { p_slug: window.MOG_SUPABASE.slug, p_code: c }, timeoutMs);
+    if (!body.ok) throw envelopeError_(body);
+    direct.sr = true;
+    direct.mode = 'direct';
+    direct.token = body.data.token;
+    adoptSnapshot_(body.data);
+    return body.data;
+  }
+
+  // Signed in: by a PIN this tab holds, or by Store Reports (schema v38).
+  function directSignedIn_() {
+    return direct.mode === 'direct' && (!!state.pin || direct.sr === true);
   }
 
   // A token call. An expired session signs in again once; any other refusal
@@ -4543,7 +4608,7 @@ function parFlagCutoff_(today) {
   // app comes back on screen. A read already in flight carries the vendor it
   // was started with, so the beat waits for it and then sends its own.
   function liveBeat_() {
-    if (direct.mode !== 'direct' || !state.pin || !direct.live.v5) return;
+    if (!directSignedIn_() || !direct.live.v5) return;
     const send = function () { directExpire_(); return directSnapshot_().catch(function () { /* offline: the next tick tries again */ }); };
     if (direct.snapFlight) direct.snapFlight.then(send, send); else send();
   }
@@ -4599,6 +4664,34 @@ function parFlagCutoff_(today) {
         const login = await directLogin_(DIRECT_LOGIN_TIMEOUT_MS);
         const cat = direct.catalog || {};
         data = { location: cat.location || 'Unknown', abbr: cat.abbr || '', isManagerMode: !!login.isManagerMode };
+        break;
+      }
+      case 'pingSr': {
+        // Store Reports' one-time code (schema v38): the store session a PIN
+        // gives, with no PIN held, and the name of whom Store Reports signed
+        // in. A ping, so api() tries it again on no signal: a code that did
+        // reach the server is used up, and the next try is SIGNIN_EXPIRED.
+        const srLogin = await directSrLogin_(payload.code, DIRECT_LOGIN_TIMEOUT_MS);
+        const srCat = direct.catalog || {};
+        data = { location: srCat.location || 'Unknown', abbr: srCat.abbr || '', isManagerMode: false,
+                 srName: typeof srLogin.srName === 'string' ? srLogin.srName : '' };
+        break;
+      }
+      case 'pingSrSession': {
+        // A reload in a tab Store Reports signed in: the session it kept,
+        // read once to check it is still good. One that has ended answers
+        // SESSION_EXPIRED, and directLogin_ ends it (SIGNIN_EXPIRED): there is
+        // no PIN to sign in again with. A read already on its way (the save
+        // queue's drain at start, before any sign-in) finishes first: it can
+        // only fail, and its failure isn't this session's.
+        if (direct.snapFlight) await direct.snapFlight.catch(function () { /* not this session's */ });
+        direct.sr = true;
+        direct.token = String(payload.token || '');
+        directInvalidate_();
+        await directSnapshot_();
+        direct.mode = 'direct';
+        const keptCat = direct.catalog || {};
+        data = { location: keptCat.location || 'Unknown', abbr: keptCat.abbr || '', isManagerMode: false };
         break;
       }
       case 'getResetStatus':
@@ -4770,6 +4863,10 @@ function parFlagCutoff_(today) {
     // server's classification — the client's sessionStorage flag is
     // only a hint.
     state.isManagerMode = !!data.isManagerMode;
+    // A PIN sign-in is this tab's session now: a session Store Reports gave
+    // it is let go, so a reload signs in with the PIN (schema v38).
+    direct.sr = false;
+    try { sessionStorage.removeItem('mog_sr_session'); } catch (e) { /* non-fatal */ }
     // The PIN is held for the life of the TAB and never written to disk. It
     // lives in state.pin plus a sessionStorage mirror, which is what makes it
     // survive a reload — sessionStorage dies with the tab/app session, so a
@@ -4801,7 +4898,10 @@ function parFlagCutoff_(today) {
     return data;
   }
 
-  function showPinScreen() {
+  // note: a T.msg key shown above the PIN box (srLinkExpired, schema v38), in
+  // both languages, since this screen switches language by class without
+  // redrawing (onPreAuthLangToggle_). Without one, any note is cleared.
+  function showPinScreen(note) {
     document.documentElement.classList.remove('in-main', 'restoring');
     document.documentElement.classList.add('on-pin');
     $('screen-pin').style.display = 'flex';
@@ -4809,6 +4909,12 @@ function parFlagCutoff_(today) {
     $('screen-main').style.display = 'none';
     $('pin-input').value = '';
     $('pin-error').textContent = '';
+    const noteEl = $('pin-note');
+    if (noteEl) {
+      const m = (typeof note === 'string' && T.msg[note]) || null;
+      noteEl.innerHTML = m ? '<span class="lang-en">' + escapeHtml(m.en) + '</span><span class="lang-es">' + escapeHtml(m.es) + '</span>' : '';
+      noteEl.hidden = !m;
+    }
     setTimeout(() => $('pin-input').focus(), 100);
   }
 
@@ -4900,22 +5006,30 @@ function parFlagCutoff_(today) {
       else { input.value = current; pick(wrap.querySelector('.name-chip[data-other]')); }
     }
     const done = async function (name) {
-      setLiveName_(name);
+      const kept = setCountingName_(name);   // kept at once, then joined
       wrap.remove();
-      // A name picked or typed joins the store's list (schema v9, T3): the one
-      // way a removed name comes back, and an old name gives its new one.
-      if (name) {
-        try {
-          const joined = await api('joinPerson', { name: name });
-          if (joined && joined.name) setLiveName_(joined.name);
-        } catch (e) { /* schema v8 or offline: the next read adds it, as before */ }
-      }
-      directExpire_();
-      directSnapshot_().catch(function () {});   // tell the others right away
+      await kept;
       if (state.currentView === 'settings') renderSettings();
     };
     ok.addEventListener('click', function () { if (chosen) done(chosen); });
     $('name-skip').addEventListener('click', function () { done(''); });
+  }
+
+  // "Who's counting?" answered: picked or typed in the sheet above, or the
+  // name of whom Store Reports signed in (srSignIn_, schema v38). Kept at once
+  // for this store on this device (liveNameKey_). A name then joins the
+  // store's list (schema v9, T3): the one way a removed name comes back, and
+  // an old name gives its new one.
+  async function setCountingName_(name) {
+    setLiveName_(name);
+    if (name) {
+      try {
+        const joined = await api('joinPerson', { name: name });
+        if (joined && joined.name) setLiveName_(joined.name);
+      } catch (e) { /* schema v8 or offline: the next read adds it, as before */ }
+    }
+    directExpire_();
+    directSnapshot_().catch(function () {});   // tell the others right away
   }
 
   // Shown when the day's cycle can't be confirmed (timeout or network), or
@@ -4975,6 +5089,137 @@ function parFlagCutoff_(today) {
       // Was showMainApp() — see gateOnUnconfirmedCycle_ for why that was unsafe.
       gateOnUnconfirmedCycle_(err, 'proceedAfterAuth');
     }
+  }
+
+  // ============================================================
+  // STORE REPORTS' SIGN-IN (schema v38)
+  // ============================================================
+  // Store Reports' button opens this page at #sr=<a one-time code>, for the
+  // person signed in there (Store Reports decides who, which store and side).
+  // The code buys the store session a store PIN gives, for 12 hours, with no
+  // PIN held; when it ends the app goes to the PIN screen (srSessionEnded_).
+  // The tab keeps the session for a reload (mog_sr_session, this store's
+  // only), never the code.
+
+  // The code from the address, taken out of the address bar and the history
+  // at once, before anything is sent. A code the same link brought to a tab
+  // already on this page waits in mog_sr_code for one load (the hashchange
+  // listener at BOOT). null when there is none.
+  function srTakeCode_() {
+    let code = null;
+    try {
+      code = sessionStorage.getItem('mog_sr_code');
+      sessionStorage.removeItem('mog_sr_code');
+    } catch (e) { code = null; }
+    const h = String(window.location.hash || '');
+    if (h.indexOf('#sr=') === 0) {
+      try { history.replaceState(null, '', window.location.pathname + window.location.search); }
+      catch (e) { /* the code works once, for 60 seconds, either way */ }
+      code = h.slice(4);
+    }
+    return code;
+  }
+
+  // The session Store Reports gave this tab, when it is this store's: every
+  // store shares sessionStorage (one origin), as with pinSessionHere_.
+  function srSessionHere_() {
+    try {
+      const kept = JSON.parse(sessionStorage.getItem('mog_sr_session') || 'null');
+      return (kept && kept.slug === storeSlug_() && typeof kept.token === 'string' && kept.token) ? kept : null;
+    } catch (e) { return null; }
+  }
+  function srForget_() {
+    try { sessionStorage.removeItem('mog_sr_session'); } catch (e) { /* non-fatal */ }
+  }
+
+  // Nothing of a Store Reports sign-in that didn't go on is held in memory.
+  function srLetGo_() {
+    direct.sr = false;
+    direct.mode = null;
+    direct.token = null;
+    directInvalidate_();
+  }
+
+  // Signed in by Store Reports: what tryPin keeps after a store PIN, but no
+  // PIN. The tab keeps the session for a reload, and the last sign-in wins:
+  // a PIN or manager PIN the tab kept is let go, so a reload resumes this.
+  function srSignedIn_(data) {
+    state.pin = '';
+    state.location = data.location || '';
+    state.locAbbr  = data.abbr     || '';
+    state.isManagerMode = false;
+    try {
+      localStorage.setItem('mog_location', state.location);
+      localStorage.setItem('mog_loc_abbr', state.locAbbr);
+    } catch (e) { /* the next sign-in writes them */ }
+    try {
+      sessionStorage.removeItem('mog_pin_session');
+      sessionStorage.removeItem('mog_pin_session_slug');
+      sessionStorage.removeItem('mog_master_pin');
+      sessionStorage.removeItem('mog_master_active');
+      sessionStorage.setItem('mog_sr_session', JSON.stringify({ slug: storeSlug_(), token: direct.token }));
+    } catch (e) { /* non-fatal: a reload falls back to the PIN screen */ }
+    refreshManagerBanner_();
+  }
+
+  // A fresh code from Store Reports' link. Signed in: the app a store PIN
+  // opens, counting under the name Store Reports sent (setCountingName_, as
+  // a name typed here; it can be changed as always). Any failure: the PIN
+  // screen, saying the link has expired; nothing the tab kept is touched.
+  async function srSignIn_(code) {
+    let data;
+    state.srSigningIn = true;   // until the session is kept (wireSwBusyProtocol_)
+    try {
+      data = await api('pingSr', { code: code });
+    } catch (err) {
+      console.warn('Store Reports sign-in failed:', String((err && err.message) || err));
+      srLetGo_();
+      showPinScreen('srLinkExpired');
+      return;
+    } finally {
+      state.srSigningIn = false;   // the session is kept below, before anything else can run
+    }
+    srSignedIn_(data);
+    if (data.srName) setCountingName_(data.srName);
+    await proceedAfterAuth();
+  }
+
+  // A reload in a tab Store Reports signed in: the session it kept, if it is
+  // still good. One that has ended goes to the PIN screen saying so. With no
+  // signal (or a garbled answer) the PIN screen says that instead, and the
+  // session stays kept for a reload once the signal is back.
+  async function srResume_(kept) {
+    let data;
+    try {
+      data = await api('pingSrSession', { token: kept.token });
+    } catch (err) {
+      srLetGo_();
+      const offline = isNetworkError_(err);
+      if (offline || String((err && err.message) || '').indexOf('BAD_JSON') === 0) {
+        showPinScreen();
+        $('pin-error').textContent = t(offline ? 'pinNetworkError' : 'pinServerHiccup');
+      } else {
+        srSessionEnded_();
+      }
+      return;
+    }
+    srSignedIn_(data);
+    await proceedAfterAuth();
+  }
+
+  // A session Store Reports gave this tab has ended (12 hours, or the store's
+  // PIN changed in HQ), found at a reload or by any call (directLogin_'s
+  // onSrEnd): there is no PIN to sign in again with, so the app goes to the
+  // PIN screen, saying so, and sends nothing more. Unlike Sign out it keeps
+  // this phone's drafts, unsent counts, caches and "Who's counting?" name:
+  // the next sign-in, by PIN or from Store Reports, carries on from here.
+  function srSessionEnded_() {
+    srForget_();
+    srLetGo_();
+    state.cache.dashboard = null;   // no background refresh until a sign-in
+    setDashboardFetchedAt_(null);
+    stopCutoffTick_();
+    showPinScreen('srLinkExpired');
   }
 
   async function handlePinSubmit() {
@@ -5091,11 +5336,14 @@ function parFlagCutoff_(today) {
     state.locAbbr = '';
     direct.mode = null;      // the next sign-in asks Supabase again
     direct.token = null;
+    direct.sr = false;       // a Store Reports session too (schema v38)
     directInvalidate_();
     // Drop the reload-survival mirror too, or signing out then reloading would
     // silently sign the KM back in.
     try { sessionStorage.removeItem('mog_pin_session'); sessionStorage.removeItem('mog_pin_session_slug'); }
     catch (e) { /* non-fatal */ }
+    // And the session Store Reports gave this tab, for the same reason.
+    try { sessionStorage.removeItem('mog_sr_session'); } catch (e) { /* non-fatal */ }
     // "Who's counting?" asks again: on a shared phone the next KM's counts
     // would otherwise carry the last person's name (audit #54).
     try { localStorage.removeItem(liveNameKey_()); } catch (e) { /* non-fatal */ }
@@ -7590,7 +7838,7 @@ function parFlagCutoff_(today) {
   // changed. Never while a dialog or the busy overlay is up.
   const LIVE_TICK_MS = 10000;
   function liveTick_() {
-    if (direct.mode !== 'direct' || !state.pin) return;
+    if (!directSignedIn_()) return;   // a PIN, or a Store Reports session (schema v38)
     if (document.visibilityState !== 'visible' || uiIsInteractive_()) return;
     directExpire_();
     // On a computer Today stays beside an open count, so both refresh; they
@@ -9491,7 +9739,7 @@ function parFlagCutoff_(today) {
   function renderSettings() {
     const view = $('view-settings');
     const initials = (state.location || 'L').split(' ').map(s => s[0]).join('').slice(0, 2).toUpperCase();
-    const versionStr = '0.42.0';
+    const versionStr = '0.43.0';
     const langLabel = state.lang === 'en' ? 'English' : 'Español';
 
     view.innerHTML =
@@ -9714,7 +9962,10 @@ function parFlagCutoff_(today) {
     if (!('serviceWorker' in navigator)) return;
     navigator.serviceWorker.addEventListener('message', function (e) {
       const d = e.data || {};
-      const busy = countsAreDirty_() || !!state.recipientsDirty;
+      // Busy too while a code from Store Reports' link is being traded
+      // (srSignIn_): the reload this worker gives a device on its first visit
+      // would land after the code is used up and before the session is kept.
+      const busy = countsAreDirty_() || !!state.recipientsDirty || !!state.srSigningIn;
       if (d.type === 'mog-busy-check') {
         // The SW reads silence as "not busy", so always answer when a port is
         // present rather than leaving it to time out.
@@ -10414,6 +10665,22 @@ function parFlagCutoff_(today) {
   // ============================================================
   // BOOT
   // ============================================================
+  // Store Reports' link first (schema v38): its one-time code leaves the
+  // address bar and the history before anything reads the address or sends
+  // anything (srTakeCode_); it signs in below, before the kept PINs.
+  const srCode = srTakeCode_();
+  // A Store Reports session that ends goes to the PIN screen (directLogin_).
+  direct.onSrEnd = srSessionEnded_;
+  // The same link opened in a tab already on this page changes only the
+  // address's #, which loads nothing: the code leaves the address at once,
+  // and the page loads again to sign in with it as a fresh start does.
+  window.addEventListener('hashchange', function () {
+    const code = srTakeCode_();
+    if (code === null) return;
+    try { sessionStorage.setItem('mog_sr_code', code); } catch (e) { return; }
+    location.reload();
+  });
+
   setLang(state.lang);
 
   // If the hub passed us a store label, render it on the PIN and stale
@@ -10519,7 +10786,16 @@ function parFlagCutoff_(today) {
   // screen rather than being trusted.
   const sessionPin = pinSessionHere_();
 
-  if (masterPin) {
+  // The session Store Reports gave this tab (a reload; srSignedIn_). Tried
+  // after the kept PINs: the last sign-in let the others go, so at most one
+  // of them is there.
+  const srKept = srSessionHere_();
+
+  if (srCode !== null) {
+    // Store Reports' link (srCode, taken at the top of BOOT): before the
+    // manager PIN and the kept PIN.
+    srSignIn_(srCode);
+  } else if (masterPin) {
     tryPin(masterPin)
       .then(() => proceedAfterAuth())
       .catch(() => {
@@ -10539,6 +10815,8 @@ function parFlagCutoff_(today) {
         catch (e) { /* non-fatal */ }
         showPinScreen();
       });
+  } else if (srKept) {
+    srResume_(srKept);
   } else {
     showPinScreen();
   }

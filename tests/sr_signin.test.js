@@ -1,0 +1,617 @@
+'use strict';
+// GATE: Store Reports' sign-in (schema v38). Store Reports' server asks for a
+// one-time code with its own key (mog_sr_signin_new); its button opens a
+// store's app at #sr=<code>, and the app trades the code (mog_sr_signin) for
+// the same store session a store PIN gives, with no PIN held. Checks:
+//   - the schema file is the contract: the two entry points with their
+//     signatures, and only they are granted; the key function isn't; a code
+//     is kept as its sha256, for 60 seconds; the session is mog_login's
+//     ('store', 12 hours, mog.snapshot_json); the PIN lockout's columns are
+//     never named; no delete, truncate or drop in it or its smoke file (the
+//     connector runs both). smoke_v38.sql pins the SQL itself in PGlite;
+//   - the fake (tests/fake_supabase.js) answers as the SQL does;
+//   - the app (template/index.html: the real code, the screens stubbed):
+//       the code leaves the address (replaceState) before the call; the page
+//       answers the store worker's busy check while the code is traded (its
+//       reload on a device's first visit would land between the code used up
+//       and the session kept); a code that isn't 64 hex is never sent; a
+//       sign-in holds no PIN, keeps the
+//       session (never the code) for a reload, lets a kept PIN go, and sets
+//       "Who's counting?" to the name through mog_people_join; an expired,
+//       used or wrong code, or no signal, shows the PIN screen with the line
+//       in English and Spanish; a reload resumes from the kept session; a
+//       session that has ended goes to the PIN screen once, keeps the phone's
+//       drafts and unsent counts, and sends nothing more; no signal at a
+//       reload keeps the session; Sign out forgets it; a PIN sign-in is
+//       unchanged and lets a kept Store Reports session go; a Store Reports
+//       session gets the live tick; BOOT takes the code before the kept PINs.
+// Each part has planted-defect controls.
+//
+// Run bare: node tests/sr_signin.test.js. A passing run ends with "sr_signin: ALL PASS".
+
+const path = require('path');
+const vm = require('vm');
+const F = require('./fake_apps_script.js');
+const { slices } = require('./slice_js.js');
+
+const T_FILE = 'template/index.html';
+const SQL_FILE = 'supabase/schema_v38.sql';
+const SMOKE_FILE = 'supabase/tests/smoke_v38.sql';
+const FAKE_FILE = 'tests/fake_supabase.js';
+const SRC = file => F.source(null, file);
+const SB_URL = 'https://fake.supabase.co';
+const SLUG = 'zztest';
+const PIN = '1111';
+const NAME = '  Ana   María' + '\t' + ' Pérez ';
+const NAME_CLEAN = 'Ana María Pérez';
+
+let failed = 0;
+function report(name, problems) {
+  if (!problems.length) { console.log('PASS  ' + name); return; }
+  failed++;
+  console.log('FAIL  ' + name + ':');
+  for (const p of problems.slice(0, 12)) console.log('      ' + p);
+}
+
+// ---------------------------------------------------------------------------
+// 1. The schema file is the contract
+// ---------------------------------------------------------------------------
+function schemaProblems(sql, smoke) {
+  const out = [];
+  const bad = s => out.push(s);
+  const fnBody = name => {
+    const at = sql.indexOf('function ' + name + '(');
+    if (at < 0) return '';
+    const end = sql.indexOf('\n$$;', at);
+    return sql.slice(at, end < 0 ? sql.length : end);
+  };
+  if (!/runs after schema_v37 \([^)]*\); nothing changed/.test(sql)) bad('the guard says it runs after schema_v37 and nothing changed');
+  if (!/position\('meInvoice' in pg_get_functiondef\(/.test(sql)) bad('the guard looks for v37 (mog_orders_export with meInvoice)');
+  for (const [f, s] of [[SQL_FILE, sql], [SMOKE_FILE, smoke]]) {
+    if (/\b(delete|truncate|drop)\b/i.test(s)) bad(f + ' names delete, truncate or drop (the connector refuses it)');
+  }
+  if (!/create table if not exists mog\.sr_signin \(/.test(sql)) bad('mog.sr_signin (the key\'s hash) is made');
+  if (!/create table if not exists mog\.sr_signins \(\s*code_hash\s+text primary key,\s*slug\s+text not null,\s*name\s+text not null default '',\s*made_at\s+timestamptz not null default now\(\),\s*expires_at\s+timestamptz not null,\s*used_at\s+timestamptz\s*\)/.test(sql.replace(/--[^\n]*/g, ''))) {
+    bad('mog.sr_signins has the contract\'s columns (code_hash, slug, name, made_at, expires_at, used_at)');
+  }
+  if (!/function mog\.sr_signin_new_key\(\)\s*returns text/.test(sql)) bad('mog.sr_signin_new_key() returns text');
+  if (!/function public\.mog_sr_signin_new\(p_key text, p_slug text, p_name text\)\s*returns jsonb/.test(sql)) bad('public.mog_sr_signin_new(p_key text, p_slug text, p_name text) returns jsonb');
+  if (!/function public\.mog_sr_signin\(p_slug text, p_code text\)\s*returns jsonb/.test(sql)) bad('public.mog_sr_signin(p_slug text, p_code text) returns jsonb');
+  const grants = (/foreach f in array array\[([\s\S]*?)\] loop/.exec(sql) || [])[1] || '';
+  const granted = (grants.match(/'([^']+)'/g) || []).map(s => s.slice(1, -1));
+  if (granted.join('|') !== 'public.mog_sr_signin_new(text, text, text)|public.mog_sr_signin(text, text)') bad('exactly the two entry points are granted: ' + granted.join(', '));
+  if (!/revoke all on all functions in schema mog from public, anon, authenticated;/.test(sql)) bad('every mog function (the key function among them) is revoked from public, anon and authenticated');
+  if (!/notify pgrst, 'reload schema';\s*$/.test(sql)) bad('the file ends with notify pgrst');
+  const mk = fnBody('public.mog_sr_signin_new');
+  if (!/'BAD_SIGNIN_KEY'/.test(mk) || mk.indexOf('BAD_SIGNIN_KEY') > mk.indexOf('UNKNOWN_STORE')) bad('the key is checked first (BAD_SIGNIN_KEY before UNKNOWN_STORE)');
+  if (!/not s\.is_test/.test(mk) || !/mog\.sr_stores/.test(mk)) bad('a code is only for a store in mog.sr_stores that isn\'t a test');
+  if (!/mog\.sha256_hex\(v_code\)/.test(mk) || !/interval '60 seconds'/.test(mk) || !/'expiresInSec', 60/.test(mk)) bad('a code is kept as its sha256, for 60 seconds');
+  if (!/encode\(extensions\.gen_random_bytes\(32\), 'hex'\)/.test(mk)) bad('a code is 32 random bytes as hex');
+  const si = fnBody('public.mog_sr_signin');
+  if (!/'SIGNIN_EXPIRED'/.test(si) || !/x\.used_at is null/.test(si) || !/x\.expires_at > now\(\)/.test(si) || !/x\.slug = v_slug/.test(si) || !/for update/.test(si)) {
+    bad('a code is found unused, unexpired, for that store, its row locked');
+  }
+  if (si.indexOf("'SIGNIN_EXPIRED'") > si.indexOf("'Unknown store'")) bad('the code is checked before the store');
+  if (!/mog\.snapshot_json\(s\.slug, 'store', null\)/.test(si)) bad('the snapshot is mog_login\'s helper, as a store PIN');
+  if (!/insert into mog\.sessions \(token_hash, slug, auth_type, expires_at\)\s*values \(mog\.sha256_hex\(v_token\), s\.slug, 'store', now\(\) \+ interval '12 hours'\)/.test(si)) bad('the session is a \'store\' row for 12 hours, as mog_login makes');
+  if (!/'srName',\s+c\.name/.test(si)) bad('the answer carries srName');
+  if (/\b(fail_count|locked_until)\b/.test(sql.replace(/--[^\n]*/g, ''))) bad('the file names the PIN lockout\'s columns (a code never touches the lockout)');
+  if (/function public\.mog_login\(/.test(sql)) bad('mog_login is redefined (its answers must not change)');
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// 2. The fake answers as the SQL does
+// ---------------------------------------------------------------------------
+function loadFake(src) {
+  const m = { exports: {} };
+  const req = p => require(p.indexOf('./') === 0 ? path.join(__dirname, p) : p);
+  new Function('require', 'module', 'exports', '__dirname', src)(req, m, m.exports, __dirname);
+  return m.exports;
+}
+
+// A store the phones can sign in to (PIN 1111), in Store Reports' map, with a
+// sign-in key. Built the way pwa_direct's "from now on" store is.
+function makeStore(Fk) {
+  const sb = new Fk.FakeSupabase(Date.UTC(2026, 11, 9, 15));
+  sb.provision(SLUG);
+  const s = sb.stores.get(SLUG);
+  Object.assign(s, { pins: { pin: PIN }, phoneDirect: true, editorDirect: false, version: 1,
+    profile: { timeZone: 'America/New_York', location: 'ZZ Rosslyn FOH', abbr: 'ZZF', concept: 'roll-play' },
+    state: { cycleDate: '2026-12-09', dayOfWeek: 'Wed', emergencyOverride: false, vendorPicks: {}, todaysLog: [] } });
+  s.tables = Fk.checkCatalogTables({
+    vendors: [{ name: 'Sysco', mults: [1, 1, 1, 1, 1, 1, 1], cutoff: null }],
+    areas: [{ name: 'Walk-in', ord: 10 }],
+    items: [{ id: 'ITEM-0001', name: 'Lime', primaryVendor: 'Sysco', pack: 'CS', par: 3, active: true, useMult: true, eligible: ['Sysco'], seq: 2 }],
+    pickRows: [{ vendor: 'Sysco', id: 'ITEM-0001', area: 'Walk-in', shelfOrder: 10, seq: 2 }] });
+  s.catalog = Fk.catalogFromTables(s);
+  sb.sr.map.push({ slug: SLUG, srStore: 'rp_ross', dept: 'foh', isTest: false },
+                 { slug: 'zztestt', srStore: 'rp_ross', dept: 'boh', isTest: true });
+  return { sb, s, key: sb.srSigninNewKey() };
+}
+
+function fakeProblems(fakeSrc) {
+  const out = [];
+  const bad = (s, got) => out.push(s + (got === undefined ? '' : ' :: ' + JSON.stringify(got).slice(0, 160)));
+  const Fk = loadFake(fakeSrc);
+  const { sb, s, key } = makeStore(Fk);
+  const neu = (k, slug, name) => sb.handle('mog_sr_signin_new', { p_key: k, p_slug: slug, p_name: name });
+  const signin = (slug, code) => sb.handle('mog_sr_signin', { p_slug: slug, p_code: code });
+
+  if (!/^[0-9a-f]{64}$/.test(key) || sb.srIn.keyHash === key) bad('the key is 64 hex characters and only its hash is kept');
+  for (const k of ['', '  ', null, 'nope', key + 'x']) {
+    const r = neu(k, SLUG, 'Ana');
+    if (r.ok || r.error !== 'BAD_SIGNIN_KEY') bad('a blank, null or wrong key is BAD_SIGNIN_KEY', r);
+  }
+  for (const slug of ['nosuch', 'zztestt', '']) {
+    const r = neu(key, slug, 'Ana');
+    if (r.ok || r.error !== 'UNKNOWN_STORE') bad('an unmapped or test store is UNKNOWN_STORE: ' + slug, r);
+  }
+  if (sb.srIn.codes.size) bad('a refused request made a code');
+  const made = neu(' ' + key + ' ', ' ZZTEST ', NAME);
+  const code = made.ok && made.data.code;
+  if (!made.ok || !/^[0-9a-f]{64}$/.test(code) || made.data.slug !== SLUG || made.data.expiresInSec !== 60 ||
+      Object.keys(made.data).sort().join() !== 'code,expiresInSec,slug') bad('a code: 64 hex, the slug cleaned, 60 seconds', made);
+  const row = sb.srIn.codes.get(require('crypto').createHash('sha256').update(String(code)).digest('hex'));
+  if (!row || row.name !== NAME_CLEAN || row.expiresAt !== sb.nowMs + 60000 || sb.srIn.codes.has(code)) bad('only its hash is kept, with the name cleaned', row);
+  const long = neu(key, SLUG, 'x'.repeat(100));
+  if (Array.from(sb.srIn.codes.values()).pop().name !== 'x'.repeat(60) || !long.ok) bad('a long name is cut to 60 characters');
+
+  // The sign-in: the PIN's answer plus srName; the PIN lockout untouched.
+  s.failCount = 3; s.lockedUntil = sb.nowMs + 300000;
+  const pin = sb.handle('mog_login', { p_slug: SLUG, p_pin: PIN });
+  const r = signin(SLUG, code);
+  if (pin.ok || pin.error !== 'Too many attempts') bad('the store is locked out by wrong PINs for this check', pin);
+  if (!r.ok || r.data.srName !== NAME_CLEAN || r.data.authType !== 'store' || r.data.isManagerMode !== false || !r.data.token) bad('a good code signs in as the store, with srName', r);
+  if (s.failCount !== 3 || s.lockedUntil !== sb.nowMs + 300000) bad('a code never moves the PIN lockout', { failCount: s.failCount });
+  const sess = r.ok && s.sessions.get(r.data.token);
+  if (!sess || sess.authType !== 'store' || sess.expires !== sb.nowMs + 12 * 3600000) bad('the session is the store PIN\'s: store, 12 hours', sess);
+  s.failCount = 0; s.lockedUntil = 0;
+  const pinOk = sb.handle('mog_login', { p_slug: SLUG, p_pin: PIN });
+  if (!pinOk.ok || Object.keys(r.data).filter(k => k !== 'srName').sort().join() !== Object.keys(pinOk.data).sort().join()) bad('the answer is the PIN\'s keys plus srName');
+  if (sb.handle('mog_snapshot', { p_token: r.data.token }).ok !== true) bad('the token works for the phone\'s calls');
+
+  // Once only; another store's; expired; the store's own state.
+  const again = signin(SLUG, code);
+  if (again.ok || again.error !== 'SIGNIN_EXPIRED') bad('a used code is SIGNIN_EXPIRED', again);
+  for (const c of ['', 'bogus', 'a'.repeat(64), key]) {
+    const w = signin(SLUG, c);
+    if (w.ok || w.error !== 'SIGNIN_EXPIRED') bad('a wrong code is SIGNIN_EXPIRED', w);
+  }
+  const c2 = neu(key, SLUG, 'Bo').data.code;
+  const other = signin('nosuch', c2);
+  if (other.ok || other.error !== 'SIGNIN_EXPIRED' || !signin(SLUG, c2.toUpperCase()).ok) bad('another store\'s code is SIGNIN_EXPIRED there and stays good at its own', other);
+  const c3 = neu(key, SLUG, 'Bo').data.code;
+  sb.nowMs += 60001;
+  const late = signin(SLUG, c3);
+  if (late.ok || late.error !== 'SIGNIN_EXPIRED') bad('a code older than 60 seconds is SIGNIN_EXPIRED', late);
+  const c4 = neu(key, SLUG, 'Bo').data.code;
+  s.phoneDirect = false;
+  const off = signin(SLUG, c4);
+  s.phoneDirect = true;
+  if (off.ok || off.error !== 'USE_EXEC' || !signin(SLUG, c4).ok) bad('phones off is USE_EXEC, and the code stays unused', off);
+  const c5 = neu(key, SLUG, 'Bo').data.code;
+  const kept = s.catalog; s.catalog = null;
+  const unsynced = signin(SLUG, c5);
+  s.catalog = kept;
+  if (unsynced.ok || unsynced.error !== 'STORE_NOT_SYNCED' || !signin(SLUG, c5).ok) bad('a store not synced is STORE_NOT_SYNCED, and the code stays unused', unsynced);
+  const again2 = sb.srSigninNewKey();
+  if (neu(key, SLUG, 'Bo').error !== 'BAD_SIGNIN_KEY' || !neu(again2, SLUG, 'Bo').ok) bad('a new key takes the place of the old one');
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// 3. The app
+// ---------------------------------------------------------------------------
+const PRELUDE = [
+  'var API_TIMEOUT_MS = 30000; var offlineState = false; var drainPromise_ = null;',
+  "var OFFLINE_SLOTS = { QUEUE: 'save_queue' }; function nsKey_(s) { return 'mog_t_' + s; }",
+  'function setOffline_() { offlineState = true; } function setOnline_() { offlineState = false; }',
+  'function refreshBanner_() {} function showToast() {} function t(k) { return k; } function setDashboardFetchedAt_() {}'
+].join('\n');
+const PHONE_FNS = ['api', 'isNetworkError_', 'readSaveQueue_', 'writeSaveQueue_', 'enqueueSave_',
+  'drainSaveQueue_', 'drainSaveQueueRun_', 'pendingSaves_', 'isSaveRefusal_'];
+const UI_FNS = ['srTakeCode_', 'srSessionHere_', 'srForget_', 'srLetGo_', 'srSignedIn_', 'srSignIn_', 'srResume_',
+  'srSessionEnded_', 'setCountingName_', 'tryPin', 'signOut', 'liveTick_', 'showPinScreen', 'wireSwBusyProtocol_'];
+
+function phoneScript(srcOf) {
+  const html = srcOf(T_FILE);
+  const a = html.indexOf('// >>> DIRECT CLIENT'), b = html.indexOf('// <<< DIRECT CLIENT');
+  if (a < 0 || b < a) throw new Error('DIRECT CLIENT markers missing from template/index.html');
+  // The glossary sits inside the page's wrapper, so sliceConst can't reach it.
+  const T = /\r?\n {2}const T = \{[\s\S]*?\r?\n {2}\};/.exec(html);
+  if (!T) throw new Error('const T not found in template/index.html');
+  return new vm.Script(srcOf('apps-script/OrderMath.gs') + '\n' + PRELUDE + '\n' + T[0] + '\n' + html.slice(a, b) + '\n' +
+                       slices(html, PHONE_FNS.concat(UI_FNS)) + '\n', { filename: 'sr-phone-under-test.js' });
+}
+
+const quiet = Object.assign(Object.create(console), { warn() {}, error() {} });
+const settle = async () => { for (let i = 0; i < 30; i++) await new Promise(r => setImmediate(r)); };
+const mapStore = m => ({
+  getItem: k => (m.has(k) ? m.get(k) : null), setItem: (k, v) => { m.set(k, String(v)); }, removeItem: k => { m.delete(k); },
+  get length() { return m.size; }, key: i => (Array.from(m.keys())[i] === undefined ? null : Array.from(m.keys())[i])
+});
+
+// One tab of the store's app: localStorage and sessionStorage are Maps a test can
+// share between phones (a reload is a new phone with the same Maps).
+function makePhone(script, sb, opts) {
+  opts = opts || {};
+  const calls = { sb: [], hashAt: [], pins: [], after: 0, replaced: [], wiped: 0, swMessage: null, reloads: 0 };
+  const sbFetch = sb.fetchFn();
+  const local = opts.local || new Map(), session = opts.session || new Map();
+  const loc = { pathname: '/mog-mobile/' + SLUG + '/', search: '', hash: opts.hash || '', reload() { calls.reloads++; } };
+  const els = {};
+  const el = id => els[id] || (els[id] = { id, style: {}, textContent: '', innerHTML: '', hidden: true, value: '',
+                                            classList: { add() {}, remove() {} }, focus() {} });
+  const ctx = {
+    console: quiet, AbortController, clearTimeout,
+    setTimeout: (fn, ms) => setTimeout(fn, (ms === 700 || ms === 1400) ? 0 : ms),   // api()'s retry backoff at once
+    window: { MOG_SUPABASE: { url: SB_URL, key: 'pub', slug: SLUG }, location: loc },
+    location: loc,
+    history: { replaceState(st, title, url) {
+      calls.replaced.push(url);
+      const i = String(url).indexOf('#');
+      loc.hash = i >= 0 ? String(url).slice(i) : '';
+    } },
+    document: { visibilityState: 'visible', documentElement: { classList: { add() {}, remove() {} } } },
+    state: { pin: '', location: '', locAbbr: '', isManagerMode: false, lang: 'en', currentTab: 'today', currentView: 'settings',
+             cache: { dashboard: { date: '2026-12-09', vendors: [] }, vendorItems: {}, historyDates: null, historyVendors: {},
+                      invoices: null, recap: null, recipients: null },
+             recipients: null, recipientsDirty: false, recipientsAddOpen: false },
+    localStorage: mapStore(local), sessionStorage: mapStore(session),
+    $: el,
+    escapeHtml: v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;'),
+    refreshManagerBanner_() {},
+    proceedAfterAuth: async () => { calls.after++; },
+    stopCutoffTick_() {}, resetManage_() {},
+    clearAllOfflineState_() { calls.wiped++; },
+    uiIsInteractive_: () => false, todayOnScreen_: () => false, liveRefreshCount_() {},
+    maybeBackgroundRefreshDashboard_() {}, openNamePickerIfNeeded_() {}, renderSettings() {},
+    // The store worker's side of the busy check (sw.js FORCE_CLIENT_RELOAD).
+    navigator: { serviceWorker: { addEventListener: (type, fn) => { if (type === 'message') calls.swMessage = fn; } } },
+    countsAreDirty_: () => false,
+    fetch: (url, o) => {
+      const fn = url.split('/rpc/')[1];
+      calls.sb.push(fn);
+      if (fn === 'mog_sr_signin') calls.hashAt.push(loc.hash);
+      if (fn === 'mog_login') calls.pins.push(JSON.parse(o.body).p_pin);
+      return sbFetch(url, o);
+    }
+  };
+  vm.createContext(ctx);
+  script.runInContext(ctx);
+  vm.runInContext('direct.onSrEnd = srSessionEnded_; wireSwBusyProtocol_();', ctx);   // as BOOT and the wiring do
+  const run = code => vm.runInContext(code, ctx);
+  return {
+    ctx, calls, local, session, loc, el, run,
+    // What the page answers the store worker's busy check (true: its reload waits).
+    busy: () => {
+      let answer = null;
+      calls.swMessage({ data: { type: 'mog-busy-check' }, ports: [{ postMessage: m => { answer = m; } }] });
+      return answer && answer.busy;
+    },
+    direct: () => JSON.parse(run('JSON.stringify({ mode: direct.mode, sr: direct.sr, token: direct.token })')),
+    note: () => { const n = el('pin-note'); return n.hidden ? null : n.innerHTML; }
+  };
+}
+
+async function appProblems(srcOf) {
+  const out = [];
+  const bad = (s, got) => out.push(s + (got === undefined ? '' : ' :: ' + JSON.stringify(got).slice(0, 200)));
+  const html = srcOf(T_FILE);
+  let script;
+  try { script = phoneScript(srcOf); } catch (e) { return ['the code did not load: ' + e.message]; }
+  const Fk = loadFake(SRC(FAKE_FILE));
+  const T = vm.runInNewContext('(' + /\r?\n {2}const T = (\{[\s\S]*?\r?\n {2}\});/.exec(html)[1] + ')');
+  const msg = T.msg.srLinkExpired || {};
+  const noteOk = n => !!n && n.indexOf('<span class="lang-en">' + msg.en.replace(/'/g, '&#39;') + '</span>') >= 0 &&
+    n.indexOf('<span class="lang-es">' + msg.es.replace(/'/g, '&#39;') + '</span>') >= 0;
+  if (!msg.en || !msg.es) return ['T.msg.srLinkExpired has no English or no Spanish'];
+  const mint = (sb, key) => sb.handle('mog_sr_signin_new', { p_key: key, p_slug: SLUG, p_name: NAME }).data.code;
+  const holdsCode = (p, code) => Array.from(p.local.values()).concat(Array.from(p.session.values())).some(v => String(v).indexOf(code) >= 0);
+
+  try {
+    // ---- The code leaves the address before the call; a sign-in ----
+    let { sb, s, key } = makeStore(Fk);
+    let code = mint(sb, key);
+    const session = new Map([['mog_pin_session', '4444'], ['mog_pin_session_slug', SLUG],
+                             ['mog_master_pin', '9999'], ['mog_master_active', '1']]);
+    const local = new Map();
+    const a = makePhone(script, sb, { hash: '#sr=' + code, session, local });
+    const taken = a.run('srTakeCode_()');
+    if (taken !== code) bad('srTakeCode_ answers the code from #sr=', taken);
+    if (a.loc.hash !== '' || a.calls.replaced.join() !== '/mog-mobile/' + SLUG + '/') bad('the code leaves the address and the history (replaceState, no #)', a.calls.replaced);
+    // The store worker's reload on a device's first visit waits while the code is
+    // traded: a reload then would come back with the code used up and no session.
+    const busyBefore = a.busy();
+    const trading = a.run('srSignIn_')(taken);
+    const busyDuring = a.busy();
+    await trading;
+    if (busyBefore !== false || busyDuring !== true || a.busy() !== false) {
+      bad('the page answers the store worker\'s busy check while the code is traded, and only then', { busyBefore, busyDuring });
+    }
+    await settle();
+    if (a.calls.hashAt.join() !== '') bad('the address held the code when mog_sr_signin was called', a.calls.hashAt);
+    const d = a.direct();
+    if (d.mode !== 'direct' || d.sr !== true || !d.token || a.run('state.pin') !== '') bad('signed in by Store Reports, with no PIN held', d);
+    if (a.calls.sb.indexOf('mog_login') >= 0 || a.calls.pins.length) bad('a Store Reports sign-in sent a PIN', a.calls.sb);
+    if (a.calls.after !== 1) bad('the app opens as after a PIN (proceedAfterAuth once)', a.calls.after);
+    if (a.run('state.location') !== 'ZZ Rosslyn FOH' || a.run('state.isManagerMode') !== false) bad('the store\'s place, not manager mode', a.run('state.location'));
+    const kept = JSON.parse(session.get('mog_sr_session') || 'null');
+    if (!kept || kept.slug !== SLUG || kept.token !== d.token) bad('the tab keeps the session for a reload (this store\'s, its token)', kept);
+    if (holdsCode(a, code)) bad('the code itself was kept on the device');
+    if (session.has('mog_pin_session') || session.has('mog_pin_session_slug') || session.has('mog_master_pin') || session.has('mog_master_active')) {
+      bad('a PIN or manager PIN the tab kept was not let go', Array.from(session.keys()));
+    }
+    if (local.get('mog_name_' + SLUG) !== NAME_CLEAN) bad('"Who\'s counting?" is the name Store Reports sent', local.get('mog_name_' + SLUG));
+    if (a.calls.sb.indexOf('mog_people_join') < 0 || !s.people.has(NAME_CLEAN.toLowerCase())) bad('the name joins the store\'s list through mog_people_join', a.calls.sb);
+    // It stays changeable as today: the same call the picker makes.
+    await a.run('setCountingName_')('Bo');
+    await settle();
+    if (local.get('mog_name_' + SLUG) !== 'Bo' || !s.people.has('bo')) bad('the name can still be changed (setCountingName_)');
+    if (!/const kept = setCountingName_\(name\);/.test(html)) bad('"Who\'s counting?" saves through setCountingName_');
+    // A Store Reports session gets the live tick, like a PIN session.
+    a.calls.sb.length = 0;
+    a.run('liveTick_()');
+    await settle();
+    if (a.calls.sb.indexOf('mog_snapshot2') < 0) bad('the live tick reads for a Store Reports session', a.calls.sb);
+
+    // ---- A reload resumes from the kept session ----
+    const b = makePhone(script, sb, { session, local });
+    const keptB = b.run('srSessionHere_()');
+    await b.run('srResume_')(keptB);
+    await settle();
+    const db = b.direct();
+    if (!keptB || db.mode !== 'direct' || db.sr !== true || db.token !== d.token || b.calls.after !== 1) bad('a reload resumes the kept session', { keptB, db, after: b.calls.after });
+    if (b.calls.sb.join() !== 'mog_snapshot2') bad('a resume reads once with the token, nothing else', b.calls.sb);
+    if (b.note() !== null) bad('a resume showed the PIN screen\'s note');
+    // A read already on its way at start (the drain, before any sign-in) isn't the resume's.
+    const b2 = makePhone(script, sb, { session, local });
+    const keptB2 = b2.run('srSessionHere_()');
+    // (Marked handled here too, so a planted defect that never awaits it can't stop the run.)
+    b2.run("direct.snapFlight = Promise.reject(new Error('NOT_SIGNED_IN')).finally(function () { direct.snapFlight = null; });" +
+           ' direct.snapFlight.catch(function () {});');
+    if (keptB2) await b2.run('srResume_')(keptB2);
+    await settle();
+    if (!keptB2 || b2.direct().mode !== 'direct' || !session.has('mog_sr_session') || b2.calls.after !== 1) bad('a resume with a failing read already on its way still resumes', b2.direct());
+    // Another store's kept session isn't this one's.
+    const other = new Map([['mog_sr_session', JSON.stringify({ slug: 'rpr', token: 'tok' })]]);
+    if (makePhone(script, sb, { session: other }).run('srSessionHere_()') !== null) bad('another store\'s Store Reports session is tried here');
+
+    // ---- A session that ends mid-session: the PIN screen once, nothing more sent ----
+    local.set('mog_t_draft_2026-12-09_Sysco', '{"ITEM-0001":2}');
+    local.set('mog_t_save_queue', JSON.stringify([{ id: 'q1', vendor: 'Sysco', cycleDate: '2026-12-09', items: [{ id: 'ITEM-0001', onHand: 2 }] }]));
+    sb.nowMs += 12 * 3600000 + 1000;
+    b.calls.sb.length = 0;
+    b.run('liveTick_()');
+    await settle();
+    if (!noteOk(b.note())) bad('a session that ends goes to the PIN screen with the line in English and Spanish', b.note());
+    if (session.has('mog_sr_session') || b.direct().mode !== null || b.direct().sr !== false) bad('an ended session is let go', b.direct());
+    if (b.calls.sb.join() !== 'mog_snapshot2' || b.calls.pins.length) bad('an ended session sends one read and never a PIN', b.calls.sb);
+    if (!local.has('mog_t_draft_2026-12-09_Sysco') || !local.has('mog_t_save_queue') || local.get('mog_name_' + SLUG) !== 'Bo' || b.calls.wiped) {
+      bad('an ended session keeps the drafts, unsent counts and name (it isn\'t a Sign out)');
+    }
+    b.calls.sb.length = 0;
+    for (let i = 0; i < 3; i++) b.run('liveTick_()');
+    let after = null;
+    try { await b.run('api')('getDashboard'); } catch (e) { after = e.message; }
+    await settle();
+    if (b.calls.sb.length || after !== 'NOT_SIGNED_IN') bad('after the PIN screen nothing more is sent (no loop)', { sent: b.calls.sb, after });
+
+    // ---- A reload after the session ended: the PIN screen with the line ----
+    ({ sb, key } = makeStore(Fk));
+    const s2 = new Map();
+    const c = makePhone(script, sb, { session: s2 });
+    await c.run('srSignIn_')(mint(sb, key));
+    await settle();   // the name's join, before the clock moves
+    sb.nowMs += 12 * 3600000 + 1000;
+    const r = makePhone(script, sb, { session: s2 });
+    await r.run('srResume_')(r.run('srSessionHere_()'));
+    await settle();
+    if (!noteOk(r.note()) || s2.has('mog_sr_session') || r.calls.after || r.calls.pins.length || r.calls.sb.join() !== 'mog_snapshot2') {
+      bad('a reload whose session ended shows the PIN screen with the line, lets it go and sends no PIN', { sent: r.calls.sb, note: r.note() });
+    }
+
+    // ---- No signal at a reload: the PIN screen says so, the session stays ----
+    ({ sb, key } = makeStore(Fk));
+    const s3 = new Map();
+    await makePhone(script, sb, { session: s3 }).run('srSignIn_')(mint(sb, key));
+    await settle();
+    sb.down = true;
+    const n = makePhone(script, sb, { session: s3 });
+    await n.run('srResume_')(n.run('srSessionHere_()'));
+    sb.down = false;
+    if (!s3.has('mog_sr_session') || n.el('pin-error').textContent !== 'pinNetworkError' || n.note() !== null || n.direct().mode !== null) {
+      bad('no signal at a reload keeps the session and says there is no signal', { kept: s3.has('mog_sr_session'), err: n.el('pin-error').textContent });
+    }
+
+    // ---- A code that doesn't sign in: the PIN screen with the line ----
+    for (const [what, prep] of [
+      ['an expired code', (sbx, k) => { const cx = mint(sbx, k); sbx.nowMs += 61000; return cx; }],
+      ['a used code', (sbx, k) => { const cx = mint(sbx, k); sbx.handle('mog_sr_signin', { p_slug: SLUG, p_code: cx }); return cx; }],
+      ['a wrong code', () => 'f'.repeat(64)],
+      ['a code that isn\'t 64 hex', () => 'not-a-code'],
+      ['no signal', (sbx, k) => { sbx.down = true; return mint(sbx, k); }]
+    ]) {
+      const fresh = makeStore(Fk);
+      const sx = new Map([['mog_pin_session', '4444'], ['mog_pin_session_slug', SLUG]]);
+      const p = makePhone(script, fresh.sb, { session: sx });
+      const cx = prep(fresh.sb, fresh.key);
+      await p.run('srSignIn_')(cx);
+      fresh.sb.down = false;
+      if (!noteOk(p.note()) || p.direct().mode !== null || p.direct().sr || p.calls.after) bad(what + ': the PIN screen with the line, nothing signed in', p.note());
+      if (sx.has('mog_sr_session') || sx.get('mog_pin_session') !== '4444') bad(what + ': nothing the tab kept is touched, nothing new kept');
+      if (p.calls.pins.length) bad(what + ': a PIN was sent');
+      if (what === 'a code that isn\'t 64 hex' && p.calls.sb.length) bad('a code that isn\'t 64 hex is sent', p.calls.sb);
+    }
+    // The address without a code, and the one-load stash the hashchange listener fills.
+    const h = makePhone(script, sb, { hash: '#history' });
+    if (h.run('srTakeCode_()') !== null || h.loc.hash !== '#history' || h.calls.replaced.length) bad('an address with no code is left alone');
+    const st = new Map([['mog_sr_code', 'abc']]);
+    const hs = makePhone(script, sb, { session: st });
+    if (hs.run('srTakeCode_()') !== 'abc' || st.has('mog_sr_code')) bad('the code a hashchange kept for one load is taken, once');
+
+    // ---- Sign out forgets the session ----
+    ({ sb, key } = makeStore(Fk));
+    const s4 = new Map();
+    const o = makePhone(script, sb, { session: s4 });
+    await o.run('srSignIn_')(mint(sb, key));
+    await settle();
+    o.run('signOut()');
+    if (s4.has('mog_sr_session') || o.direct().sr || o.direct().mode !== null) bad('Sign out forgets the Store Reports session', Array.from(s4.keys()));
+
+    // ---- A PIN sign-in is unchanged ----
+    ({ sb, s, key } = makeStore(Fk));
+    const s5 = new Map([['mog_sr_session', JSON.stringify({ slug: SLUG, token: 'old' })]]);
+    const pp = makePhone(script, sb, { session: s5 });
+    await pp.run('tryPin')(PIN);
+    if (pp.calls.sb.join() !== 'mog_login' || pp.calls.pins.join() !== PIN || pp.run('state.pin') !== PIN) bad('a PIN signs in with mog_login alone', pp.calls.sb);
+    if (s5.get('mog_pin_session') !== PIN || s5.get('mog_pin_session_slug') !== SLUG) bad('a PIN sign-in keeps the PIN for a reload, as before');
+    if (s5.has('mog_sr_session') || pp.direct().sr !== false) bad('a PIN sign-in lets a kept Store Reports session go');
+    sb.nowMs += 12 * 3600000 + 1000;
+    pp.calls.sb.length = 0;
+    pp.run('liveTick_()');
+    await settle();
+    if (pp.calls.sb.indexOf('mog_login') < 0 || pp.note() !== null) bad('a PIN session that ends signs in again with the PIN, no PIN screen', pp.calls.sb);
+    const w = makePhone(script, sb, {});
+    const fails = s.failCount;
+    let wrong = null;
+    try { await w.run('tryPin')('0000'); } catch (e) { wrong = e.message; }
+    if (wrong !== 'Invalid PIN' || s.failCount !== fails + 1) bad('a wrong PIN still counts toward the lockout', { wrong, failCount: s.failCount });
+    const z = makePhone(script, sb, {});
+    z.run('liveTick_()');
+    await settle();
+    if (z.calls.sb.length) bad('the live tick runs before anyone signed in', z.calls.sb);
+  } catch (e) {
+    bad('crashed: ' + (e.stack || e).toString().split('\n').slice(0, 3).join(' | '));
+  }
+
+  // ---- BOOT, the <head> splash and the markup ----
+  const boot = html.slice(html.indexOf('  // BOOT'));
+  const at = t => boot.indexOf(t);
+  const order = ['const srCode = srTakeCode_();', 'setLang(state.lang);', 'let masterPin', 'const sessionPin = pinSessionHere_();',
+                 'const srKept = srSessionHere_();', 'if (srCode !== null) {', 'srSignIn_(srCode);', '} else if (masterPin) {',
+                 'tryPin(masterPin)', '} else if (sessionPin) {', 'tryPin(sessionPin)', '} else if (srKept) {', 'srResume_(srKept);'];
+  for (let i = 0; i < order.length; i++) {
+    if (at(order[i]) < 0) bad('BOOT has ' + order[i]);
+    else if (i && at(order[i]) < at(order[i - 1])) bad('BOOT has ' + order[i] + ' after ' + order[i - 1]);
+  }
+  if (at('direct.onSrEnd = srSessionEnded_;') < 0) bad('BOOT sends an ended Store Reports session to the PIN screen');
+  if (!/addEventListener\('hashchange', function \(\) \{\r?\n\s*const code = srTakeCode_\(\);[\s\S]{0,200}sessionStorage\.setItem\('mog_sr_code', code\);[\s\S]{0,120}location\.reload\(\);/.test(boot)) {
+    bad('the same link in a tab already on the page takes the code and loads again');
+  }
+  const head = (/<script>([\s\S]*?)<\/script>/.exec(html) || [])[1] || '';
+  if (head.indexOf("getItem('mog_sr_session')") < 0 || head.indexOf("getItem('mog_sr_code')") < 0 || head.indexOf("'#sr='") < 0) bad('the splash shows while a Store Reports sign-in signs in');
+  if (!/<p class="pin-note" id="pin-note" role="status" hidden><\/p>/.test(html)) bad('the PIN screen has its note line, hidden');
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+const SCHEMA_CONTROLS = [
+  { name: 'a code that clears the PIN lockout', file: SQL_FILE,
+    find: '  update mog.sr_signins set used_at = now() where code_hash = c.code_hash;',
+    replace: '  update mog.stores set fail_count = 0 where slug = s.slug;\n  update mog.sr_signins set used_at = now() where code_hash = c.code_hash;' },
+  { name: 'the key function granted', file: SQL_FILE,
+    find: "    'public.mog_sr_signin(text, text)'\n  ] loop", replace: "    'public.mog_sr_signin(text, text)',\n    'mog.sr_signin_new_key()'\n  ] loop" },
+  { name: 'a session for a manager', file: SQL_FILE,
+    find: "s.slug, 'store', now() + interval '12 hours');", replace: "s.slug, 'master', now() + interval '12 hours');" },
+  { name: 'the word the connector refuses', file: SMOKE_FILE,
+    find: '-- Every row should say PASS.\n-- ====', replace: '-- Every row should say PASS; delete nothing.\n-- ====' }
+];
+const FAKE_CONTROLS = [
+  { name: 'the fake takes a used code', find: 'c.usedAt !== null || ', replace: '' },
+  { name: 'the fake clears the PIN lockout on a code', find: '  c.usedAt = this.nowMs;\n', replace: '  c.usedAt = this.nowMs;\n  s.failCount = 0;\n' }
+];
+const APP_CONTROLS = [
+  { name: 'the code stays in the address until after the call',
+    find: "      try { history.replaceState(null, '', window.location.pathname + window.location.search); }\n      catch (e) { /* the code works once, for 60 seconds, either way */ }\n",
+    replace: '' },
+  { name: 'a code that isn\'t 64 hex is sent', find: "    if (!/^[0-9a-f]{64}$/.test(c)) throw new Error('SIGNIN_EXPIRED');\n", replace: '' },
+  { name: 'no name from Store Reports', find: '    if (data.srName) setCountingName_(data.srName);\n', replace: '' },
+  { name: 'the name kept but never joined',
+    find: "        const joined = await api('joinPerson', { name: name });\n        if (joined && joined.name) setLiveName_(joined.name);",
+    replace: '        const joined = null;' },
+  { name: 'the session not kept for a reload',
+    find: "      sessionStorage.setItem('mog_sr_session', JSON.stringify({ slug: storeSlug_(), token: direct.token }));\n", replace: '' },
+  { name: 'the code kept on the device', find: '    srSignedIn_(data);\n    if (data.srName)',
+    replace: "    sessionStorage.setItem('mog_sr_last', code);\n    srSignedIn_(data);\n    if (data.srName)" },
+  { name: 'a kept PIN not let go', find: "      sessionStorage.removeItem('mog_pin_session');\n      sessionStorage.removeItem('mog_pin_session_slug');\n      sessionStorage.removeItem('mog_master_pin');",
+    replace: "      sessionStorage.removeItem('mog_master_pin');" },
+  { name: 'a failed code shows no line', find: "      showPinScreen('srLinkExpired');\n      return;", replace: '      showPinScreen();\n      return;' },
+  { name: 'an ended session calls no one', find: "      if (typeof direct.onSrEnd === 'function') direct.onSrEnd();\n", replace: '' },
+  { name: 'an ended session falls to the PIN check', find: '    if (direct.sr && !state.pin) {', replace: '    if (false) {' },
+  { name: 'an ended session wipes the phone like Sign out', find: '    srForget_();\n    srLetGo_();\n    state.cache.dashboard = null;',
+    replace: '    srForget_();\n    srLetGo_();\n    clearAllOfflineState_();\n    state.cache.dashboard = null;' },
+  { name: 'no signal at a reload forgets the session',
+    find: "      if (offline || String((err && err.message) || '').indexOf('BAD_JSON') === 0) {", replace: '      if (false) {' },
+  { name: 'a resume takes a read already on its way',
+    find: '        if (direct.snapFlight) await direct.snapFlight.catch(function () { /* not this session\'s */ });\n', replace: '' },
+  { name: 'Sign out keeps the session',
+    find: "    // And the session Store Reports gave this tab, for the same reason.\n    try { sessionStorage.removeItem('mog_sr_session'); } catch (e) { /* non-fatal */ }\n",
+    replace: '' },
+  { name: 'a PIN sign-in keeps an old Store Reports session',
+    find: "    direct.sr = false;\n    try { sessionStorage.removeItem('mog_sr_session'); } catch (e) { /* non-fatal */ }\n    // The PIN is held",
+    replace: '    // The PIN is held' },
+  { name: 'the live tick needs a PIN again',
+    find: '    if (!directSignedIn_()) return;   // a PIN, or a Store Reports session (schema v38)',
+    replace: "    if (direct.mode !== 'direct' || !state.pin) return;" },
+  { name: 'BOOT tries the kept PINs before the code',
+    find: "  if (srCode !== null) {\n    // Store Reports' link (srCode, taken at the top of BOOT): before the\n    // manager PIN and the kept PIN.\n    srSignIn_(srCode);\n  } else if (masterPin) {",
+    replace: '  if (masterPin) {' },
+  { name: 'the worker\'s reload not held off while the code is traded',
+    find: 'const busy = countsAreDirty_() || !!state.recipientsDirty || !!state.srSigningIn;',
+    replace: 'const busy = countsAreDirty_() || !!state.recipientsDirty;' },
+  { name: 'the busy flag never raised', find: '    state.srSigningIn = true;   // until the session is kept (wireSwBusyProtocol_)\n', replace: '' },
+  { name: 'the PIN screen\'s line in English only',
+    find: "'</span><span class=\"lang-es\">' + escapeHtml(m.es) + '</span>'", replace: "'</span>'" }
+];
+
+(async () => {
+  try {
+    const sql = SRC(SQL_FILE), smoke = SRC(SMOKE_FILE), fake = SRC(FAKE_FILE), html = SRC(T_FILE);
+    report('schema: the two entry points and only they are granted; a code is a 60-second sha256; a session is mog_login\'s; ' +
+           'the lockout is never named; nothing the connector refuses', schemaProblems(sql, smoke));
+    report('fake: the key, the store, the code (once, 60 seconds, its own store), the PIN\'s answer plus srName, the lockout untouched',
+           fakeProblems(fake));
+    report('app: the code leaves the address first; a sign-in with no PIN, kept for a reload, under Store Reports\' name; ' +
+           'a failed code or an ended session shows the PIN screen with the line once; Sign out forgets it; PIN sign-in unchanged',
+           await appProblems(file => (file === T_FILE ? html : SRC(file))));
+
+    const plantIn = (text, c) => F.plant(text, c.find, c.replace);
+    let missed = 0;
+    const bite = (name, res) => {
+      if (res.length) console.log(`PASS  control "${name}" bites (${String(res[0]).slice(0, 110)})`);
+      else { missed++; console.log(`FAIL  control "${name}" did NOT bite`); }
+    };
+    for (const c of SCHEMA_CONTROLS) {
+      let res;
+      try { res = c.file === SQL_FILE ? schemaProblems(plantIn(sql, c), smoke) : schemaProblems(sql, plantIn(smoke, c)); }
+      catch (e) { console.log(`FAIL  control "${c.name}" crashed: ${e.message}`); missed++; continue; }
+      bite(c.name, res);
+    }
+    for (const c of FAKE_CONTROLS) {
+      let res;
+      try { res = fakeProblems(plantIn(fake, c)); }
+      catch (e) { res = ['threw: ' + e.message]; }
+      bite(c.name, res);
+    }
+    for (const c of APP_CONTROLS) {
+      let res;
+      try {
+        const planted = plantIn(html, c);
+        res = await appProblems(file => (file === T_FILE ? planted : SRC(file)));
+      } catch (e) { console.log(`FAIL  control "${c.name}" crashed: ${e.message}`); missed++; continue; }
+      bite(c.name, res);
+    }
+    if (missed) failed++;
+    const total = SCHEMA_CONTROLS.length + FAKE_CONTROLS.length + APP_CONTROLS.length;
+    if (!missed) console.log('PASS  all ' + total + ' planted defects caught');
+    console.log(failed ? `sr_signin: ${failed} FAILED` : 'sr_signin: ALL PASS');
+    process.exit(failed ? 1 : 0);
+  } catch (e) {
+    console.log('FAIL  threw: ' + (e.stack || e));
+    console.log('sr_signin: 1 FAILED');
+    process.exit(1);
+  }
+})();

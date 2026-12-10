@@ -155,6 +155,10 @@ mog-mobile/
 │   ├── schema_v37.sql           mog_orders_export sends each line's MarginEdge invoice (meInvoice: number, date, status)
 │                                and a linked store's meAsOf, each only where it has a value. Run after v36 (connector-safe:
 │                                no delete).
+│   ├── schema_v38.sql           Store Reports' sign-in: mog.sr_signin (its own key's hash; mog.sr_signin_new_key, SQL Editor
+│                                only), mog.sr_signins (each one-time code's hash, store, name, 60 seconds, when used),
+│                                mog_sr_signin_new (Store Reports' server: a code) and mog_sr_signin (the app: the code for a
+│                                store-PIN session, plus srName). Run after v37 (connector-safe: no delete, truncate or drop).
 │   ├── me_units.sql             Run once after v28: which stores each MarginEdge location covers (BOH and FOH share one).
 │   ├── night_schedule.sql       Run once after v23 (again after v24, v31 and v33): pg_cron + pg_net, the Vault secret, mog.night_tick every 15 minutes,
 │                                mog.night_test (a test email), mog.backup_watch_test (the watchdog's test email), mog.night_alert_test (v31's alert),
@@ -164,7 +168,8 @@ mog-mobile/
 │   ├── phones_direct.sql        Turns phone_direct on for every moved store (Move does it itself since 2026-10-17; this is the fallback).
 │   ├── backup_role.sql          The nightly backup's read-only login, mog_backup (pasted by a maintainer in the SQL Editor: it shows the
 │                                new password once, for the private repo SebHEH/mog-backup's secret). Re-running rotates the password.
-│   └── tests/                   smoke.sql … smoke_v37.sql (logic, run in the SQL Editor or the connector; v25 on rolls itself back) + check_api.sh (public-key lockout)
+│   └── tests/                   smoke.sql … smoke_v38.sql (logic, run in the SQL Editor or the connector; v25 on rolls itself back) + check_api.sh (public-key lockout)
+│                                + plants_v35.json, plants_v37.json, plants_v38.json (each version's planted defects for the skill's plant.py)
 │                                + test_store_elpis.sql (SQL Editor: two nights' held-place deliveries on the TEST store, which never closes, by route since v21)
 │                                + run_pglite.mjs (every schema and smoke file in PGlite; CI runs it)
 │                                + backup_role_pglite.mjs (backup_role.sql as a non-superuser like Supabase's postgres; CI runs it)
