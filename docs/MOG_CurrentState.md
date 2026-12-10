@@ -232,7 +232,7 @@ No store has an Apps Script deploy target since Sheet retirement step 5 (2026-11
 
 ## Live stores (stores.json)
 
-11 entries, all with `"editor": "supabase"`: the 10 stores from Sheets and one test store made in HQ (`leidtyson`, no Sheet, not on the hub). The template isn't published. Hub: `https://sebheh.github.io/mog-mobile/`.
+12 entries, all with `"editor": "supabase"`: the 10 stores from Sheets, Lei’d Poke Tysons FOH (`leidtysonsf`, made in HQ, on the hub) and one test store made in HQ (`leidtyson`, no Sheet, not on the hub). The template isn't published. Hub: `https://sebheh.github.io/mog-mobile/`.
 
 | Slug | Concept | Location |
 |---|---|---|
@@ -246,6 +246,7 @@ No store has an Apps Script deploy target since Sheet retirement step 5 (2026-11
 | `tnytf` | Teas’n You | Tysons FOH |
 | `tnyr` | Teas’n You | Rockville BOH |
 | `tnyrf` | Teas’n You | Rockville FOH |
+| `leidtysonsf` | Lei’d Poke | Tysons FOH: made in HQ 2026-12-10, published 2026-12-10, on the hub |
 | `leidtyson` | Lei’d Poke | Tyson BOH (TEST): made in HQ 2026-11-16, published `fd8b786`, no `/exec` |
 
 ---
