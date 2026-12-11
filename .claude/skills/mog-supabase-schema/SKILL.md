@@ -71,15 +71,13 @@ file is run once, in order. Re-running any of them must stay harmless.
 
   The PGlite runner reads it like any other smoke file. Older smoke files keep their clean-up
   `delete`s: run them in the SQL Editor, not the connector.
-- **A schema file hangs the connector too when the word `delete` is anywhere in it, a function
-  body included** (2026-11-15, schema_v26: two `delete from mog.sessions` inside plpgsql bodies;
-  the call hung 10 minutes and ran nothing). Before running a schema file through the connector,
-  `grep -nwi "delete\|truncate" supabase/schema_vN.sql`: a hit means the maintainer pastes that
-  file in the SQL Editor (give the click-path), and only its smoke file goes through the connector.
-- **So a version meant for the connector can't redefine a function whose body says `delete`**
-  (`mog.editor_apply_ops`, `mog.recipients_write`, ...): reach the rule another way. Schema v32 put
-  #61's par and length rules in table checks on `mog.items`, which hold every writer, Manage's
-  included, without touching that function (2026-12-02).
+- **The word `delete` in a function body or a comment no longer stops the connector** (measured
+  2026-12-10: a probe with `delete` in a comment and one with it inside a `$body$` string both
+  answered at once, and schema_v39, whose `mog.store_retire` body has seven `delete`s, ran through
+  it in one call). On 2026-11-15 (schema_v26) the same thing hung 10 minutes and ran nothing, so
+  before a big file, probe first: `select length($b$ begin delete from mog.x; end $b$);`. If that
+  hangs, the old rule is back: the maintainer pastes the file in the SQL Editor (give the
+  click-path). A top-level `delete` or `truncate` statement is untested: keep the smoke rule above.
 - **Before a version refuses or skips values the server used to take, query the live rows it
   would touch.** v32's "skip items the store doesn't have" met 484 such rows; they were items taken
   out of the catalog after they were counted, none newer than 11-25, so the rule was safe. Without
