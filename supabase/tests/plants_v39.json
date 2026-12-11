@@ -1,109 +1,101 @@
 {
- "smoke": "smoke_v39.sql",
- "plants": [
-  {
-   "name": "the edit keeps the old name",
-   "file": "schema_v39.sql",
-   "old": "       set location = v_loc,",
-   "new": "       set location = v_st.location,",
-   "count": 1,
-   "row": "rename: the row and the phones' catalog carry it"
-  },
-  {
-   "name": "the phones' catalog isn't refreshed",
-   "file": "schema_v39.sql",
-   "old": "    perform mog.editor_publish(v_slug);\n",
-   "new": "",
-   "count": 1,
-   "row": "rename: the row and the phones' catalog carry it"
-  },
-  {
-   "name": "who edited isn't recorded",
-   "file": "schema_v39.sql",
-   "old": "edited_at = now(), edited_by = p_by",
-   "new": "edited_at = now(), edited_by = null",
-   "count": 1,
-   "row": "rename: the row and the phones' catalog carry it"
-  },
-  {
-   "name": "the test tick is ignored",
-   "file": "schema_v39.sql",
-   "old": "  v_test := case when p_row ? 'isTest' then coalesce((p_row ->> 'isTest')::boolean, v_st.is_test) else v_st.is_test end;",
-   "new": "  v_test := v_st.is_test;",
-   "count": 1,
-   "row": "live: the test tick off drops"
-  },
-  {
-   "name": "a test tick left out makes the store live",
-   "file": "schema_v39.sql",
-   "old": "coalesce((p_row ->> 'isTest')::boolean, v_st.is_test) else v_st.is_test end;",
-   "new": "coalesce((p_row ->> 'isTest')::boolean, v_st.is_test) else false end;",
-   "count": 1,
-   "row": "a key left out keeps what the store has"
-  },
-  {
-   "name": "an address left out is cleared",
-   "file": "schema_v39.sql",
-   "old": "nullif(btrim(coalesce(p_row ->> 'address', '')), '') else v_st.address end;",
-   "new": "nullif(btrim(coalesce(p_row ->> 'address', '')), '') else null end;",
-   "count": 1,
-   "row": "a key left out keeps what the store has"
-  },
-  {
-   "name": "a name another store has is taken",
-   "file": "schema_v39.sql",
-   "old": "  if exists (select 1 from mog.stores s where s.slug <> v_slug and lower(s.location) = lower(v_loc)) then",
-   "new": "  if false then",
-   "count": 1,
-   "row": "refused: a name another store has"
-  },
-  {
-   "name": "BOH in the site is taken",
-   "file": "schema_v39.sql",
-   "old": "  if v_site ~* '\\m(BOH|FOH)\\M' then",
-   "new": "  if false then",
-   "count": 1,
-   "row": "refused: site (short, BOH in it"
-  },
-  {
-   "name": "a save that changes nothing writes anyway",
-   "file": "schema_v39.sql",
-   "old": "  if cardinality(v_changed) > 0 then\n",
-   "new": "  if true then\n",
-   "count": 1,
-   "row": "a save that changes nothing writes nothing"
-  },
-  {
-   "name": "the code isn't put in capitals",
-   "file": "schema_v39.sql",
-   "old": "  v_abbr    text := upper(btrim(coalesce(p_row ->> 'abbr', '')));",
-   "new": "  v_abbr    text := btrim(coalesce(p_row ->> 'abbr', ''));",
-   "count": 1,
-   "row": "code and address: the code in capitals"
-  },
-  {
-   "name": "HQ's read leaves out who edited",
-   "file": "schema_v39.sql",
-   "old": "               'editedAt', s.edited_at, 'editedBy', s.edited_by,\n",
-   "new": "               'editedAt', s.edited_at,\n",
-   "count": 1,
-   "row": "mog_hq_data: the store carries editedAt and editedBy"
-  },
-  {
-   "name": "the edit action is missing",
-   "file": "schema_v39.sql",
-   "old": "    elsif p_action = 'edit' then\n      v_out := mog.store_edit(v_name, p_row);\n",
-   "new": "",
-   "count": 1,
-   "row": "rename: the new name in the answer"
-  },
-  {
-   "name": "the edit rule is opened to the public key",
-   "file": "schema_v39.sql",
-   "old": "notify pgrst, 'reload schema';",
-   "new": "grant execute on function mog.store_edit(text, jsonb) to anon;\nnotify pgrst, 'reload schema';",
-   "count": 1,
-   "row": "anon: mog.store_edit is not open"
-  }
- ]
+  "smoke": "smoke_v39.sql",
+  "plants": [
+    {
+      "name": "a real store can be taken away",
+      "file": "schema_v39.sql",
+      "old": "  if not coalesce(s.is_test, false) then\n",
+      "new": "  if false then\n",
+      "count": 1,
+      "row": "refused: a real store"
+    },
+    {
+      "name": "a Happy Supply place held at the store is not checked",
+      "file": "schema_v39.sql",
+      "old": "from mog.wh_locations l where l.held_store = s.slug order by",
+      "new": "from mog.wh_locations l where false and l.held_store = s.slug order by",
+      "count": 1,
+      "row": "refused: a Happy Supply place is held at the store"
+    },
+    {
+      "name": "any confirm is taken",
+      "file": "schema_v39.sql",
+      "old": "  if lower(btrim(p_confirm)) is distinct from s.slug then\n",
+      "new": "  if false then\n",
+      "count": 1,
+      "row": "refused: a confirm that isn't the web address"
+    },
+    {
+      "name": "HQ's retire with no confirm is a preview",
+      "file": "schema_v39.sql",
+      "old": "mog.store_retire(v_name, p_row ->> 'slug', coalesce(p_row ->> 'confirm', ''));",
+      "new": "mog.store_retire(v_name, p_row ->> 'slug', p_row ->> 'confirm');",
+      "count": 1,
+      "row": "refused: a confirm that isn't the web address, or none"
+    },
+    {
+      "name": "the preview takes the store away",
+      "file": "schema_v39.sql",
+      "old": "  if p_confirm is null then\n    return jsonb_build_object(",
+      "new": "  if p_confirm is null then\n    p_confirm := s.slug;\n  end if;\n  if false then\n    return jsonb_build_object(",
+      "count": 1,
+      "row": "preview: the store, its rows and retired false"
+    },
+    {
+      "name": "the night alerts are left behind",
+      "file": "schema_v39.sql",
+      "old": "  delete from mog.night_alerts   where slug = s.slug;\n",
+      "new": "",
+      "count": 1,
+      "row": "every row naming it, in every table, are gone"
+    },
+    {
+      "name": "Store Reports' sign-in codes are left behind",
+      "file": "schema_v39.sql",
+      "old": "  delete from mog.sr_signins     where slug = s.slug;\n",
+      "new": "",
+      "count": 1,
+      "row": "every row naming it, in every table, are gone"
+    },
+    {
+      "name": "the weekly email's sends are left behind",
+      "file": "schema_v39.sql",
+      "old": "  delete from mog.unscanned_sent where slug = s.slug;\n",
+      "new": "",
+      "count": 1,
+      "row": "every row naming it, in every table, are gone"
+    },
+    {
+      "name": "no retired row is written",
+      "file": "schema_v39.sql",
+      "old": "  insert into mog.stores_retired (slug, location, concept, is_test, made_by, made_at, retired_at, retired_by, row_counts)\n  values (s.slug, s.location, s.concept, s.is_test, s.created_by, s.created_at, now(), p_by, v_rows)\n  on conflict (slug) do update\n    set location = excluded.location, concept = excluded.concept, is_test = excluded.is_test,\n        made_by = excluded.made_by, made_at = excluded.made_at, retired_at = excluded.retired_at,\n        retired_by = excluded.retired_by, row_counts = excluded.row_counts;\n",
+      "new": "",
+      "count": 1,
+      "row": "its retired row keeps"
+    },
+    {
+      "name": "the retired row forgets who made the store",
+      "file": "schema_v39.sql",
+      "old": "s.is_test, s.created_by, s.created_at, now(), p_by, v_rows)",
+      "new": "s.is_test, null, s.created_at, now(), p_by, v_rows)",
+      "count": 1,
+      "row": "its retired row keeps"
+    },
+    {
+      "name": "New store takes a retired address",
+      "file": "schema_v39.sql",
+      "old": "  if exists (select 1 from mog.stores_retired r where r.slug = v_slug) then\n",
+      "new": "  if false then\n",
+      "count": 1,
+      "row": "retired address: New store refuses it"
+    },
+    {
+      "name": "store_rows leaves out a table",
+      "file": "schema_v39.sql",
+      "old": "    'meUnits',     (select count(*) from mog.me_units x where x.slug = p_slug),\n",
+      "new": "",
+      "count": 1,
+      "row": "store_rows: one count for every table with a slug column"
+    }
+  ]
 }

@@ -223,7 +223,9 @@ const CONTROLS = [
 
 (async () => {
   try {
-    const template = SRC(T);
+    // LF, as CI's Linux checkout has it: grab()'s patterns end on '\n', which a
+    // Windows checkout (core.autocrlf) writes as '\r\n'.
+    const template = SRC(T).replace(/\r\n/g, '\n');
     const fails = await problems(template);
     if (fails.length) {
       console.log('FAIL  ' + fails.length + ' problem(s):');

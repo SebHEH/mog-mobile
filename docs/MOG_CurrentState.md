@@ -14,21 +14,27 @@ If this doc and `CLAUDE.md` conflict on a fact, `CLAUDE.md` wins for structure a
 
 - **Not recorded as done:** the Edge Function `close` redeploy (its `core.mjs` changed with v35, and v33 asked for one too), the re-run of [supabase/night_schedule.sql](../supabase/night_schedule.sql) that v33 needs for `mog.unscanned_test`, and v35's app at the other nine stores (`template/`; the canary `rprfo` has it since pull request #17 merged).
 
-- **Schema v39 is in the repo, not live yet: HQ → Stores → Edit store** (Donny, 2026-12-10; branch `donny/hq-edit-store`; first use: Lei'd Poke Tyson BOH (TEST), `leidtyson`). Each store's row in HQ → Stores gets **Edit**: its site (the place in its name), store code, delivery address and test tick, in one save (`mog_hq_stores` 'edit', `mog.store_edit`); the web address, concept, side, time zone and PINs stay (Donny's picks). Supabase takes it at once, the phones' catalog included; the store's page and the hub follow when Claude updates its `stores.json` entry ("Update <slug>", `mog-add-store`'s `validate.py update`). HQ only (`hq/`), no store app change. PGlite: smoke_v39 16/16, 13 planted defects caught; gate `hq_edit_store` (12 controls). The maintainer's steps, after v38's:
-  1. paste [supabase/schema_v39.sql](../supabase/schema_v39.sql) in the SQL Editor (nothing in it removes a row, so the connector can run it too);
-  2. paste [supabase/tests/smoke_v39.sql](../supabase/tests/smoke_v39.sql): every row PASS (it rolls itself back);
+- **Schema v40 is in the repo, not live yet: HQ → Stores → Edit store** (Donny, 2026-12-10; numbered v40 after main's v39, HQ deletes a test store, went live first; branch `donny/hq-edit-store`; first use: Lei'd Poke Tyson BOH (TEST), `leidtyson`). Each store's row in HQ → Stores gets **Edit**: its site (the place in its name), store code, delivery address and test tick, in one save (`mog_hq_stores` 'edit', `mog.store_edit`); the web address, concept, side, time zone and PINs stay (Donny's picks). Supabase takes it at once, the phones' catalog included; the store's page and the hub follow when Claude updates its `stores.json` entry ("Update <slug>", `mog-add-store`'s `validate.py update`). HQ only (`hq/`), no store app change. PGlite: smoke_v40 16/16, 13 planted defects caught; gate `hq_edit_store` (13 controls). The maintainer's steps (v39 is live):
+  1. paste [supabase/schema_v40.sql](../supabase/schema_v40.sql) in the SQL Editor (nothing in it removes a row, so the connector can run it too);
+  2. paste [supabase/tests/smoke_v40.sql](../supabase/tests/smoke_v40.sql): every row PASS (it rolls itself back);
   3. `bash supabase/tests/check_api.sh <project_url> <publishable_key>` ([supabase/tests/check_api.sh](../supabase/tests/check_api.sh));
   4. merge the pull request; then edit the store in HQ → Stores and tell Claude "Update <slug>" when the card asks.
 
-  Until step 1, a save answers "HQ can create a store, or set a PIN or the manager PIN": nothing changes.
+  Until step 1, a save says "Edit store needs schema v40 in Supabase": nothing changes.
 
-- **Schema v38 is in the repo, not live yet: Store Reports' sign-in** (Donny, 2026-12-09; branch `donny/sr-signin`; Logic Blueprint R15; the contract in [docs/MOG_ProjectNotes.md](MOG_ProjectNotes.md), Store Reports sign-in). Store Reports' server asks `mog_sr_signin_new` for a one-time code with its own key, its button opens `<slug>/#sr=<code>`, and the app trades the code (`mog_sr_signin`) for the store session a PIN gives, counting under the name Store Reports sent. PGlite: smoke_v38 24/24, 17 planted defects caught; gate `sr_signin` (26 controls). The app (v0.43.0, store cache v89) is in this change for the canary `rprfo` only; the other nine stores follow once it's checked there. The maintainer's steps, in order:
+- **Schema v38: Store Reports' sign-in; its tables and key are in the live database** (read 2026-12-10: `mog.sr_signins` and `mog.sr_signin` with one key row; `check_api.sh` 207/207 the same day; who ran it and its smoke not recorded) (Donny, 2026-12-09; branch `donny/sr-signin`; Logic Blueprint R15; the contract in [docs/MOG_ProjectNotes.md](MOG_ProjectNotes.md), Store Reports sign-in). Store Reports' server asks `mog_sr_signin_new` for a one-time code with its own key, its button opens `<slug>/#sr=<code>`, and the app trades the code (`mog_sr_signin`) for the store session a PIN gives, counting under the name Store Reports sent. PGlite: smoke_v38 24/24, 17 planted defects caught; gate `sr_signin` (26 controls). The app (v0.43.0, store cache v89) is in this change for the canary `rprfo` only; the other nine stores follow once it's checked there. The maintainer's steps, in order:
   1. paste [supabase/schema_v38.sql](../supabase/schema_v38.sql) in the SQL Editor (no `delete`, `truncate` or `drop` in it, so the connector can run it too);
   2. paste [supabase/tests/smoke_v38.sql](../supabase/tests/smoke_v38.sql): every row PASS (it rolls itself back, the key row included);
   3. `bash supabase/tests/check_api.sh <project_url> <publishable_key>` ([supabase/tests/check_api.sh](../supabase/tests/check_api.sh), both values from [apps-script/Sync.gs](../apps-script/Sync.gs));
   4. `select mog.sr_signin_new_key();` once, straight into Store Reports' editor tool `mogSetSignInKey()` in `Scripts/DataMog.gs`, never into a chat or the repo.
 
   Until step 1 both calls answer HTTP 404, and nothing at a store changes: no link carries a code yet.
+
+- **Schema v39 is live: HQ deletes a test store** (run 2026-12-10 through the connector on Sebastian's go; smoke_v39 19/19 PASS live; `check_api.sh` 207/207; Sebastian's picks: delete for good, the web address retired for good, any `is_test` store; Blueprint R15c; `mog-add-store`, "Removing a test store"). HQ → Stores → Test stores → **Delete** shows what the store holds, takes its web address typed, and removes the store and every row that names it in one transaction (24 tables); a real store is refused in the SQL, and so is a store a Happy Supply place is held at. `mog.stores_retired` keeps each deleted store's name, maker, remover and counts, and New store refuses its address. PGlite: smoke_v39 19/19, 12 planted defects caught; gate `hq_stores` (+5 controls); `validate.py gone <slug>`. The HQ page is live (HQ only, no store canary). Live test stores today: `leidtyson` (made in HQ 11-16) and `rprfotest` (Sheet era: 71 items, 2 Elpis orders; no folder, not in `stores.json`). The steps, in order:
+  1. ~~[supabase/schema_v39.sql](../supabase/schema_v39.sql)~~ done (the connector ran it, `delete` in its bodies and all);
+  2. ~~[supabase/tests/smoke_v39.sql](../supabase/tests/smoke_v39.sql)~~ done, 19/19;
+  3. ~~`check_api.sh`~~ done, 207/207;
+  4. HQ → Stores → Delete on `leidtyson` (and `rprfotest` if wanted), then tell Claude "Remove leidtyson": its `stores.json` entry and folder go.
 
 - **Phones** count straight into Supabase (`phone_direct` on all 10 stores).
 - **The catalog, order history, recipients and People** live in Supabase and are edited in the app on a computer (`editor_direct` on all 10).
@@ -240,7 +246,7 @@ No store has an Apps Script deploy target since Sheet retirement step 5 (2026-11
 
 ## Live stores (stores.json)
 
-11 entries, all with `"editor": "supabase"`: the 10 stores from Sheets and one test store made in HQ (`leidtyson`, no Sheet, not on the hub). The template isn't published. Hub: `https://sebheh.github.io/mog-mobile/`.
+12 entries, all with `"editor": "supabase"`: the 10 stores from Sheets, Lei’d Poke Tysons FOH (`leidtysonsf`, made in HQ, on the hub) and one test store made in HQ (`leidtyson`, no Sheet, not on the hub). The template isn't published. Hub: `https://sebheh.github.io/mog-mobile/`.
 
 | Slug | Concept | Location |
 |---|---|---|
@@ -254,6 +260,7 @@ No store has an Apps Script deploy target since Sheet retirement step 5 (2026-11
 | `tnytf` | Teas’n You | Tysons FOH |
 | `tnyr` | Teas’n You | Rockville BOH |
 | `tnyrf` | Teas’n You | Rockville FOH |
+| `leidtysonsf` | Lei’d Poke | Tysons FOH: made in HQ 2026-12-10, published 2026-12-10, on the hub |
 | `leidtyson` | Lei’d Poke | Tyson BOH (TEST): made in HQ 2026-11-16, published `fd8b786`, no `/exec` |
 
 ---
@@ -289,6 +296,7 @@ Most recent first. Keep about five; older rows move to the archive.
 
 | Date | Session | Outcome |
 |---|---|---|
+| 2026-12-10 | HQ deletes a test store | Walkthrough approved as recommended (delete for good; the address retired for good; any `is_test` store). Mapped live: 18 tables cascade from `mog.stores`, 4 name a store with no link, 2 (`me_units`, `sr_stores`) would block the delete, `wh_locations.held_store` would go null. Schema v39, not run on the live database: `mog.store_rows`, `mog.store_retire`, `mog.stores_retired`, `mog_hq_stores` `retirePreview` / `retire`, `mog.store_create` refusing a retired address. smoke_v39 19/19 in PGlite, 12 plants caught, probe lines. HQ → Stores: Delete on test-store rows, a preview, the address typed, a "Remove <slug>" card; gate `hq_stores` +5 controls, 56 gates. `mog-add-store` "Removing a test store", `validate.py gone`. Left: the maintainer's four steps (Pinned focus). |
 | 2026-12-09 | Store Reports' sign-in (Donny's session) | Store Reports gets a button that opens a store's Order Guide already signed in, by a one-time code. Schema v38, not run on the live database: `mog.sr_signin` (its own key, `mog.sr_signin_new_key`), `mog.sr_signins` (each code's hash, store, name, 60 seconds, when used), `mog_sr_signin_new` (Store Reports' server) and `mog_sr_signin` (the app: a store-PIN session plus `srName`; never touches the PIN lockout; `mog_login` not redefined). PGlite smoke_v38 24/24, 17 planted defects caught; probe lines in `check_api.sh`. App v0.43.0 / cache v89 at the canary rprfo: the code leaves the address first, a sign-in with no PIN kept in the tab for a reload, "Who's counting?" from Store Reports through `mog_people_join`, the PIN screen with a line in EN and ES when the link expired or the 12 hours end. Gate `sr_signin` (26 controls). Blueprint R15 amended. Left: the maintainer's four steps (Pinned focus), then Store Reports' side. |
 | 2026-12-08 (later) | All-stores order export timed out | Store Reports' `{p_cycles:3}` with no slug did not come back as `{ok, data}`: the export matches every location in one span (27.7s on about 29,000 lines and 4,500 invoices; a dummy key still returns `BAD_READ_KEY`). Schema v36 matches each location on its own cycles and keeps v35's `meDeleted`. Not run on the live database. smoke_v36. |
 | 2026-12-08 | A removed MarginEdge invoice | Schema v35, not run on the live database: `deleted_at`, `deleted_reason`, `deleted_source` and `missing_count` on `mog.me_invoices`; `mog_invoices_deleted` and `mog_invoices_sweep` (the intake key). A live invoice wins; a removed one is not scanned. Order History (computer and phone), the Sunday list and Store Reports each show it. App v0.42.0 / cache v88, canary rprfo. The close email labels the row once `close` is redeployed. Contract: `docs/MOG_ProjectNotes.md`, Invoices from MarginEdge. |

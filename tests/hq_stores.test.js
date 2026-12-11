@@ -25,6 +25,13 @@
 //     nothing
 //   - build.py: a store with no /exec address builds with an empty one and
 //     needs "editor": "supabase"; "test": true is built but left off the hub
+//   - Delete (schema v39): only a test store's row has it; before v39 runs
+//     it says so; a Happy Supply
+//     place held there is refused before anything is typed; the preview says
+//     what goes; the button waits for the web address; the store goes, the
+//     page says "Remove <slug>", and New store refuses the address after;
+//     the page's words and the fake's counts cover schema_v39.sql's
+//     mog.store_rows, and the fake's refusals are the SQL's, word for word
 // Each has a planted-defect control.
 //
 // Run bare: node tests/hq_stores.test.js
@@ -41,6 +48,11 @@ const { FakeSupabase } = require('./fake_supabase.js');
 const REPO = F.REPO;
 const SRC = fs.readFileSync(path.join(REPO, 'template/hq/stores.js'), 'utf8');
 const SQL = fs.readFileSync(path.join(REPO, 'supabase/schema_v26.sql'), 'utf8');
+const SQL39 = fs.readFileSync(path.join(REPO, 'supabase/schema_v39.sql'), 'utf8');
+const FAKE = fs.readFileSync(path.join(__dirname, 'fake_supabase.js'), 'utf8');
+// mog.store_rows' counts the page leaves unsaid (every store has them, or
+// they're part of another one).
+const UNSAID = ['catalog', 'cycle', 'presence', 'pickRows', 'unscannedTo'];
 const PY = process.env.PYTHON || 'python';
 const NOW = Date.parse('2026-11-16T15:00:00Z');
 const CONCEPTS = { 'roll-play': 'Roll Play', teasnyou: 'Teas’n You', an: 'ĂN', leid: 'Lei’d Poke' };
@@ -63,6 +75,16 @@ function sqlNames() {
   let m;
   const end = body.indexOf('$$;');
   while ((m = re.exec(body.slice(0, end)))) out[m[1]] = m[2].replace(/''/g, "'");
+  return out;
+}
+// mog.store_rows' keys, read out of schema_v39.sql.
+function sqlRowKeys() {
+  const body = SQL39.slice(SQL39.indexOf('create or replace function mog.store_rows('));
+  const out = [];
+  const re = /'([A-Za-z]+)',\s+\(select count\(\*\) from mog\.[a-z_]+ x where x\.slug = p_slug\)/g;
+  let m;
+  const end = body.indexOf('$$;');
+  while ((m = re.exec(body.slice(0, end)))) out.push(m[1]);
   return out;
 }
 function sqlReserved() {
@@ -135,6 +157,25 @@ async function checks(HQS, label) {
   for (const k of Object.keys(names)) if (HQS.NAMES[k] !== names[k]) fail('parity', k + ': "' + HQS.NAMES[k] + '" vs the SQL\'s "' + names[k] + '"');
   if (JSON.stringify(sqlReserved()) !== JSON.stringify(HQS.RESERVED)) fail('parity', 'reserved ' + HQS.RESERVED + ' vs ' + sqlReserved());
   if (!sqlReserved().length || Object.keys(names).length !== 4) fail('parity', 'could not read the SQL\'s rules');
+  const keys = sqlRowKeys();
+  const said = HQS.ROW_WORDS.map(w => w[0]);
+  if (keys.length !== 24) fail('parity', 'could not read mog.store_rows (' + keys.length + ' keys)');
+  if (JSON.stringify(keys.filter(k => UNSAID.indexOf(k) < 0).sort()) !== JSON.stringify(said.slice().sort())) fail('parity', 'the page says ' + said + ', the SQL counts ' + keys);
+  {
+    const sb = new FakeSupabase(NOW);
+    sb.provision('zzrows');
+    if (JSON.stringify(Object.keys(sb.storeRows('zzrows')).sort()) !== JSON.stringify(keys.slice().sort())) fail('parity', 'the fake counts ' + Object.keys(sb.storeRows('zzrows')));
+  }
+  for (const m of ['is a real store: only a test store can be deleted', ': move it to another store first',
+                   'belonged to a deleted store: pick another (phones may still hold its counts)', 'there\'\'s no store ']) {
+    const fk = m.replace(/''/g, "\\'");
+    if (SQL39.indexOf(m) < 0 || FAKE.indexOf(fk) < 0) fail('parity', 'the refusal "' + m + '" is not in both the SQL and the fake');
+  }
+  {
+    const sm = HQS.rowsSummary({ items: 2, vendors: 1, counts: 0, people: 1, whOrders: 3, catalog: 1, cycle: 1 });
+    if (JSON.stringify(sm) !== JSON.stringify(['2 items', '1 vendor', '1 person', '3 Happy Supply orders'])) fail('parity', 'the summary: ' + JSON.stringify(sm));
+    if (!HQS.confirmOk(' RPHQTEST ', 'rphqtest') || HQS.confirmOk('rphq', 'rphqtest') || HQS.confirmOk('', '')) fail('delete', 'the typed address');
+  }
 
   // ---- The form's suggestions and name ----
   const sites = ['Ballston', 'HQ Test', 'Union Market 2', 'St. Elmo\'s', 'A very long site name here', 'Ño Sé'];
@@ -240,6 +281,41 @@ async function checks(HQS, label) {
     sb.handle('mog_sync_set_pins', { p_slug: 'rpr', p_key: sb.stores.get('rpr').key, p_pin: '3333', p_master_pin: '' });
     if (sb.stores.get('rpr').pins.master !== '864209') fail('manager', 'a Sheet\'s push cleared the one manager PIN');
 
+    // ---- Delete a test store ----
+    const del = () => P.els['v-stores'].innerHTML;
+    if (!/data-st-del="rphqtest"/.test(del()) || /data-st-del="tnyballf"/.test(del()) || /data-st-del="rpr"/.test(del())) fail('delete', 'Delete on the wrong rows');
+    const ht = sb.stores.get('rphqtest');
+    ht.tables.items.push({ id: 'i1', name: 'Rice' }); ht.tables.vendors.push({ name: 'Sysco' });
+    ht.counts.set('2026-11-16', new Map([['Sysco|i1', 3]]));
+    const W = sb.whState();
+    W.locations.push({ id: 991, name: 'HQ Shelf', heldBy: 'Ana', heldStore: 'rphqtest', active: true, ord: 0 });
+    await P.click({ 'data-st-del': 'rphqtest' });
+    if (!/Happy Supply place HQ Shelf is held at/.test(del()) || /st-del-confirm/.test(del()) || !sb.stores.has('rphqtest')) fail('delete', 'a held place: ' + del().slice(0, 200));
+    W.locations.pop();
+    await P.click({ 'data-st-del': 'rphqtest' });   // closes
+    await P.click({ 'data-st-del': 'rphqtest' });   // opens again
+    if (!/Delete Roll Play HQ Test BOH \(TEST\) for good/.test(del()) || !/1 item, 1 vendor, 1 count/.test(del())
+        || !/id="st-del-go"[^>]*disabled/.test(del())) fail('delete', 'the preview: ' + (P.ST.K.delPreview && JSON.stringify(P.ST.K.delPreview.rows)));
+    const box = P.$('st-del-confirm');
+    const typeDel = v => { box.value = v; box.hasAttribute = a => a === 'data-st-del-typed'; box.getAttribute = () => null; P.ST.input(box); };
+    typeDel('rphq');
+    await P.click({ 'data-st-del-go': '1' });
+    if (!sb.stores.has('rphqtest') || P.els['st-del-go'].disabled !== true) fail('delete', 'gone with the address half typed');
+    typeDel('rphqtest');
+    if (P.els['st-del-go'].disabled !== false) fail('delete', 'the button stays closed with the address typed');
+    await P.click({ 'data-st-del-go': '1' });
+    const ret = sb.hq.retired && sb.hq.retired.get('rphqtest');
+    if (sb.stores.has('rphqtest') || !ret || ret.retiredBy !== 'Sebastian' || !/is deleted/.test(del()) || !/Remove rphqtest/.test(del())
+        || /Test stores/.test(del())) fail('delete', 'after: ' + JSON.stringify(ret) + ' ' + del().slice(0, 160));
+    const real = sb.handle('mog_hq_stores', { p_token: tok, p_action: 'retire', p_row: { slug: 'tnyballf', confirm: 'tnyballf' } });
+    if (real.ok || !/is a real store/.test(real.error) || !sb.stores.has('tnyballf')) fail('delete', 'a real store: ' + JSON.stringify(real));
+    P.go('newstore');
+    P.type('site', 'HQ Test'); P.type('pin', '5151'); P.type('pin2', '5151');
+    P.ST.change({ id: 'ns-test', checked: true });
+    await P.click({ 'data-st-create': '1' });
+    if (sb.stores.has('rphqtest') || !/belonged to a deleted store/.test(P.els['st-ns-status'].textContent)) fail('delete', 'New store took the retired address: ' + P.els['st-ns-status'].textContent);
+    P.go('stores');
+
     // ---- A sign-in that ran out ----
     sb.hq.sessions.clear();
     P.go('newstore');
@@ -254,6 +330,19 @@ async function checks(HQS, label) {
     const P = page(HQS, sb, tok, { preV26: true });
     await P.load();
     if (!/needs schema v26/.test(P.els['v-stores'].innerHTML) || /New store<\/button>/.test(P.els['v-stores'].innerHTML)) fail('pre-v26', 'offers a page the server lacks');
+  }
+  // ---- Before v39: Delete says what it needs ----
+  {
+    const { sb, tok } = world();
+    sb.stores.get('tnyt').isTest = true;
+    const v26 = sb.hqStores;
+    sb.hqStores = function (by, p) {
+      return /^retire/.test(p.p_action) ? { ok: false, error: 'REJECTED: HQ can create a store, or set a PIN or the manager PIN' } : v26.call(this, by, p);
+    };
+    const P = page(HQS, sb, tok);
+    await P.load();
+    await P.click({ 'data-st-del': 'tnyt' });
+    if (!/Delete needs schema v39/.test(P.els['v-stores'].innerHTML) || /st-del-confirm/.test(P.els['v-stores'].innerHTML)) fail('pre-v39', 'Delete before v39: ' + JSON.stringify(P.ST.K.msg.del));
   }
   // A warehouse-only person (the fake as the SQL).
   {
@@ -329,6 +418,17 @@ const PLANTS = [
     old: "const ready = () => !!data() && Object.prototype.hasOwnProperty.call(data(), 'managerPin');", neu: 'const ready = () => !!data();' },
   { name: 'a sign-in that ran out stays on the page', where: 'page', bites: 'create',
     old: "if (!r.ok && r.error === 'SESSION_EXPIRED') { hq.signedOut('Your sign-in ran out. Sign in again.'); return null; }", neu: '' },
+  { name: 'a real store gets a Delete button', where: 'page', bites: 'delete',
+    old: "const del = !st.isTest ? '' :", neu: "const del = false ? '' :" },
+  { name: 'Delete opens before the web address is typed', where: 'page', bites: 'delete',
+    old: "const confirmOk = (typed, slug) => !!slug && String(typed == null ? '' : typed).trim().toLowerCase() === slug;",
+    neu: 'const confirmOk = (typed, slug) => !!slug;' },
+  { name: 'the deleted card leaves out "Remove <slug>"', where: 'page', bites: 'delete',
+    old: '<b>"Remove \' + esc(d.slug)', neu: '<b>"Take \' + esc(d.slug)' },
+  { name: 'Delete before v39 shows the old server\'s refusal', where: 'page', bites: 'pre-v39',
+    old: "K.msg.del = { text: 'Delete needs schema v39 in Supabase. Until it runs, a test store can\\'t be deleted here.', bad: true };", neu: '' },
+  { name: 'the preview leaves out the counts', where: 'page', bites: 'parity',
+    old: "['counts', 'count'],", neu: '' },
   { name: 'the hub lists a test store', where: 'build', bites: 'build',
     py: code => code.replace('import build', 'import build\n_inj = build.inject_hub_registry\ndef _all(stores, d):\n    return _inj([dict(e, test=False) if e.get("test") else e for e in stores], d)\nbuild.inject_hub_registry = _all') },
   { name: 'build.py takes a store with neither /exec nor the app editor', where: 'build', bites: 'build',
@@ -345,7 +445,7 @@ const PLANTS = [
     for (const k of keys) for (const m of fails[k].slice(0, 4)) console.log('      [' + k + '] ' + m);
   };
   const clean = await checks(loadModule(SRC), 'clean');
-  report('page and fake: parity with schema_v26.sql, the form, Create, Change PIN, the manager PIN, before v26', clean);
+  report('page and fake: parity with schema_v26.sql and v39, the form, Create, Change PIN, the manager PIN, Delete, before v26', clean);
   report('build.py: no /exec address, a test store off the hub', buildChecks(null));
   for (const p of PLANTS) {
     let fails;

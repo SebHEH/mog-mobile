@@ -319,6 +319,18 @@ naive rebuild silently loses.*
   put on the web (the store list and a build), and its items come from a concept library or its own
   Overview checklist. *(Confirmed: `mog_hq_stores('create')`, `mog.store_create`, `build.py` taking
   a store with no `/exec`, skill `mog-add-store`; owner-confirmed 2026-11-15.)*
+- **R15c. A test store can be deleted in HQ, for good; a real store can't** (since 2026-12-10, schema
+  v39). HQ → Stores → a test store's Delete first shows what the store holds, then takes its web
+  address typed to confirm, and removes the store and every record that names it at once: its
+  items, vendors, counts, order log, night log, recipients, People, changes, Happy Supply orders,
+  sign-ins and its links to MarginEdge and Store Reports. The warehouse's stock and move history,
+  MarginEdge's invoices, LTOs and libraries stay. A Happy Supply place held at the store must move
+  first. Its web address is retired for good: no new store may use it, since phones keep a store's
+  unsent counts under its address. A record of who made it, who deleted it and what went is kept.
+  It is then taken off the web (its store list entry and folder). Undo is a restore from the
+  nightly backup, by hand. *(Confirmed: `mog_hq_stores('retirePreview' / 'retire')`,
+  `mog.store_retire`, `mog.stores_retired`, smoke_v39 in PGlite; owner-confirmed 2026-12-10: delete
+  for good, the address retired for good, any test store.)*
 - **R16. Every store is strictly isolated**: one store's app only ever sees its own items, vendors,
   orders, and recipients. A user has no need to see another store's ordering, and it keeps the app
   simple. *(Confirmed: per-store Sheet + per-store deployment; owner-confirmed why.)*

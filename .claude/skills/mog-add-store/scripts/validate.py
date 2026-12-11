@@ -10,6 +10,7 @@ Usage (from the repo root):
     python .claude/skills/mog-add-store/scripts/validate.py entry '<the store's row as JSON>'
     python .claude/skills/mog-add-store/scripts/validate.py update '<the store's row as JSON>'
     python .claude/skills/mog-add-store/scripts/validate.py wired <slug> [--published]
+    python .claude/skills/mog-add-store/scripts/validate.py gone <slug>
 
   slug      a web address not used in stores.json and not a repo file or
             folder, in Supabase's shape (2-20 lowercase letters or digits).
@@ -25,7 +26,7 @@ Usage (from the repo root):
             stores.json spelling, the location without the concept and
             "(TEST)", "editor": "supabase", "ns": "s_<slug>", no
             deployment field, and "test": true for a test store.
-  update    after HQ's Edit store (schema v39): a published store's entry
+  update    after HQ's Edit store (schema v40): a published store's entry
             with its row's name (without the concept and "(TEST)"),
             delivery address and test tick; its slug, ns and other keys kept.
             Says whether the hub's list changes (bump the root sw.js).
@@ -33,6 +34,10 @@ Usage (from the repo root):
             known concept, "<Site> BOH|FOH", the app editor, its folder and
             editor built, and the hub listing it (a test store: not listed).
             --published makes the stores.json and build parts required.
+  gone      a test store deleted in HQ (schema v39) is off the web: no
+            stores.json entry, no <slug>/ folder, not in the hub's registry,
+            and no gate, build or skill script still naming its folder
+            (docs and handoffs may: they are history).
 
 Exit 0 + "OK" when everything checks out; exit 1 + one line per problem;
 exit 2 on bad usage. Pure stdlib, Python 3. MOG_REPO overrides the repo root
@@ -201,7 +206,7 @@ def check_entry(text):
 
 
 def check_update(text):
-    """After HQ's Edit store (schema v39): a published store's stores.json entry
+    """After HQ's Edit store (schema v40): a published store's stores.json entry
     with the name, delivery address and test tick of its mog.stores row. Its
     slug, ns and every other key stay as they are (CLAUDE.md invariant 8)."""
     problems, notes = [], []
@@ -292,6 +297,34 @@ def check_wired(slug, published):
     return problems, notes
 
 
+# Where a store's folder may be named in code (not docs: they are history).
+CODE_GLOBS = [('tests', '.js'), ('tests', '.mjs'), ('.claude/skills', '.py'), ('.', '.py')]
+
+
+def check_gone(slug):
+    problems, notes = [], []
+    if any(s.get('slug') == slug for s in stores_list()):
+        problems.append('stores.json still has "' + slug + '": take its entry out')
+    if os.path.exists(os.path.join(ROOT, slug)):
+        problems.append('the folder ' + slug + '/ is still there: git rm -r ' + slug)
+    reg = re.search(r'^.*// __STORE_REGISTRY__ build-injected.*$', read(HUB_FILE), re.M)
+    if reg and ('"slug": "' + slug + '"') in reg.group(0):
+        problems.append('index.html: the hub still lists "' + slug + '" (run python build.py)')
+    want = re.compile(r'[\'"]' + re.escape(slug) + r'/')   # a path in a string, like '<slug>/sw.js'
+    for top, ext in CODE_GLOBS:
+        base = os.path.join(ROOT, top)
+        walk = [(base, [], os.listdir(base))] if top == '.' else os.walk(base)
+        for d, _, files in walk:
+            if 'node_modules' in d:
+                continue
+            for f in files:
+                path = os.path.join(d, f)
+                if f.endswith(ext) and os.path.isfile(path) and want.search(read(path)):
+                    problems.append(os.path.relpath(path, ROOT).replace(os.sep, '/') + ' still names ' + slug + '/')
+    notes.append('NOTE: the address stays retired in Supabase (mog.stores_retired): never reuse it')
+    return problems, notes
+
+
 def main(argv):
     try:
         sys.stdout.reconfigure(encoding='utf-8')
@@ -300,13 +333,13 @@ def main(argv):
     args = argv[1:]
     published = '--published' in args
     args = [a for a in args if a != '--published']
-    checks = {'slug': check_slug, 'concept': check_concept, 'entry': check_entry, 'update': check_update}
+    checks = {'slug': check_slug, 'concept': check_concept, 'entry': check_entry, 'update': check_update, 'gone': check_gone}
     if len(args) == 2 and args[0] in checks:
         problems, notes = checks[args[0]](args[1].strip())
     elif len(args) == 2 and args[0] == 'wired':
         problems, notes = check_wired(args[1].strip(), published)
     else:
-        print('usage: validate.py {slug|concept|entry|update} <value>')
+        print('usage: validate.py {slug|concept|entry|update|gone} <value>')
         print('       validate.py wired <slug> [--published]')
         return 2
 

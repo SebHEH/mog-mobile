@@ -1,9 +1,9 @@
 'use strict';
-// GATE: HQ → Stores → Edit store (template/hq/stores.js; schema v39). The
-// page's real code against the fake Supabase (fake_supabase.js mirrors v39;
-// the SQL itself is pinned in Postgres by supabase/tests/smoke_v39.sql), with
+// GATE: HQ → Stores → Edit store (template/hq/stores.js; schema v40). The
+// page's real code against the fake Supabase (fake_supabase.js mirrors v40;
+// the SQL itself is pinned in Postgres by supabase/tests/smoke_v40.sql), with
 // the page's boxes as plain objects. Checks:
-//   - parity: every refusal the fake gives is one schema_v39.sql's
+//   - parity: every refusal the fake gives is one schema_v40.sql's
 //     mog.store_edit raises, word for word
 //   - the form starts as the store is: for every store its site comes back
 //     out of its name, the name shown is its name, nothing counts as changed
@@ -28,7 +28,7 @@ const F = require('./fake_apps_script.js');
 const REPO = F.REPO;
 const SRC = fs.readFileSync(path.join(REPO, 'template/hq/stores.js'), 'utf8');
 const FAKE_SRC = fs.readFileSync(path.join(REPO, 'tests/fake_supabase.js'), 'utf8');
-const SQL = fs.readFileSync(path.join(REPO, 'supabase/schema_v39.sql'), 'utf8');
+const SQL = fs.readFileSync(path.join(REPO, 'supabase/schema_v40.sql'), 'utf8');
 const NOW = Date.parse('2026-12-10T15:00:00Z');
 const CONCEPTS = { 'roll-play': 'Roll Play', teasnyou: 'Teas’n You', an: 'ĂN', leid: 'Lei’d Poke' };
 const LEID_ADDRESS = '8032 Leesburg Pike Ste D, Vienna, VA 22182';
@@ -191,6 +191,19 @@ async function checks(HQS, Fk) {
   if (P.els['st-es-status'].textContent !== 'There\'s already a store called Lei\'d Poke Ballston BOH (TEST).' || P.S.view !== 'editstore'
       || sb.stores.get('leidtyson').profile.location !== 'Lei\'d Poke Tyson BOH (TEST)') fail('refuse', 'a taken name: ' + P.els['st-es-status'].textContent);
 
+  // Before schema v40 the server knows no edit action: v39's refusal (v26's
+  // too) becomes "needs schema v40", and nothing is written.
+  for (const old of ['REJECTED: HQ can create a store, set a PIN or the manager PIN, or delete a test store',
+                     'REJECTED: HQ can create a store, or set a PIN or the manager PIN']) {
+    const real = sb.handle;
+    sb.handle = function (fn, q) { return fn === 'mog_hq_stores' && q.p_action === 'edit' ? { ok: false, error: old } : real.apply(this, arguments); };
+    P.type('site', 'Tysons');
+    await P.click({ 'data-st-edit-save': '1' });
+    sb.handle = real;
+    if (P.els['st-es-status'].textContent !== 'Edit store needs schema v40 in Supabase. Until it runs, a store can\'t be edited here.' || P.S.view !== 'editstore'
+        || sb.stores.get('leidtyson').profile.location !== 'Lei\'d Poke Tyson BOH (TEST)') fail('refuse', 'before v40: ' + P.els['st-es-status'].textContent);
+  }
+
   // The save: a new site and live.
   P.type('site', 'Tysons');
   P.ST.change({ id: 'es-test', checked: false });
@@ -241,7 +254,9 @@ const PLANTS = [
   { name: 'the card leaves out "Update <slug>"', where: 'page', bites: 'save',
     old: 'const web = e.web', neu: 'const web = false' },
   { name: 'a refusal is wiped off the screen', where: 'page', bites: 'refuse',
-    old: 'if (!d) { const m = K.msg.es; editDerived(); if (m) say(\'es\', m.text, m.bad); return; }', neu: 'if (!d) { editDerived(); return; }' },
+    old: 'editDerived(); if (m) say(\'es\', m.text, m.bad); return;', neu: 'editDerived(); return;' },
+  { name: 'before v40 the raw refusal shows', where: 'page', bites: 'refuse',
+    old: "if (m && /HQ can create a store,/.test(m.text))", neu: "if (false)" },
   { name: 'the row doesn\'t say who edited', where: 'page', bites: 'save',
     old: "const edited = st.editedBy ? ' · edited ' + when(st.editedAt) + ' by ' + st.editedBy : '';", neu: "const edited = '';" },
   { name: 'the fake keeps the old name', where: 'fake', bites: 'save',
@@ -264,7 +279,7 @@ const PLANTS = [
     console.log('FAIL  ' + label);
     for (const k of keys) for (const m of fails[k].slice(0, 4)) console.log('      [' + k + '] ' + m);
   };
-  report('Edit store: parity with schema_v39.sql, the form, Save changes, a save and what the page says, refusals',
+  report('Edit store: parity with schema_v40.sql, the form, Save changes, a save and what the page says, refusals',
          await checks(loadModule(SRC), loadFake(FAKE_SRC)));
   for (const p of PLANTS) {
     const text = p.where === 'page' ? SRC : FAKE_SRC;

@@ -1,7 +1,7 @@
 ---
 name: mog-add-store
 disable-model-invocation: true
-description: Runbook for opening a new MOG store, current from schema v26 (Sheet retirement step 4, 2026-11-15) - four steps, no Sheet, no Apps Script, no clasp. Sebastian makes the store in HQ → Stores → New store (one save in Supabase) → Claude publishes it (reads its row, validate.py entry prints the stores.json entry, build.py, push, wait_live) → its items from a library or the app's Overview checklist → a smoke test and the next morning's close. Trigger when Sebastian asks to "add a new store", "open a new location", "publish <slug>", "set up a new store", "onboard a city or concept", or any close variant; and for "update <slug>" after HQ's Edit store (schema v39: validate.py update puts the new name, address and test tick in stores.json). A test store follows the same steps ("Test store" ticked: built, never on the hub). Skip for a store's PIN (HQ → Stores → Change PIN), the manager PIN (HQ → Stores → Manager PIN), a new concept (a code change: walk it through first), and removing a store (not covered).
+description: Runbook for opening a new MOG store, current from schema v26 (Sheet retirement step 4, 2026-11-15) - four steps, no Sheet, no Apps Script, no clasp. Sebastian makes the store in HQ → Stores → New store (one save in Supabase) → Claude publishes it (reads its row, validate.py entry prints the stores.json entry, build.py, push, wait_live) → its items from a library or the app's Overview checklist → a smoke test and the next morning's close. Trigger when Sebastian asks to "add a new store", "open a new location", "publish <slug>", "set up a new store", "onboard a city or concept", or any close variant; and for "update <slug>" after HQ's Edit store (schema v40: validate.py update puts the new name, address and test tick in stores.json). A test store follows the same steps ("Test store" ticked: built, never on the hub). Also takes a deleted test store off the web: "Remove <slug>" after HQ → Stores → Delete (schema v39). Skip for a store's PIN (HQ → Stores → Change PIN), the manager PIN (HQ → Stores → Manager PIN), a new concept (a code change: walk it through first), and removing a real store (not covered).
 ---
 
 # mog-add-store
@@ -21,7 +21,7 @@ offers nothing.
 script instead of by eye:
 
 ```
-python .claude/skills/mog-add-store/scripts/validate.py {slug|concept|entry|update|wired} <value>
+python .claude/skills/mog-add-store/scripts/validate.py {slug|concept|entry|update|wired|gone} <value>
 ```
 
 `OK` (exit 0) means go on; `INVALID` (exit 1) prints why.
@@ -103,8 +103,9 @@ Then **Settings → Recipients** for more recap recipients, and **Settings → P
 **The next morning (Claude, read-only):** a `close` row for the store in `mog.night_log` just after
 midnight its time; if anything was ordered, a `recap` row and the email at its recipients.
 
-## After HQ's Edit store: "Update <slug>" (schema v39)
+## After HQ's Edit store: "Update <slug>" (schema v40)
 
+**Needs schema v40 live** (`mog.store_edit`); before it, a save says Edit store needs schema v40.
 HQ → Stores → **Edit** changes a store's site (its name), store code, delivery address and test tick
 in Supabase, at once for HQ, Manage, the recap and the phones' catalog. Its page and the hub read
 `stores.json`, so when HQ's card says *Tell Claude "Update <slug>"* (a new name, address or test
@@ -133,6 +134,60 @@ tick; a code alone needs nothing):
   concept string (`validate.py concept` warns).
 - **Sign-in says offline or the setup is wrong when Supabase is down:** no store has an `/exec` to
   fall back to; it signs in once Supabase answers again.
+
+## Removing a test store (schema v39)
+
+Decided with Sebastian, 2026-12-10: only a test store (`mog.stores.is_test`) can be deleted, for
+good, and its web address is retired for good. A real store has no Delete, in HQ or in the SQL.
+**Needs schema v39 live** (`mog.store_retire`); before it, Delete answers "HQ can create a store,
+set a PIN...". Undo means restoring that store's rows by hand from the nightly off-site backup
+(`SebHEH/mog-backup`); a test store made and deleted the same day is in no backup.
+
+### Step 1 (Sebastian, HQ): Delete
+
+`https://sebheh.github.io/mog-mobile/hq/` → **Stores** → **Test stores** → the store's **Delete**:
+
+1. The panel reads what the store holds (items, vendors, counts, order lines, night-log rows,
+   recipients, Happy Supply orders...). A Happy Supply place held at the store is refused here:
+   move it to another store first (HQ → Happy Supply → Places).
+2. Type the store's web address (`leidtyson`), then **Delete store**.
+
+The store's row and every row that names it go in one transaction (the 18 tables that cascade
+from `mog.stores`, plus `night_alerts`, `unscanned_runs`, `unscanned_sent`, `sr_signins`,
+`me_units` and `sr_stores`); `mog.stores_retired` keeps its name, who made it, who deleted it and
+the counts. Every phone signed in there is signed out. The warehouse's stock and move history,
+MarginEdge's invoices, LTOs and libraries are not touched. The page then says
+"Tell Claude **Remove \<slug\>**".
+
+### Step 2 (Claude): take it off the web
+
+1. **Check it's gone** (Supabase connector, read-only):
+
+   ```sql
+   select (select count(*) from mog.stores where slug = '<slug>') as still_there,
+          (select to_jsonb(r) from mog.stores_retired r where r.slug = '<slug>') as retired;
+   ```
+
+   Expect `still_there` 0 and a `retired` row. A store still there: stop, it wasn't deleted.
+2. **Its entry and folder:** take its object out of `stores.json`, then `git rm -r <slug>`.
+3. **Build and check:**
+
+   ```
+   python build.py
+   python .claude/skills/mog-add-store/scripts/validate.py gone <slug>
+   node tests/run_all.js
+   ```
+
+   `gone` says `OK` (no entry, no folder, not on the hub, no gate or script naming `<slug>/`). A
+   test store was never on the hub: no hub cache bump. If `build.py` rewrote store folders held at
+   the canary (`git status`), put them back with `git checkout -- <folders>` before committing.
+4. **Commit and push** (no question). GitHub Pages serves 404 at `/<slug>/` within about a minute.
+
+### The address stays retired
+
+`mog.store_create` refuses a deleted store's web address for good: phones keep a store's drafts
+and unsent counts under `s_<slug>`, and old home-screen icons point there, so a new store at the
+same address would pick up the deleted one's leftovers. Invariant 8 holds for test stores too.
 
 ## A new concept
 
@@ -167,5 +222,6 @@ Not this runbook: it's a code change, walked through first. The same name, spell
 
 - **A store's PIN:** HQ → Stores → Change PIN (every phone there is signed out).
 - **The manager PIN:** HQ → Stores → Manager PIN, for every store at once.
-- **Removing a store:** not covered. A store has Supabase rows (`mog.stores` and everything under
-  it) and its folder; ask Sebastian before writing that procedure.
+- **Removing a real store:** not covered, and refused by the SQL (`mog.store_retire` takes only a
+  test store). A real store has a history people read (order log, invoices, Store Reports); ask
+  Sebastian before writing that procedure. A test store: "Removing a test store" above.
