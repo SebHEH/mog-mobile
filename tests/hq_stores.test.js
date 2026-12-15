@@ -411,7 +411,7 @@ const PLANTS = [
   { name: 'Create opens with the two PINs differing', where: 'page', bites: 'form',
     old: "if (f.pin !== f.pin2) return 'The two store PINs differ.';", neu: '' },
   { name: 'Create drops the test tick', where: 'page', bites: 'create',
-    old: 'isTest: !!f.isTest };', neu: 'isTest: false };' },
+    old: 'gmEmail: String(f.gmEmail || \'\').trim(), isTest: !!f.isTest };', neu: 'gmEmail: String(f.gmEmail || \'\').trim(), isTest: false };' },
   { name: 'Change PIN saves with the boxes differing', where: 'page', bites: 'pin',
     old: "if (a !== b) { say('pin', 'The two PINs differ.', true); return; }", neu: '' },
   { name: 'the page offers New store before v26', where: 'page', bites: 'pre-v26',

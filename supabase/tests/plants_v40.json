@@ -1,0 +1,109 @@
+{
+  "smoke": "smoke_v40.sql",
+  "plants": [
+    {
+      "name": "the edit keeps the old name",
+      "file": "schema_v40.sql",
+      "old": "       set location = v_loc,",
+      "new": "       set location = v_st.location,",
+      "count": 1,
+      "row": "rename: the row and the phones' catalog carry it"
+    },
+    {
+      "name": "the phones' catalog isn't refreshed",
+      "file": "schema_v40.sql",
+      "old": "    perform mog.editor_publish(v_slug);\n",
+      "new": "",
+      "count": 1,
+      "row": "rename: the row and the phones' catalog carry it"
+    },
+    {
+      "name": "who edited isn't recorded",
+      "file": "schema_v40.sql",
+      "old": "edited_at = now(), edited_by = p_by",
+      "new": "edited_at = now(), edited_by = null",
+      "count": 1,
+      "row": "rename: the row and the phones' catalog carry it"
+    },
+    {
+      "name": "the test tick is ignored",
+      "file": "schema_v40.sql",
+      "old": "  v_test := case when p_row ? 'isTest' then coalesce((p_row ->> 'isTest')::boolean, v_st.is_test) else v_st.is_test end;",
+      "new": "  v_test := v_st.is_test;",
+      "count": 1,
+      "row": "live: the test tick off drops"
+    },
+    {
+      "name": "a test tick left out makes the store live",
+      "file": "schema_v40.sql",
+      "old": "coalesce((p_row ->> 'isTest')::boolean, v_st.is_test) else v_st.is_test end;",
+      "new": "coalesce((p_row ->> 'isTest')::boolean, v_st.is_test) else false end;",
+      "count": 1,
+      "row": "a key left out keeps what the store has"
+    },
+    {
+      "name": "an address left out is cleared",
+      "file": "schema_v40.sql",
+      "old": "nullif(btrim(coalesce(p_row ->> 'address', '')), '') else v_st.address end;",
+      "new": "nullif(btrim(coalesce(p_row ->> 'address', '')), '') else null end;",
+      "count": 1,
+      "row": "a key left out keeps what the store has"
+    },
+    {
+      "name": "a name another store has is taken",
+      "file": "schema_v40.sql",
+      "old": "  if exists (select 1 from mog.stores s where s.slug <> v_slug and lower(s.location) = lower(v_loc)) then",
+      "new": "  if false then",
+      "count": 1,
+      "row": "refused: a name another store has"
+    },
+    {
+      "name": "BOH in the site is taken",
+      "file": "schema_v40.sql",
+      "old": "  if v_site ~* '\\m(BOH|FOH)\\M' then",
+      "new": "  if false then",
+      "count": 1,
+      "row": "refused: site (short, BOH in it"
+    },
+    {
+      "name": "a save that changes nothing writes anyway",
+      "file": "schema_v40.sql",
+      "old": "  if cardinality(v_changed) > 0 then\n",
+      "new": "  if true then\n",
+      "count": 1,
+      "row": "a save that changes nothing writes nothing"
+    },
+    {
+      "name": "the code isn't put in capitals",
+      "file": "schema_v40.sql",
+      "old": "  v_abbr    text := upper(btrim(coalesce(p_row ->> 'abbr', '')));",
+      "new": "  v_abbr    text := btrim(coalesce(p_row ->> 'abbr', ''));",
+      "count": 1,
+      "row": "code and address: the code in capitals"
+    },
+    {
+      "name": "HQ's read leaves out who edited",
+      "file": "schema_v40.sql",
+      "old": "               'editedAt', s.edited_at, 'editedBy', s.edited_by,\n",
+      "new": "               'editedAt', s.edited_at,\n",
+      "count": 1,
+      "row": "mog_hq_data: the store carries editedAt and editedBy"
+    },
+    {
+      "name": "the edit action is missing",
+      "file": "schema_v40.sql",
+      "old": "    elsif p_action = 'edit' then\n      v_out := mog.store_edit(v_name, p_row);\n",
+      "new": "",
+      "count": 1,
+      "row": "rename: the new name in the answer"
+    },
+    {
+      "name": "the edit rule is opened to the public key",
+      "file": "schema_v40.sql",
+      "old": "notify pgrst, 'reload schema';",
+      "new": "grant execute on function mog.store_edit(text, jsonb) to anon;\nnotify pgrst, 'reload schema';",
+      "count": 1,
+      "row": "anon: mog.store_edit is not open"
+    }
+  ]
+}

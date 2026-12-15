@@ -8,6 +8,7 @@ Usage (from the repo root):
     python .claude/skills/mog-add-store/scripts/validate.py slug <slug>
     python .claude/skills/mog-add-store/scripts/validate.py concept "<Concept>"
     python .claude/skills/mog-add-store/scripts/validate.py entry '<the store's row as JSON>'
+    python .claude/skills/mog-add-store/scripts/validate.py update '<the store's row as JSON>'
     python .claude/skills/mog-add-store/scripts/validate.py wired <slug> [--published]
     python .claude/skills/mog-add-store/scripts/validate.py gone <slug>
 
@@ -25,6 +26,10 @@ Usage (from the repo root):
             stores.json spelling, the location without the concept and
             "(TEST)", "editor": "supabase", "ns": "s_<slug>", no
             deployment field, and "test": true for a test store.
+  update    after HQ's Edit store (schema v40): a published store's entry
+            with its row's name (without the concept and "(TEST)"),
+            delivery address and test tick; its slug, ns and other keys kept.
+            Says whether the hub's list changes (bump the root sw.js).
   wired     the store's stores.json entry and its built pages agree: a
             known concept, "<Site> BOH|FOH", the app editor, its folder and
             editor built, and the hub listing it (a test store: not listed).
@@ -200,6 +205,61 @@ def check_entry(text):
     return problems, notes
 
 
+def check_update(text):
+    """After HQ's Edit store (schema v40): a published store's stores.json entry
+    with the name, delivery address and test tick of its mog.stores row. Its
+    slug, ns and every other key stay as they are (CLAUDE.md invariant 8)."""
+    problems, notes = [], []
+    try:
+        row = json.loads(text)
+    except ValueError:
+        return ['not JSON: paste the row the connector returned, e.g. {"slug": "leidtyson", ...}'], []
+    if isinstance(row, list):
+        row = row[0] if len(row) == 1 else {}
+    slug = str(row.get('slug', ''))
+    old = next((s for s in stores_list() if s.get('slug') == slug), None)
+    if old is None:
+        return ['stores.json has no "' + slug + '": a store not on the web yet is published with entry, not updated'], []
+    concept = old.get('concept', '')
+    row_concept = concept_string(row.get('concept'))
+    if row.get('concept') is not None and row_concept != concept:
+        problems.append('the row\'s concept ' + repr(row.get('concept')) + ' is not stores.json\'s ' + repr(concept) +
+                        ': HQ never changes a concept, so look before updating')
+    loc = str(row.get('location', ''))
+    test = row.get('is_test') is True or str(row.get('is_test')).lower() == 'true'
+    loc = re.sub(r'\s*\(TEST\)\s*$', '', loc)
+    if straight(loc).lower().startswith(straight(concept).lower() + ' '):
+        loc = loc[len(concept) + 1:]
+    if not re.match(r'^.*\S\s+(BOH|FOH)$', loc):
+        problems.append('location ' + repr(row.get('location')) + ' does not end "<Site> BOH" or "<Site> FOH"')
+    if problems:
+        return problems, notes
+    new = dict(old)                      # the same keys in the same order; slug and ns untouched
+    new['location'] = loc
+    address = str(row.get('address') or '').strip()
+    if address:
+        new['address'] = address
+    else:
+        new.pop('address', None)
+    if test:
+        new['test'] = True
+    else:
+        new.pop('test', None)
+    if new == old:
+        notes.append('Nothing to change: stores.json already says this for ' + slug + '.')
+        return problems, notes
+    was_test, hub = old.get('test') is True, []
+    if was_test != test:
+        hub.append('it ' + ('leaves' if test else 'joins') + ' the hub')
+    elif not test and new['location'] != old['location']:
+        hub.append('its name on the hub changes')
+    notes.append(json.dumps(new, ensure_ascii=False, indent=2))
+    notes.append('Replace the "' + slug + '" entry in stores.json with this, in the same place' +
+                 ((', and move it ' + ('to the end (a test store)' if test else 'next to its concept\'s stores')) if was_test != test else '') + '.' +
+                 (' Then bump CACHE_VERSION in the root sw.js: ' + hub[0] + '.' if hub else ' The hub doesn\'t change: no hub cache bump.'))
+    return problems, notes
+
+
 def check_wired(slug, published):
     problems, notes = [], []
     store = next((s for s in stores_list() if s.get('slug') == slug), None)
@@ -273,13 +333,13 @@ def main(argv):
     args = argv[1:]
     published = '--published' in args
     args = [a for a in args if a != '--published']
-    checks = {'slug': check_slug, 'concept': check_concept, 'entry': check_entry, 'gone': check_gone}
+    checks = {'slug': check_slug, 'concept': check_concept, 'entry': check_entry, 'update': check_update, 'gone': check_gone}
     if len(args) == 2 and args[0] in checks:
         problems, notes = checks[args[0]](args[1].strip())
     elif len(args) == 2 and args[0] == 'wired':
         problems, notes = check_wired(args[1].strip(), published)
     else:
-        print('usage: validate.py {slug|concept|entry|gone} <value>')
+        print('usage: validate.py {slug|concept|entry|update|gone} <value>')
         print('       validate.py wired <slug> [--published]')
         return 2
 

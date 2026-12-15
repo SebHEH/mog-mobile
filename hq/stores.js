@@ -11,6 +11,10 @@
 //              in Supabase with phones, Manage and the nightly close on,
 //              today's cycle and no items; then Claude puts it on the web
 //              (stores.json, build.py)
+//   Edit store any store (schema v40, Donny 2026-12-10): its site (the place
+//              in its name), store code, delivery address and test tick, in
+//              one save (mog_hq_stores 'edit'); its web address, concept and
+//              side stay; then Claude updates its page ("Update <slug>")
 //   Delete     a test store only (schema v39, Sebastian 2026-12-10): a
 //              preview of what it holds (mog_hq_stores 'retirePreview'), its
 //              web address typed to confirm, one save ('retire'): the store
@@ -18,7 +22,7 @@
 //              then Claude takes it off the web ("Remove <slug>")
 //
 // The rules live in the SQL (mog.store_create, mog.store_set_pin,
-// mog.manager_pin_set, mog.store_retire); the page only suggests a web address and a store
+// mog.manager_pin_set, mog.store_retire, mog.store_edit); the page only suggests a web address and a store
 // code, shows the name the store will get, and checks the two PIN boxes
 // agree. index.html hands create() the helpers it shares, as ltos.js gets them.
 (function (root) {
@@ -83,6 +87,44 @@
   const blank = () => ({ concept: 'roll-play', side: 'BOH', site: '', slug: '', abbr: '', timeZone: 'America/New_York',
                          address: '', pin: '', pin2: '', gmEmail: '', isTest: false, slugTouched: false, abbrTouched: false });
 
+  // ---- Edit store (schema v40) ----
+  // The site inside a store's name: "Lei'd Poke Tyson BOH (TEST)" is "Tyson"
+  // (the concept, the side and "(TEST)" taken off; apostrophes either way).
+  function siteOf(st) {
+    const plain = s => String(s || '').replace(/[’‘]/g, '\'');
+    let n = String(st.location || '').replace(/\s*\(TEST\)\s*$/i, '').trim();
+    const cn = NAMES[st.concept] || '';
+    if (cn && plain(n).toLowerCase().indexOf(plain(cn).toLowerCase() + ' ') === 0) n = n.slice(cn.length + 1);
+    if ((st.side === 'BOH' || st.side === 'FOH') && n.toUpperCase().endsWith(' ' + st.side)) n = n.slice(0, -(st.side.length + 1));
+    return site(n);
+  }
+  // The form for one store, and what it was when opened.
+  function formFrom(st) {
+    return { slug: st.slug, concept: st.concept, side: st.side, site: siteOf(st), abbr: st.abbr || '',
+             address: st.address || '', isTest: !!st.isTest,
+             was: { location: st.location || '', abbr: st.abbr || '', address: st.address || '', isTest: !!st.isTest } };
+  }
+  // What the save sends (mog_hq_stores 'edit').
+  function editRow(f) {
+    return { slug: f.slug, site: site(f.site), abbr: String(f.abbr || '').trim().toUpperCase(),
+             address: String(f.address || '').trim(), isTest: !!f.isTest };
+  }
+  // What stops Save changes: an empty box.
+  function editMissing(f) {
+    if (site(f.site).length < 2) return 'Type the site.';
+    if (!String(f.abbr || '').trim()) return 'Type the store code.';
+    return '';
+  }
+  // What the save would change, in mog.store_edit's words: name, code, address, test.
+  function editChanges(f) {
+    const r = editRow(f), w = f.was || {}, out = [];
+    if (locationOf(f) !== w.location) out.push('name');
+    if (r.abbr !== w.abbr) out.push('code');
+    if (r.address !== String(w.address || '').trim()) out.push('address');
+    if (r.isTest !== !!w.isTest) out.push('test');
+    return out;
+  }
+
   // What a test store's Delete takes, in words: mog.store_rows' counts, the
   // ones above 0, in this order. The catalog row, the cycle and the phones
   // seen are every store's and go unsaid.
@@ -101,7 +143,7 @@
 
   function create(hq) {
     const { $, esc } = hq;
-    const K = { form: blank(), created: null, pinFor: null, mpOpen: false, busy: false, msg: {},
+    const K = { form: blank(), created: null, edit: null, edited: null, pinFor: null, mpOpen: false, busy: false, msg: {},
                 delFor: null, delPreview: null, delTyped: '', deleted: null };
     const data = () => hq.S.data;
     const ready = () => !!data() && Object.prototype.hasOwnProperty.call(data(), 'managerPin');
@@ -122,14 +164,16 @@
     function rowHtml(st) {
       const n = items(st);
       const made = st.createdBy ? ' · made in HQ ' + when(st.createdAt) + ' by ' + st.createdBy : '';
+      const edited = st.editedBy ? ' · edited ' + when(st.editedAt) + ' by ' + st.editedBy : '';
       const del = !st.isTest ? '' : ' <button type="button" class="btn small danger-line" data-st-del="' + esc(st.slug) + '" aria-expanded="' +
         (K.delFor === st.slug) + '">Delete</button>';
       return '<tr' + (K.pinFor === st.slug || K.delFor === st.slug ? ' class="sel"' : '') + '>' +
         '<td><span class="n">' + esc(st.isTest ? hq.storeName(st) : hq.shortName(st)) + '</span>' +
-        '<span class="s">' + esc((st.abbr ? st.abbr + ' · ' : '') + '/' + st.slug + '/' + made) + '</span></td>' +
+        '<span class="s">' + esc((st.abbr ? st.abbr + ' · ' : '') + '/' + st.slug + '/' + made + edited) + '</span></td>' +
         '<td class="num">' + (n == null ? '–' : n) + '</td><td class="num">' + (st.recipients == null ? '–' : st.recipients) + '</td>' +
         '<td>' + pinTag(st) + '</td><td>' + closeTag(st) + '</td>' +
-        '<td style="text-align:right;white-space:nowrap"><button type="button" class="btn small" data-st-pin="' + esc(st.slug) + '" aria-expanded="' +
+        '<td style="text-align:right;white-space:nowrap"><button type="button" class="btn small" data-st-edit="' + esc(st.slug) + '">Edit</button> ' +
+        '<button type="button" class="btn small" data-st-pin="' + esc(st.slug) + '" aria-expanded="' +
         (K.pinFor === st.slug) + '">Change PIN</button>' + del + '</td></tr>';
     }
     // A test store's Delete: what it holds, then its web address typed.
@@ -208,6 +252,30 @@
         '<div class="nrow"><b>2</b><span class="t"><b>Give it items.</b> From a library (Libraries → Set up stores from it), or sign in to the store on a computer and follow its Overview checklist.</span>' +
         '<button type="button" class="btn small" data-nav="libraries">Open Libraries</button></div></div></section>';
     }
+    // After Edit store saved (v40): what changed, and what's left for the web.
+    function editedCard() {
+      const e = K.edited;
+      if (!e) return '';
+      const li = t => '<li>' + OK + esc(t) + '</li>';
+      const has = k => e.changed.indexOf(k) >= 0;
+      const rows = [];
+      if (has('name')) rows.push('Name: ' + e.was + ' → ' + e.location);
+      if (has('code')) rows.push('Store code: ' + e.abbr);
+      if (has('address')) rows.push(e.address ? 'Delivery address: ' + e.address : 'Delivery address taken off');
+      if (has('test')) rows.push(e.isTest ? 'Now a test store: off the hub; LTOs and libraries leave it out'
+                                          : 'Now a live store: LTOs and libraries include it');
+      if (has('name') || has('code')) rows.push('Phones and Manage show it from their next refresh');
+      const web = e.web
+        ? '<div class="next"><div class="nrow"><b>1</b><span class="t"><b>Put it on the web.</b> Tell Claude <b>"Update ' + esc(e.slug) +
+          '"</b>. ' + (e.isTest ? 'Its page changes' : 'Its page and the hub change') + ' in about 2 minutes' +
+          (has('test') ? (e.isTest ? '; the hub drops it.' : '; it shows on the hub with its concept\'s stores.') : '.') + '</span></div></div>'
+        : '';
+      return '<section class="card focus" aria-labelledby="st-ed-h">' +
+        '<div class="okhead"><span class="okdot"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5l10 -10"/></svg></span>' +
+        '<h2 id="st-ed-h">' + esc(e.location) + (e.changed.length ? ' is saved' : ': nothing to change') + '</h2>' +
+        '<button type="button" class="linkbtn" data-st-edited-close="1" style="margin-left:auto">Close</button></div>' +
+        (rows.length ? '<ul class="clist">' + rows.map(li).join('') + '</ul>' : '') + web + '</section>';
+    }
     function deletedCard() {
       const d = K.deleted;
       if (!d) return '';
@@ -239,7 +307,7 @@
         stat('NIGHTLY CLOSE', real.filter(st => st.closeDirect).length + ' of ' + real.length, 'by Supabase, from 12:00 AM') +
         stat('PINS SET HERE', real.filter(st => st.pinSetAt).length + ' of ' + real.length, 'the rest came from each Sheet') + '</div>' +
         (msgOf('list').text ? status('list', msgOf('list').text, msgOf('list').bad) : '') +
-        createdCard() + deletedCard() + managerCard() +
+        createdCard() + editedCard() + deletedCard() + managerCard() +
         groups.map(g => '<section class="card" aria-label="' + esc(hq.conceptName(g[0])) + '"><div class="card-head">' +
           '<div class="concept"><span class="mark">' + hq.markHtml(g[0]) + '</span><h2>' + esc(hq.conceptName(g[0])) + '</h2></div>' +
           '<span class="muted" style="font-size:13px">' + hq.plural(g[1].length, 'store') + '</span></div>' + tableHtml(g[1]) + '</section>').join('') +
@@ -322,6 +390,59 @@
       const btn = $('ns-create'); if (btn) btn.disabled = !!missing(f) || K.busy;
     }
 
+    // ---- Edit store (v40) ----
+    // The site, the store code, the delivery address and the test tick. The
+    // concept, the side and the web address are shown, not changed.
+    function editStatus(f) {
+      const miss = editMissing(f), ch = editChanges(f);
+      if (miss) return miss;
+      if (!ch.length) return 'No changes yet.';
+      const words = { name: 'its name', code: 'its code', address: 'its address', test: f.isTest ? 'making it a test store' : 'making it live' };
+      return 'Saves ' + ch.map(k => words[k]).join(', ') + '.';
+    }
+    function renderEdit() {
+      const f = K.edit, st = f && hq.storeBy(f.slug);
+      if (!ready() || !f || !st) { hq.go('stores'); return; }
+      const b = BRAND[f.concept] || BRAND['roll-play'], top = 'border-top:4px solid ' + b.line;
+      const m = msgOf('es');
+      const can = !editMissing(f) && editChanges(f).length > 0 && !K.busy;
+      $('v-editstore').innerHTML =
+        '<nav class="crumb" aria-label="Breadcrumb"><button type="button" data-nav="stores">Stores</button> › Edit ' + esc(hq.storeName(st)) + '</nav>' +
+        '<div class="page-head"><div><h1 id="es-h">Edit store</h1>' +
+        '<p>Its name, store code, delivery address and test tick, in one save. Its web address, concept and side stay; its PIN has its own button on the Stores page.</p></div></div>' +
+        (LOGO[f.concept] ? '<div class="band" style="background:' + b.tint + ';border:2px solid ' + b.line + '"><img src="' + LOGO[f.concept] + '" alt="' + esc(hq.conceptName(f.concept)) + '">' +
+          '<div><div class="bt">' + esc(hq.conceptName(f.concept)) + ' · ' + esc(f.side || '') + '</div><div class="bs muted">sebheh.github.io/mog-mobile/<b>' + esc(f.slug) +
+          '</b>/ · these stay as they are</div></div></div>' : '') +
+        '<section class="card" aria-labelledby="es-1" style="' + top + '"><h2 id="es-1">The store</h2>' +
+        '<div class="grid2" style="margin-top:16px">' +
+        '<label class="field">Site<input id="es-site" data-es="site" maxlength="40" placeholder="The place, like Ballston" value="' + esc(f.site) + '"></label>' +
+        '<label class="field">Store code<input id="es-abbr" data-es="abbr" maxlength="10" autocomplete="off" spellcheck="false" value="' + esc(f.abbr) + '">' +
+        '<span class="help" style="margin:0">Shown in HQ and in the recap. 2 to 10 capital letters or digits.</span></label>' +
+        '<label class="field">Delivery address <span class="muted" style="font-weight:400">Optional. Goes on each vendor\'s Copy order for email.</span>' +
+        '<input id="es-address" data-es="address" maxlength="200" placeholder="Street, city, state, ZIP" value="' + esc(f.address) + '"></label>' +
+        '<label class="check wide"><input type="checkbox" id="es-test"' + (f.isTest ? ' checked' : '') + '><span><b>Test store.</b> <span class="muted">Not on the hub; LTOs and libraries leave it out. Its name gets "(TEST)".' +
+        (f.was.isTest ? ' Untick it to make the store live.' : '') + '</span></span></label>' +
+        '</div><div class="namebox" style="background:' + b.tint + '"><span class="muted">Its name everywhere:</span><b id="es-name">' + esc(locationOf(f)) + '</b>' +
+        '<span class="tag warn" id="es-testtag"' + (f.isTest ? '' : ' hidden') + '>Test store</span></div>' +
+        '<p class="help" style="margin-bottom:0">HQ, Manage, the recap and the phones take it at once. Its web page and the hub follow when you tell Claude "Update ' + esc(f.slug) + '".</p></section>' +
+        '<div class="bar" style="border-top:3px solid ' + b.line + '"><div class="bar-in"><div><div class="bar-title" id="es-bar-title">Edit ' + esc(locationOf(f)) + '</div>' +
+        '<div class="status' + (m.bad ? ' bad' : '') + '" id="st-es-status" role="status">' + esc(m.text || editStatus(f)) + '</div></div>' +
+        '<div class="actions"><button type="button" class="btn" data-nav="stores">Cancel</button>' +
+        '<button type="button" class="btn big" id="es-save" data-st-edit-save="1" style="background:' + b.solid + ';border-color:' + b.solid + ';color:' + b.ink + '"' +
+        (can ? '' : ' disabled') + '>Save changes</button></div></div></div>';
+    }
+    // A keystroke updates only what depends on it, so the box keeps focus.
+    function editDerived() {
+      const f = K.edit;
+      if (!f) return;
+      const set = (id, v) => { const el = $(id); if (el) el.textContent = v; };
+      set('es-name', locationOf(f)); set('es-bar-title', 'Edit ' + locationOf(f));
+      const tag = $('es-testtag'); if (tag) tag.hidden = !f.isTest;
+      K.msg.es = null;
+      const st = $('st-es-status'); if (st) { st.textContent = editStatus(f); st.className = 'status'; }
+      const btn = $('es-save'); if (btn) btn.disabled = !!editMissing(f) || !editChanges(f).length || K.busy;
+    }
+
     // ---- Saves ----
     async function send(action, row, key) {
       K.busy = true;
@@ -352,12 +473,29 @@
       try { await hq.load(); }
       catch (err) {
         const was = K.msg.list ? K.msg.list.text + ' ' : K.deleted ? 'Deleted ' + K.deleted.location + '. ' :
-          (K.created ? 'Created ' + K.created.location + '. ' : 'Saved. ');
+          K.created ? 'Created ' + K.created.location + '. ' : K.edited ? 'Saved ' + K.edited.location + '. ' : 'Saved. ';
         K.msg = { list: { text: was + 'HQ couldn\'t reload (' + err.message + '): reload the page to see it.', bad: true } };
         try { renderStores(); } catch (e) { /* the page's reload shows it */ }
       }
     }
     function derivedButton() { const btn = $('ns-create'); if (btn) btn.disabled = !!missing(K.form) || K.busy; }
+    async function saveEdit() {
+      const f = K.edit;
+      if (!f || editMissing(f) || !editChanges(f).length || K.busy) return;
+      const btn = $('es-save'); if (btn) btn.disabled = true;
+      say('es', 'Saving…', false);
+      const d = await send('edit', editRow(f), 'es');
+      if (!d) {
+        let m = K.msg.es;
+        // Before schema v40, the server knows no edit action (v26's or v39's refusal).
+        if (m && /HQ can create a store,/.test(m.text)) m = { text: 'Edit store needs schema v40 in Supabase. Until it runs, a store can\'t be edited here.', bad: true };
+        editDerived(); if (m) say('es', m.text, m.bad); return;
+      }
+      K.edited = d; K.edit = null; K.created = null; K.msg = {}; K.pinFor = null;
+      hq.S.view = 'stores';
+      await reloadAfterSave();
+      root.scrollTo && root.scrollTo(0, 0);
+    }
     async function savePin() {
       const st = hq.storeBy(K.pinFor), a = ($('st-pin1') || {}).value || '', b = ($('st-pin2') || {}).value || '';
       if (!st || K.busy) return;
@@ -427,6 +565,16 @@
       if (t.hasAttribute('data-st-mp-cancel')) { K.mpOpen = false; renderStores(); return true; }
       if (t.hasAttribute('data-st-mp-save')) { saveManager(); return true; }
       if (t.hasAttribute('data-st-created-close')) { K.created = null; renderStores(); return true; }
+      if (t.hasAttribute('data-st-edit')) {
+        const st = hq.storeBy(t.getAttribute('data-st-edit'));
+        if (!st) return true;
+        K.edit = formFrom(st); K.msg.es = null; K.pinFor = null; K.mpOpen = false; K.delFor = null; K.delPreview = null; K.delTyped = '';
+        hq.go('editstore');
+        const el = $('es-site'); if (el && el.focus) el.focus();
+        return true;
+      }
+      if (t.hasAttribute('data-st-edit-save')) { saveEdit(); return true; }
+      if (t.hasAttribute('data-st-edited-close')) { K.edited = null; renderStores(); return true; }
       return false;
     }
     // A new concept or side moves the suggestions, as typing does.
@@ -438,6 +586,8 @@
     }
     function input(t) {
       if (t.hasAttribute && t.hasAttribute('data-st-del-typed')) { K.delTyped = t.value; delButton(); return true; }
+      const ek = t.getAttribute('data-es');
+      if (ek) { if (K.edit) { K.edit[ek] = t.value; editDerived(); } return true; }
       const k = t.getAttribute('data-ns');
       if (!k) return false;
       K.form[k] = t.value;
@@ -449,15 +599,17 @@
     function change(t) {
       if (t.id === 'ns-tz') { K.form.timeZone = t.value; return true; }
       if (t.id === 'ns-test') { K.form.isTest = !!t.checked; derived(); return true; }
+      if (t.id === 'es-test') { if (K.edit) { K.edit.isTest = !!t.checked; editDerived(); } return true; }
       return false;
     }
     function render(view) {
       if (view === 'stores') renderStores();
       if (view === 'newstore') renderNew();
+      if (view === 'editstore') renderEdit();
     }
-    return { views: ['stores', 'newstore'], render, click, input, change, K };
+    return { views: ['stores', 'newstore', 'editstore'], render, click, input, change, K };
   }
 
   root.HQStores = { create, locationOf, suggestSlug, suggestAbbr, createRow, missing, blank, rowsSummary, confirmOk, ROW_WORDS,
-                    NAMES, RESERVED, BRAND, ORDER };
+                    siteOf, formFrom, editRow, editMissing, editChanges, NAMES, RESERVED, BRAND, ORDER };
 })(typeof window !== 'undefined' ? window : globalThis);

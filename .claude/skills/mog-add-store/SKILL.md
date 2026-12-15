@@ -1,7 +1,7 @@
 ---
 name: mog-add-store
 disable-model-invocation: true
-description: Runbook for opening a new MOG store, current from schema v26 (Sheet retirement step 4, 2026-11-15) - four steps, no Sheet, no Apps Script, no clasp. Sebastian makes the store in HQ → Stores → New store (one save in Supabase) → Claude publishes it (reads its row, validate.py entry prints the stores.json entry, build.py, push, wait_live) → its items from a library or the app's Overview checklist → a smoke test and the next morning's close. Trigger when Sebastian asks to "add a new store", "open a new location", "publish <slug>", "set up a new store", "onboard a city or concept", or any close variant. A test store follows the same steps ("Test store" ticked: built, never on the hub). Also takes a deleted test store off the web: "Remove <slug>" after HQ → Stores → Delete (schema v39). Skip for a store's PIN (HQ → Stores → Change PIN), the manager PIN (HQ → Stores → Manager PIN), a new concept (a code change: walk it through first), and removing a real store (not covered).
+description: Runbook for opening a new MOG store, current from schema v26 (Sheet retirement step 4, 2026-11-15) - four steps, no Sheet, no Apps Script, no clasp. Sebastian makes the store in HQ → Stores → New store (one save in Supabase) → Claude publishes it (reads its row, validate.py entry prints the stores.json entry, build.py, push, wait_live) → its items from a library or the app's Overview checklist → a smoke test and the next morning's close. Trigger when Sebastian asks to "add a new store", "open a new location", "publish <slug>", "set up a new store", "onboard a city or concept", or any close variant; and for "update <slug>" after HQ's Edit store (schema v40: validate.py update puts the new name, address and test tick in stores.json). A test store follows the same steps ("Test store" ticked: built, never on the hub). Also takes a deleted test store off the web: "Remove <slug>" after HQ → Stores → Delete (schema v39). Skip for a store's PIN (HQ → Stores → Change PIN), the manager PIN (HQ → Stores → Manager PIN), a new concept (a code change: walk it through first), and removing a real store (not covered).
 ---
 
 # mog-add-store
@@ -21,7 +21,7 @@ offers nothing.
 script instead of by eye:
 
 ```
-python .claude/skills/mog-add-store/scripts/validate.py {slug|concept|entry|wired|gone} <value>
+python .claude/skills/mog-add-store/scripts/validate.py {slug|concept|entry|update|wired|gone} <value>
 ```
 
 `OK` (exit 0) means go on; `INVALID` (exit 1) prints why.
@@ -102,6 +102,25 @@ Then **Settings → Recipients** for more recap recipients, and **Settings → P
 
 **The next morning (Claude, read-only):** a `close` row for the store in `mog.night_log` just after
 midnight its time; if anything was ordered, a `recap` row and the email at its recipients.
+
+## After HQ's Edit store: "Update <slug>" (schema v40)
+
+**Needs schema v40 live** (`mog.store_edit`); before it, a save says Edit store needs schema v40.
+HQ → Stores → **Edit** changes a store's site (its name), store code, delivery address and test tick
+in Supabase, at once for HQ, Manage, the recap and the phones' catalog. Its page and the hub read
+`stores.json`, so when HQ's card says *Tell Claude "Update <slug>"* (a new name, address or test
+tick; a code alone needs nothing):
+
+1. **Read its row** with the same query as Step 2 (add `edited_at, edited_by`), or take the values
+   from the maintainer when the connector isn't signed in.
+2. **The entry:** `validate.py update '<the row as JSON>'` prints the store's entry with the new name,
+   address and test tick. Its `slug`, `ns` and every other key stay as they are (invariant 8:
+   bookmarks, and every phone's drafts). Replace the entry in place; a store that went live moves
+   next to its concept's stores, one that became a test store to the end.
+3. **Hub cache:** the script says when the hub's list changes (a live store renamed, or a store
+   going live or back to test): bump `CACHE_VERSION` in the root `sw.js` then.
+4. **Build, check, ship:** `python build.py`, `validate.py wired <slug> --published`,
+   `node tests/run_all.js`, then commit and push (Donny: a pull request) and `wait_live.py`, as Step 2.
 
 ## Troubleshooting
 
