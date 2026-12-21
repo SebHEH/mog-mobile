@@ -78,6 +78,13 @@ file is run once, in order. Re-running any of them must stay harmless.
   before a big file, probe first: `select length($b$ begin delete from mog.x; end $b$);`. If that
   hangs, the old rule is back: the maintainer pastes the file in the SQL Editor (give the
   click-path). A top-level `delete` or `truncate` statement is untested: keep the smoke rule above.
+  - **A passing probe doesn't mean the file runs unasked** (2026-12-21, schema_v41: the probe
+    answered at once, then the whole file, `delete` only inside two function bodies plus the
+    lockdown block, stopped on the connector's confirmation question, which nobody saw, and timed
+    out after 10 minutes having run nothing). So before sending any schema file, tell the
+    maintainer in chat to watch the Claude app for the connector's confirmation and approve it. On
+    a time-out, check with a read whether anything ran, then ask: retry while they watch, or they
+    paste it (the retry, approved, ran in one call). The smoke file, with no such word, ran unasked.
 - **Before a version refuses or skips values the server used to take, query the live rows it
   would touch.** v32's "skip items the store doesn't have" met 484 such rows; they were items taken
   out of the catalog after they were counted, none newer than 11-25, so the rule was safe. Without

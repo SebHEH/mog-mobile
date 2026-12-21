@@ -249,7 +249,7 @@ const CONTROLS = [
   { name: '#52 the read drops the saves made while it was out', file: T, find: 'const snap = adoptSnapshot_(data); savedSince_(seq); return snap;', replace: 'const snap = adoptSnapshot_(data); return snap;' },
   { name: '#52 the saves aren\'t numbered', file: T, find: '    direct.saveSeq++;\n', replace: '' },
   { name: '#54 Sign out keeps the name', file: T, find: "    try { localStorage.removeItem(liveNameKey_()); } catch (e) { /* non-fatal */ }\n", replace: '' },
-  { name: '#54 another store\'s PIN is tried', file: T, find: "return (!slug || slug === storeSlug_()) ? pin : '';", replace: 'return pin;' },
+  { name: '#54 another store\'s PIN is tried', file: T, find: "return (!slug || slug === storeSlug_() || (!!sib && sib === storeSlug_())) ? pin : '';", replace: 'return pin;' },
   { name: '#55 the labels stay English', file: T, find: "el.setAttribute('aria-label', el.getAttribute(lang === 'es' ? 'data-aria-es' : 'data-aria-en'));", replace: "el.setAttribute('aria-label', el.getAttribute('data-aria-en'));" },
   { name: '#56 no favicon', file: T, find: '  <link rel="icon" type="image/png" href="../icons/heh-192.png">\n', replace: '' }
 ];

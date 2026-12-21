@@ -842,6 +842,40 @@ class FakeSupabase {
              rows: this.nightLogRows(s, date) };
   }
 
+  // schema_v41.sql: a store's other side (mog.store_side_mates, mog.store_sibling):
+  // the same concept, place (the name without BOH / FOH) and test tick, the
+  // other side, exactly one match each way.
+  sideMates(slug) {
+    const place = st => String((st.profile && st.profile.location) || '').replace(/\s+(BOH|FOH)\b/gi, '').trim().toLowerCase();
+    const side = st => (st.side != null ? st.side : sideFromLocation(st.profile && st.profile.location));
+    const concept = st => (st.profile && st.profile.concept) || '';
+    const s = this.stores.get(slug);
+    if (!s || !place(s) || (side(s) !== 'BOH' && side(s) !== 'FOH')) return [];
+    const out = [];
+    for (const [sl, o] of this.stores) {
+      if (sl === slug || (side(o) !== 'BOH' && side(o) !== 'FOH') || side(o) === side(s)) continue;
+      if (concept(o) === concept(s) && !!o.isTest === !!s.isTest && place(o) === place(s)) out.push(sl);
+    }
+    return out;
+  }
+  siblingOf(slug) {
+    const m = this.sideMates(slug);
+    return m.length === 1 && this.sideMates(m[0]).length === 1 ? m[0] : null;
+  }
+  siblingPinOk(slug, pin) {
+    const o = this.stores.get(this.siblingOf(slug));
+    return !!(o && o.pins.pin && pin === o.pins.pin);
+  }
+  // mog.sibling_json: the other side and its vendors today (mog.vendors_today), or nothing.
+  siblingJson(slug) {
+    const sib = this.siblingOf(slug);
+    if (!sib) return {};
+    const o = this.stores.get(sib), st = o.state || {}, cat = o.catalog || {};
+    const vendorsToday = (cat.vendorList || []).filter(v =>
+      st.emergencyOverride || Number(((cat.vendorMults || {})[v] || {})[st.dayOfWeek]) > 0).length;
+    return { sibling: { slug: sib, side: o.side != null ? o.side : sideFromLocation(o.profile.location), vendorsToday } };
+  }
+
   // The five PWA functions (schema.sql + schema_v3.sql): a 12-hour session
   // token from the store or master PIN, the phone_direct switch checked before
   // anything else, and the same lockout as checkPin_.
@@ -858,7 +892,8 @@ class FakeSupabase {
         s.failCount = 0; s.lockedUntil = 0;
       }
       const pin = String(p.p_pin == null ? '' : p.p_pin);
-      const type = (s.pins.pin && pin === s.pins.pin) ? 'store' : (s.pins.master && pin === s.pins.master) ? 'master' : null;
+      const type = (s.pins.pin && pin === s.pins.pin) ? 'store' : (s.pins.master && pin === s.pins.master) ? 'master'
+                 : this.siblingPinOk(slug, pin) ? 'store' : null;
       if (!type) {
         s.failCount++;
         if (s.failCount >= 5) { s.lockedUntil = this.nowMs + 300000; return { ok: false, error: 'Too many attempts', lockout: true, retryAfterMs: 300000 }; }
@@ -869,7 +904,7 @@ class FakeSupabase {
       if (!snap.ok) return snap;
       const token = 'tok' + (++this.tokenSeq) + '-' + slug;
       s.sessions.set(token, { authType: type, expires: this.nowMs + 12 * 3600000 });
-      return ok(Object.assign(snap.data, { token, expiresAt: 'fake' }));
+      return ok(Object.assign(snap.data, { token, expiresAt: 'fake' }, this.siblingJson(slug)));
     }
     let slug = null, sess = null;
     for (const [sl, st] of this.stores) {
@@ -2597,7 +2632,8 @@ FakeSupabase.prototype.handleEditor = function (fn, p) {
       s.failCount = 0; s.lockedUntil = 0;
     }
     const pin = String(p.p_pin == null ? '' : p.p_pin);
-    const type = (s.pins.pin && pin === s.pins.pin) ? 'store' : (s.pins.master && pin === s.pins.master) ? 'master' : null;
+    const type = (s.pins.pin && pin === s.pins.pin) ? 'store' : (s.pins.master && pin === s.pins.master) ? 'master'
+               : this.siblingPinOk(slug, pin) ? 'store' : null;
     if (!type) {
       s.failCount++;
       if (s.failCount >= 5) { s.lockedUntil = this.nowMs + 300000; return err('Too many attempts', { lockout: true, retryAfterMs: 300000 }); }

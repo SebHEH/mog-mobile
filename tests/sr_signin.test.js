@@ -536,7 +536,7 @@ const APP_CONTROLS = [
     find: "      sessionStorage.setItem('mog_sr_session', JSON.stringify({ slug: storeSlug_(), token: direct.token }));\n", replace: '' },
   { name: 'the code kept on the device', find: '    srSignedIn_(data);\n    if (data.srName)',
     replace: "    sessionStorage.setItem('mog_sr_last', code);\n    srSignedIn_(data);\n    if (data.srName)" },
-  { name: 'a kept PIN not let go', find: "      sessionStorage.removeItem('mog_pin_session');\n      sessionStorage.removeItem('mog_pin_session_slug');\n      sessionStorage.removeItem('mog_master_pin');",
+  { name: 'a kept PIN not let go', find: "      sessionStorage.removeItem('mog_pin_session');\n      sessionStorage.removeItem('mog_pin_session_slug');\n      sessionStorage.removeItem('mog_pin_session_sib');\n      sessionStorage.removeItem('mog_master_pin');",
     replace: "      sessionStorage.removeItem('mog_master_pin');" },
   { name: 'a failed code shows no line', find: "      showPinScreen('srLinkExpired');\n      return;", replace: '      showPinScreen();\n      return;' },
   { name: 'an ended session calls no one', find: "      if (typeof direct.onSrEnd === 'function') direct.onSrEnd();\n", replace: '' },

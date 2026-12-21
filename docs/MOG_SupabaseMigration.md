@@ -163,7 +163,7 @@ Tables live in the private schema `mog`, which the Data API doesn't expose. **Th
 
 | Function | Caller | Credential |
 |---|---|---|
-| `mog_login(slug, pin)` → session token (12h) | PWA | store or master PIN; 5 tries then a 5-minute lockout per store, same as `checkPin_` |
+| `mog_login(slug, pin)` → session token (12h) | PWA | store or master PIN; 5 tries then a 5-minute lockout per store, same as `checkPin_`. Since v41 the other side's store PIN too (`mog.store_sibling`), and the answer carries `sibling: {slug, side, vendorsToday}` when the store has one |
 | `mog_snapshot(token, haveCatalogVersion)` | PWA | token; skips the catalog if the phone's copy is current |
 | `mog_save_counts(token, cycleDate, vendor, items)` | PWA | token |
 | `mog_set_override(token, on)` | PWA | token; turning off clears the day picks (children of the flag) |
@@ -185,7 +185,7 @@ Tables live in the private schema `mog`, which the Data API doesn't expose. **Th
 | `mog.catalog_from_tables(slug)` (schema v4) | internal | builds the schema-1 catalog JSON from the tables (D22) |
 | `mog.copy_store_catalog(from, to)` (schema v4) | SQL Editor only | copies a seeded catalog to a test store (D21); refuses to overwrite a store that isn't a test store |
 | `mog.provision_store(slug)` → sync key | SQL Editor only | not exposed to the API at all |
-| `mog_editor_login(slug, pin)` (schema v6) | the editor page | store or master PIN, the same lockout counter as `mog_login`; answers `EDITOR_NOT_DIRECT` before the PIN while the store's editor is in the Sheet |
+| `mog_editor_login(slug, pin)` (schema v6) | the editor page | store or master PIN, the same lockout counter as `mog_login`; answers `EDITOR_NOT_DIRECT` before the PIN while the store's editor is in the Sheet. Since v41 the other side's store PIN too |
 | `mog_editor_get(token)` (schema v6) | the editor page | any session token for the store (the phones' too); the catalog tables, the last 100 changes, the catalog version |
 | `mog_editor_apply(token, label, by, ops)` (schema v6) | the editor page | token; writes only if every row is still what the editor read (else `CONFLICT`, nothing written), logs the change, rebuilds `mog.catalog` |
 | `mog_editor_undo(token, changeId, by)` (schema v6) | the editor page | token; a change replayed backwards as a new change; `CONFLICT` names the later change to undo first |

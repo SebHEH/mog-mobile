@@ -319,6 +319,14 @@ check "v39 helper: store_rows not exposed"          404 ''   -X POST "${J[@]}" -
 check "v40 hq_stores edit: bad token refused"       200 'SESSION_EXPIRED' -X POST "${J[@]}" -d '{"p_token":"bogus","p_action":"edit","p_row":{"slug":"nosuchstore","site":"Nowhere","abbr":"NO"}}' "$(rpc mog_hq_stores)"
 check "v40 helper: store_edit not exposed"          404 ''   -X POST "${J[@]}" -d '{"p_by":"x","p_row":{}}' "$(rpc store_edit)"
 
+# schema v41 (one PIN opens both sides of a location). mog_login and mog_editor_login keep their
+# signatures; only nosuchstore is probed, never a real store's PIN (its lockout counter).
+check "v41 login: unknown store refused"            200 'Unknown store' -X POST "${J[@]}" -d '{"p_slug":"nosuchstore","p_pin":"0"}' "$(rpc mog_login)"
+check "v41 helper: store_sibling not exposed"       404 ''   -X POST "${J[@]}" -d '{"p_slug":"rpr"}' "$(rpc store_sibling)"
+check "v41 helper: sibling_pin_ok not exposed"      404 ''   -X POST "${J[@]}" -d '{"p_slug":"rpr","p_pin":"0"}' "$(rpc sibling_pin_ok)"
+check "v41 helper: sibling_json not exposed"        404 ''   -X POST "${J[@]}" -d '{"p_slug":"rpr"}' "$(rpc sibling_json)"
+check "v41 helper: vendors_today not exposed"       404 ''   -X POST "${J[@]}" -d '{"p_slug":"rpr"}' "$(rpc vendors_today)"
+
 echo "---"
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

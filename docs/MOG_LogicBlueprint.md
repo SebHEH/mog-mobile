@@ -331,9 +331,24 @@ naive rebuild silently loses.*
   nightly backup, by hand. *(Confirmed: `mog_hq_stores('retirePreview' / 'retire')`,
   `mog.store_retire`, `mog.stores_retired`, smoke_v39 in PGlite; owner-confirmed 2026-12-10: delete
   for good, the address retired for good, any test store.)*
+- **R15d. A location's BOH and FOH are one guide with a switch; one PIN opens both** (since
+  2026-12-21, schema v41, app v0.44.0). The two sides stay two stores: their own vendors, order
+  days, counts, close, recap and Order history, so Webstaurant BOH and Webstaurant FOH stay separate
+  orders. Two stores are each other's other side when they have the same concept, the same place
+  (the name without BOH or FOH) and the same test tick, and neither has a second match. Either
+  side's store PIN signs in at both (the app and Manage); the lockout still counts at the store
+  signed in to. The app shows BOH | FOH under the location on Today (in the sidebar on a computer),
+  each side with its vendors today; tapping the other side opens its page with the same PIN and
+  the same "Who's counting?" name. A Store Reports sign-in carries no PIN, so it shows no switch.
+  The hub opens a place with both sides on the side this phone used last, else BOH. *(Confirmed:
+  `mog.store_sibling`, `mog_login`, `mog_editor_login`, smoke_v41 in PGlite, gate `side_switch`;
+  owner-confirmed 2026-12-21: one app with two sides, one PIN opens both, a recap per side,
+  switch option A.)*
 - **R16. Every store is strictly isolated**: one store's app only ever sees its own items, vendors,
   orders, and recipients. A user has no need to see another store's ordering, and it keeps the app
-  simple. *(Confirmed: per-store Sheet + per-store deployment; owner-confirmed why.)*
+  simple. The one exception is a location's other side (R15d): its PIN signs in, and the switch
+  shows how many vendors it orders from today. *(Confirmed: per-store Sheet + per-store deployment;
+  owner-confirmed why.)*
 - **R17. Item catalog, vendor delivery cadence, storage areas, and the pick path are store-owned
   data, not code.** Identical software runs every store; all per-store difference lives in the store's
   data. *(Confirmed: invariant #3.)*
