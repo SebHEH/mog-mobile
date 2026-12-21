@@ -894,6 +894,16 @@
       onLocationTap_(siteGroup.stores[0]);
       return;
     }
+    // BOH and FOH: one guide with a switch inside (schema v41), so open the
+    // side this phone used last (the app keeps it), else BOH.
+    const boh = siteGroup.stores.find(s => s._area === 'BOH');
+    const foh = siteGroup.stores.find(s => s._area === 'FOH');
+    if (siteGroup.stores.length === 2 && boh && foh) {
+      let last = '';
+      try { last = localStorage.getItem('mog_last_side') || ''; } catch (e) { last = ''; }
+      onLocationTap_(last === 'FOH' ? foh : boh);
+      return;
+    }
     document.getElementById('area-title').textContent = siteGroup.site;
     const container = document.getElementById('area-cards');
     container.innerHTML = '';

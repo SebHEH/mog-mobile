@@ -15,7 +15,8 @@ If this doc and `CLAUDE.md` conflict on a fact, `CLAUDE.md` wins for structure a
   - App v0.44.0 / store cache v90: the switch under the location on Today (in the sidebar on a computer), the PIN and the "Who's counting?" name carried to the other side's page. Gate `side_switch` (8 controls).
   - The hub (cache v14): a place with both sides opens the side this phone used last, else BOH. **Ships with the fan-out only**: before every store has the switch it would leave FOH unreachable from the hub.
   - Canary: the Rosslyn pair, rpr and rprfo (Sebastian's pick, so the switch works both ways). rpr also gets app v0.42 and v0.43, which only rprfo had; the fan-out ships them to the other eight stores too.
-  - Left: Sebastian checks the switch on the canary, then the fan-out with the hub (`index.html`, `sw.js`, gate `hub_side`, kept out of the canary commit).
+  - Canary checked by Sebastian (2026-12-21: the switch shows, BOH opens with no PIN). Fan-out: every store at v0.44.0 / cache v90 (the other eight also get v0.42 and v0.43), with the hub (cache v14, gate `hub_side`).
+  - Known gap: on a computer, switching sides from a Manage page lands on the other side's Today, not the same page.
 
 - **Schemas v33 to v37 are live.** Donny pasted [schema_v35.sql](../supabase/schema_v35.sql), [schema_v36.sql](../supabase/schema_v36.sql) and [schema_v37.sql](../supabase/schema_v37.sql) in the SQL Editor on 2026-12-09, in that order, every smoke test row PASS, then `check_api.sh` 197/197. v34 was live before that: Store Reports has read `mog_orders_export` with its read key since 2026-12-08. v33's SQL is in too, since v34 refuses to run without its `mog.me_matched_orders`. Store Reports' Orders screen now shows each order's MarginEdge invoice (v37) and a removed one (v35). The contract is in [docs/MOG_ProjectNotes.md](MOG_ProjectNotes.md) (Store Reports order export).
 
