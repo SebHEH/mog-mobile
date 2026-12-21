@@ -4445,7 +4445,9 @@ function parFlagCutoff_(today) {
   // Open the other side's page in this tab. Counts not yet saved save first
   // (and a Manage page's own edits ask), as leaving for Manage does; the
   // PIN this tab holds goes along (pinSessionHere_), and so does the name
-  // it counts under.
+  // it counts under. A Manage page, Order history or Settings in the address
+  // goes along too, so the other side opens on the same page (Sebastian,
+  // 2026-12-21); anything else there stays behind.
   function goSide_(slug) {
     const sib = siblingSide_();
     if (!sib || sib.slug !== slug) return;
@@ -4459,7 +4461,9 @@ function parFlagCutoff_(today) {
           localStorage.setItem('mog_last_side', sib.side);
         }
       } catch (e) { /* best effort: the other side asks again */ }
-      window.location.href = '../' + encodeURIComponent(slug) + '/';
+      const page = managePageFor_(String(window.location.hash || '').replace('#', ''));
+      const keep = (MANAGE_PAGES_[page] || page === 'history' || page === 'settings') ? '#' + page : '';
+      window.location.href = '../' + encodeURIComponent(slug) + '/' + keep;
     });
   }
   function liveName_() {
@@ -9829,7 +9833,7 @@ function parFlagCutoff_(today) {
   function renderSettings() {
     const view = $('view-settings');
     const initials = (state.location || 'L').split(' ').map(s => s[0]).join('').slice(0, 2).toUpperCase();
-    const versionStr = '0.44.0';
+    const versionStr = '0.44.1';
     const langLabel = state.lang === 'en' ? 'English' : 'Español';
 
     view.innerHTML =
