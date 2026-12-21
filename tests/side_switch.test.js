@@ -12,7 +12,8 @@
 //     side pressed with its count and the other side as a button to its
 //     page, BOH on the left; no switch without a sibling (or a bad slug);
 //     a PIN kept at the other side is tried here, one kept at any other
-//     store is not
+//     store is not; the switch opens the other side on the same Manage page,
+//     Order history or Settings, never with anything else in the address
 // (The hub's side of it is gate hub_side.) Each has a planted-defect control.
 //
 // Run bare: node tests/side_switch.test.js. A passing run ends with "side_switch: ALL PASS".
@@ -131,6 +132,38 @@ async function appProblems(template) {
   if (kept('rprfo', 'rpr', 'rprfo') !== '1111') bad('the PIN kept at the other side is not tried here');
   if (kept('tnyt', 'rpr', 'rprfo') !== '') bad('a PIN kept at another store is tried (audit #54)');
   if (kept('tnyt', 'rpr', '') !== '') bad('an empty other side lets any store try the PIN');
+
+  // The switch opens the other side on the same Manage page, Order history or
+  // Settings; anything else in the address stays behind. The name and the
+  // side used last go along.
+  const go = hash => {
+    const ls = new Map([['mog_name_rpr', 'Ana']]);
+    const ctx = {
+      String, encodeURIComponent,
+      window: { MOG_SUPABASE: { slug: 'rpr' }, location: { hash, href: '' } },
+      localStorage: { getItem: k => (ls.has(k) ? ls.get(k) : null), setItem: (k, v) => ls.set(k, String(v)) },
+      state: { currentView: 'manage', isManagerMode: false },
+      direct: { sibling: { slug: 'rprfo', side: 'FOH', vendorsToday: 5 } },
+      leaveManage_: proceed => proceed(),
+      leaveAppScreen_: async () => true
+    };
+    vm.createContext(ctx);
+    // MANAGE_PAGES_ sits inside the app's script, not at its top level: read its object as written.
+    const pages = /const MANAGE_PAGES_ = (\{[^}]*\});/.exec(template);
+    if (!pages) throw new Error('MANAGE_PAGES_ not found in the template');
+    vm.runInContext(slices(template, ['storeSlug_', 'liveNameKey_', 'liveName_', 'siblingSide_', 'goSide_', 'managePageFor_']) +
+                    '\nvar MANAGE_PAGES_ = ' + pages[1] + ';', ctx);
+    ctx.goSide_('rprfo');
+    return new Promise(r => setImmediate(() => r({ href: ctx.window.location.href, ls })));
+  };
+  let g = await go('#items');
+  if (g.href !== '../rprfo/#items') bad('from Items, the switch opens ' + g.href + ', not ../rprfo/#items');
+  if (g.ls.get('mog_name_rprfo') !== 'Ana' || g.ls.get('mog_last_side') !== 'FOH' || g.ls.get('mog_hub_last_slug') !== 'rprfo')
+    bad('the name or the side used last did not go along: ' + JSON.stringify(Array.from(g.ls)));
+  if ((g = await go('#history')).href !== '../rprfo/#history') bad('from Order history, the switch opens ' + g.href);
+  if ((g = await go('#healthcheck')).href !== '../rprfo/#overview') bad('the old Health check address opens ' + g.href);
+  if ((g = await go('#sr=' + 'a'.repeat(64))).href !== '../rprfo/') bad('a Store Reports code went along: ' + g.href);
+  if ((g = await go('')).href !== '../rprfo/') bad('from Today, the switch opens ' + g.href);
   return out;
 }
 
@@ -159,7 +192,13 @@ const CONTROLS = [
     replace: "    return (s && (s.side === 'BOH' || s.side === 'FOH')) ? s : null;" },
   { name: 'a PIN kept at any store is tried', where: 'app',
     find: "      return (!slug || slug === storeSlug_() || (!!sib && sib === storeSlug_())) ? pin : '';",
-    replace: "      return pin;" }
+    replace: "      return pin;" },
+  { name: 'the switch always opens Today', where: 'app',
+    find: "      window.location.href = '../' + encodeURIComponent(slug) + '/' + keep;",
+    replace: "      window.location.href = '../' + encodeURIComponent(slug) + '/';" },
+  { name: 'the switch carries anything in the address', where: 'app',
+    find: "      const keep = (MANAGE_PAGES_[page] || page === 'history' || page === 'settings') ? '#' + page : '';",
+    replace: "      const keep = window.location.hash || '';" }
 ];
 
 (async () => {
