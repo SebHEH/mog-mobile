@@ -91,6 +91,8 @@
     .b-muted { background: #ebe9e0; color: #4a4945; }
     .it-foot { padding: 12px 16px; border-top: 1px solid #ecebe5; font-size: 12.5px; color: #6b6a65; }
     .it-empty { padding: 28px 18px; color: #5f5e5a; text-align: center; }
+    .it-empty .pn-btn { margin-top: 12px; }
+    .it-note { padding: 10px 14px; border-radius: 12px; background: #ebe9e0; border: 1px solid #dad7cc; color: #4a4945; font-size: 13.5px; font-weight: 600; }
 
     /* New from LTOs (docs/MOG_LTO_Spec.md step 5): a banner per running LTO
        with items to set up, those items pinned first, and a chip on every
@@ -179,11 +181,16 @@
     .pn-callout.over { background: #eef3fc; border: 1px solid #c9d8f2; color: #1d3a63; }
     .pn-callout.muted { background: #f5f4ed; border: 1px solid #e6e4dd; color: #4a4945; }
     .pn-callout b { display: block; margin-bottom: 3px; }
-    .pn-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 22px; border-top: 1px solid #ecebe5; background: #fff; }
+    .pn-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; padding: 12px 22px; border-top: 1px solid #ecebe5; background: #fff; }
     .pn-status { flex-basis: 100%; font-size: 13px; min-height: 0; }
     .pn-status.err { color: #a3261a; }
     .pn-status.ok { color: #1a6b48; }
-    .pn-danger { border: 0; background: none; padding: 6px 4px; color: #a3261a; font-weight: 600; font-size: 13px; cursor: pointer; margin-right: auto; }
+    /* Delete item sits apart from Save, below the footer (edit only). */
+    .pn-dangerzone { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 22px 16px; border-top: 1px dashed #e2a59d; background: #fff; }
+    .pn-dangerzone p { flex: 1 1 200px; margin: 0; font-size: 12.5px; color: #5f5e5a; line-height: 1.45; }
+    .pn-dangerzone p b { color: #1f1e1b; }
+    .pn-danger { height: 36px; padding: 0 14px; border: 1px solid #a3261a; border-radius: 10px; background: #fff; color: #a3261a; font-weight: 600; font-size: 13px; cursor: pointer; }
+    .pn-danger:hover { background: #fdf0ee; }
     .pn-another { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-right: auto; cursor: pointer; }
     .pn-btn { height: 40px; padding: 0 16px; border: 1px solid rgba(0,0,0,0.18); border-radius: 10px; background: #fff; font-weight: 600; cursor: pointer; }
     .pn-btn.primary { border: 0; background: var(--web-accent, #2d8c6b); color: var(--web-accent-text, #fff); font-weight: 700; }
@@ -1930,6 +1937,7 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
     <div id="it-main">
       <div id="it-ltos"></div>
       <div id="it-toolbar"></div>
+      <div id="it-viewnote" class="it-note" role="status" hidden></div>
       <div class="it-card">
         <table class="it-table">
           <thead id="it-thead"></thead>
@@ -2052,11 +2060,14 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
     }
 
     // ---- The list ----
-    function inView(it) {
-      if (S.view === 'active' && !it.active) return false;
-      if (S.view === 'setup' && !needsSetup(it)) return false;
-      if (S.view === 'review' && !hasReview(it)) return false;
-      if (S.view === 'inactive' && it.active) return false;
+    function inView(it) { return inViewAs(it, S.view); }
+    // One filter for the list and the pills' counts: a pill's number is the
+    // rows it shows with the other filters as they are.
+    function inViewAs(it, view) {
+      if (view === 'active' && !it.active) return false;
+      if (view === 'setup' && !needsSetup(it)) return false;
+      if (view === 'review' && !hasReview(it)) return false;
+      if (view === 'inactive' && it.active) return false;
       if (S.vendor) {
         var on = onVendor(it, S.vendor);
         if (S.onOff === 'on' ? !on : on) return false;
@@ -2097,12 +2108,12 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
       return { pin: pin, rest: rest, all: pin.concat(rest) };
     }
     function countView(v) {
-      return S.items.filter(function (it) {
-        if (v === 'active') return it.active;
-        if (v === 'setup') return needsSetup(it);
-        if (v === 'review') return hasReview(it);
-        return !it.active;
-      }).length;
+      return S.items.filter(function (it) { return inViewAs(it, v); }).length;
+    }
+    // "Clear filters" on an empty list: back to the page's opening view.
+    function clearFilters() {
+      S.q = ''; S.view = 'active'; S.vendor = ''; S.onOff = 'on'; S.area = '';
+      render();
     }
 
     function shortDate(iso) {
@@ -2142,9 +2153,16 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
       document.getElementById('it-ltos').innerHTML = h;
     }
 
-    function renderToolbar() {
+    // The view pills, each with its count; redrawn alone while typing a search.
+    function chipsHtml() {
       var labels = { active: T('Active', 'Activos'), setup: T('Needs setup', 'Por configurar'),
                      review: T('Par review', 'Revisión de par'), inactive: T('Inactive', 'Inactivos') };
+      return VIEWS.map(function (v) {
+        var dot = v === 'setup' ? '<span class="it-dot setup" aria-hidden="true"></span>' : v === 'review' ? '<span class="it-dot review" aria-hidden="true"></span>' : '';
+        return '<button type="button" class="it-chip" data-view="' + v + '" aria-pressed="' + (S.view === v) + '">' + dot + esc(labels[v]) + ' · ' + countView(v) + '</button>';
+      }).join('');
+    }
+    function renderToolbar() {
       var h = '<label class="it-search">' + icon('search') +
         '<input type="search" id="it-q" placeholder="' + esc(T('Search items', 'Buscar artículos')) + '" aria-label="' +
         esc(T('Search items', 'Buscar artículos')) + '" value="' + esc(S.q) + '"></label>';
@@ -2162,10 +2180,7 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
         '<option value="">' + esc(T('All areas', 'Todas las áreas')) + '</option>' +
         S.areas.map(function (a) { return '<option value="' + esc(a) + '"' + (a === S.area ? ' selected' : '') + '>' + esc(a) + '</option>'; }).join('') +
         '<option value="__none"' + (S.area === '__none' ? ' selected' : '') + '>' + esc(T('No storage area', 'Sin área')) + '</option></select>';
-      h += '<div class="it-chips" role="group" aria-label="' + esc(T('Show', 'Mostrar')) + '">' + VIEWS.map(function (v) {
-        var dot = v === 'setup' ? '<span class="it-dot setup" aria-hidden="true"></span>' : v === 'review' ? '<span class="it-dot review" aria-hidden="true"></span>' : '';
-        return '<button type="button" class="it-chip" data-view="' + v + '" aria-pressed="' + (S.view === v) + '">' + dot + esc(labels[v]) + ' · ' + countView(v) + '</button>';
-      }).join('') + '</div>';
+      h += '<div class="it-chips" id="it-chips" role="group" aria-label="' + esc(T('Show', 'Mostrar')) + '">' + chipsHtml() + '</div>';
       var bar = document.getElementById('it-toolbar');
       var focused = document.activeElement && document.activeElement.id === 'it-q';
       var caret = focused ? document.activeElement.selectionStart : null;
@@ -2225,11 +2240,16 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
       renderHead(rows);
       var openId = S.panel && S.panel.mode === 'edit' ? S.panel.id : null;
       var tb = document.getElementById('it-tbody');
+      var note = document.getElementById('it-viewnote');
+      note.hidden = S.view !== 'inactive';
+      note.textContent = note.hidden ? '' : T('Showing inactive items: they’re off every count list.', 'Mostrando artículos inactivos: no están en ninguna lista de conteo.');
       if (!rows.length) {
         var msg = !S.items.length
           ? T('No items yet. Import them from MarginEdge, or add one with Add item.', 'Todavía no hay artículos. Impórtalos de MarginEdge, o agrega uno con Agregar artículo.')
           : T('No items match these filters.', 'Ningún artículo coincide con estos filtros.');
-        tb.innerHTML = '<tr><td class="it-empty" colspan="5">' + esc(msg) + '</td></tr>';
+        var filtered = S.items.length && (S.view !== 'active' || S.q || S.vendor || S.area);
+        tb.innerHTML = '<tr><td class="it-empty" colspan="5">' + esc(msg) +
+          (filtered ? '<br><button type="button" class="pn-btn" data-clearfilters="1">' + esc(T('Clear filters', 'Quitar filtros')) + '</button>' : '') + '</td></tr>';
       } else if (!list.pin.length) {
         tb.innerHTML = rows.map(function (it) { return rowHtml(it, false, openId); }).join('');
       } else {
@@ -2506,10 +2526,14 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
       h += '</div>';
 
       h += '<div class="pn-foot"><span class="pn-missing" id="pn-missing" hidden></span><div class="pn-status" id="pn-status"></div>' +
-        (edit ? '<button type="button" class="pn-danger" id="pn-delete">' + esc(T('Delete item…', 'Eliminar artículo…')) + '</button>'
-              : '<label class="pn-another"><input type="checkbox" id="pn-another"' + (S.addAnother ? ' checked' : '') + '>' + esc(T('Add another after this', 'Agregar otro después')) + '</label>') +
+        (edit ? '' : '<label class="pn-another"><input type="checkbox" id="pn-another"' + (S.addAnother ? ' checked' : '') + '>' + esc(T('Add another after this', 'Agregar otro después')) + '</label>') +
         '<button type="button" class="pn-btn" id="pn-cancel">' + esc(T('Cancel', 'Cancelar')) + '</button>' +
         '<button type="button" class="pn-btn primary" id="pn-save">' + esc(edit ? T('Save changes', 'Guardar cambios') : T('Add item', 'Agregar artículo')) + '</button></div>';
+      if (edit) {
+        h += '<div class="pn-dangerzone"><p>' + esc(T('Takes ', 'Quita ')) + '<b>' + esc(it.name) + '</b>' +
+          esc(T(' off every list and out of the catalog. Undo is in Changes.', ' de todas las listas y del catálogo. Puedes deshacerlo en Cambios.')) + '</p>' +
+          '<button type="button" class="pn-danger" id="pn-delete">' + esc(T('Delete item…', 'Eliminar artículo…')) + '</button></div>';
+      }
 
       pn.innerHTML = h;
       pn.hidden = false;
@@ -2612,7 +2636,7 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
       });
       var tb = document.getElementById('it-toolbar');
       tb.addEventListener('input', function (e) {
-        if (e.target.id === 'it-q') { S.q = e.target.value; renderTable(); renderBulk(); }
+        if (e.target.id === 'it-q') { S.q = e.target.value; renderTable(); renderBulk(); document.getElementById('it-chips').innerHTML = chipsHtml(); }
       });
       tb.addEventListener('change', function (e) {
         if (e.target.id === 'it-vendor') { S.vendor = e.target.value; S.onOff = 'on'; render(); }
@@ -2637,6 +2661,7 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
         }
       });
       document.getElementById('it-tbody').addEventListener('click', function (e) {
+        if (e.target.closest('button[data-clearfilters]')) { clearFilters(); return; }
         var chk = e.target.closest('input[data-chk]');
         if (chk) {
           var id = chk.getAttribute('data-chk');

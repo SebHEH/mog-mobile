@@ -368,6 +368,19 @@
     .tab.active { color: var(--teal); }
     .tab.busy { opacity: 0.6; pointer-events: none; }
     .tab:active { opacity: 0.6; }
+    /* A line under the active tab that slides to the next one (transform
+       only; still under reduced motion). Browsers without :has() show none. */
+    @supports selector(:has(*)) {
+      .tabbar { position: relative; }
+      .tabbar::before {
+        content: ''; position: absolute; left: 0; bottom: calc(env(safe-area-inset-bottom, 0px) + 2px);
+        width: calc(100% / 3); height: 3px; pointer-events: none;
+        background: linear-gradient(var(--teal), var(--teal)) center / 28px 3px no-repeat;
+        transition: transform 0.25s ease;
+      }
+      .tabbar:has(> .tab.active[data-tab="history"])::before { transform: translateX(100%); }
+      .tabbar:has(> .tab.active[data-tab="settings"])::before { transform: translateX(200%); }
+    }
 
     .section-label {
       font-size: 11px;
@@ -405,6 +418,21 @@
     .side-switch button.on { background: var(--bg); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,0.12); cursor: default; }
     .side-switch .ss-side { font-size: 15px; font-weight: 700; }
     .side-switch .ss-sub { font-size: 12px; font-weight: 500; color: var(--text-2); }
+    /* The pressed side's white pill slides across when the other side is
+       picked (goSide_ adds .going just before it opens; transform only). */
+    @supports selector(:has(*)) {
+      .side-switch { position: relative; }
+      .side-switch::before {
+        content: ''; position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc(50% - 6px);
+        border-radius: 9px; background: var(--bg); box-shadow: 0 1px 3px rgba(0,0,0,0.12);
+        pointer-events: none; transition: transform 0.25s ease;
+      }
+      .side-switch:has(> button.on:last-child)::before,
+      .side-switch.going:has(> button.on:first-child)::before { transform: translateX(calc(100% + 4px)); }
+      .side-switch.going:has(> button.on:last-child)::before { transform: none; }
+      .side-switch button { position: relative; z-index: 1; }
+      .side-switch button.on { background: transparent; box-shadow: none; }
+    }
     #rail-side-switch[hidden] { display: none; }
     #rail-side-switch .side-switch { margin: 0 4px 12px; }
     #rail-side-switch .side-switch button { min-height: 44px; }
@@ -713,6 +741,18 @@
     }
     .vendor-card.tappable { cursor: pointer; }
     .vendor-card.tappable:active { filter: brightness(0.97); }
+    /* The card opens from a real button on the vendor's name (keyboard and
+       screen readers), stretched over the card; the card's own buttons sit
+       above it. */
+    .vendor-card { position: relative; }
+    .vc-open {
+      background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit;
+      letter-spacing: inherit; text-align: left; cursor: pointer;
+    }
+    .vc-open::after { content: ''; position: absolute; inset: 0; border-radius: var(--r-lg); }
+    .vc-open:focus { outline: none; }
+    .vc-open:focus-visible::after { outline: 2px solid var(--teal-dark); outline-offset: 2px; }
+    .vendor-card .pill-mark, .vendor-card .vc-btn { position: relative; z-index: 1; }
 
     /* Status-tinted cards — soft tints, not saturated, so 9 stacked cards
        don't burn the user's eyes. The pill on the right keeps the explicit
@@ -757,22 +797,17 @@
     .vendor-card.cutoff-missed.status-todo {
       background: var(--status-todo-bg-dim);
     }
-    /* Inline urgency badges in the meta line. Use existing spacing
-       conventions (small middot, badge-style spans) so the meta row
-       stays compact. */
-    .cutoff-badge-warn {
-      display: inline-flex; align-items: center; gap: 3px;
-      font-size: 11px; font-weight: 600;
-      padding: 1px 6px; border-radius: 3px;
-      background: #fff3e0; color: #c2410c;
+    /* Inline urgency chips in the meta line, each on its own white or solid
+       background so they read on the pink and amber card tints (at least
+       4.5:1, gate ui_pass). Fixed colours, like the tints. */
+    .cutoff-badge-warn, .cutoff-badge-missed {
+      display: inline-flex; align-items: center; gap: 4px;
+      font-size: 11px; font-weight: 700; line-height: 1.3;
+      padding: 2px 8px; border-radius: 999px; white-space: nowrap;
     }
-    .cutoff-badge-missed {
-      display: inline-flex; align-items: center; gap: 3px;
-      font-size: 11px; font-weight: 600;
-      padding: 1px 6px; border-radius: 3px;
-      background: #fee2e2; color: #991b1b;
-    }
-    .cutoff-badge-warn i, .cutoff-badge-missed i { font-size: 11px; }
+    .cutoff-badge-warn { background: #ffffff; color: #9a3412; box-shadow: inset 0 0 0 1px #f5b27a; }
+    .cutoff-badge-missed { background: #991b1b; color: #ffffff; }
+    .cutoff-badge-warn i, .cutoff-badge-missed i { font-size: 12px; }
 
     .vendor-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
     .vendor-name { font-size: 16px; font-weight: 600; }
@@ -860,20 +895,29 @@
     .inv-deleted-meta { display: block; font-size: 11px; font-weight: 500; margin-top: 2px; }
     .inv-state i { margin-right: 3px; }
 
-    /* Count screen */
-    .count-progress {
-      background: var(--bg-soft);
-      border-radius: var(--r-md);
-      padding: 12px 14px;
-      margin-bottom: 12px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      font-size: 13px;
-      color: var(--text-2);
-      gap: 10px;
+    /* Count screen. The bar pinned under the list (mockup option A): sticky
+       in the scroller, so above the tab bar on a phone and at the bottom of
+       the count pane on a computer; in the flow, so the last row is never
+       under it. The screen's own bottom padding moves into the bar. */
+    #view-count { padding-bottom: 0; }
+    .count-bar {
+      position: sticky; bottom: 0; z-index: 6;
+      display: flex; align-items: center; gap: 8px;
+      margin: 18px -14px 0; padding: 12px 14px;
+      background: var(--bg); border-top: 0.5px solid var(--border-2);
+      box-shadow: 0 -2px 10px rgba(0,0,0,0.06);
     }
-    .count-progress-strong { color: var(--text); font-weight: 600; }
+    html.desk #view-count .count-bar { margin: 18px -32px 0; padding: 12px 32px 16px; }
+    .cb-line { position: absolute; left: 0; right: 0; top: -0.5px; height: 3px; background: var(--bg-mute); overflow: hidden; }
+    .cb-line span { display: block; height: 100%; background: var(--teal); transform-origin: left; transition: transform 0.2s ease; }
+    .cb-count { flex: none; margin: 0 4px 0 0; display: flex; flex-direction: column; line-height: 1.15; }
+    .cb-num { font-size: 16px; font-weight: 700; color: var(--text); white-space: nowrap; }
+    .cb-word { font-size: 12px; color: var(--text-2); }
+    .count-bar .cta, .count-bar .cta-secondary {
+      flex: 1 1 0; width: auto; min-width: 0; min-height: 46px; margin: 0;
+      padding: 8px 10px; font-size: 14px; line-height: 1.2;
+    }
+    .count-bar .cta { font-weight: 700; }
 
     /* Sticky column header strip — pinned to the top of the scroll area
        so the user always knows which column is on-hand vs order while
@@ -920,6 +964,15 @@
       border-bottom: 0.5px solid var(--border);
     }
     .item:last-of-type { border-bottom: none; }
+    /* A count that just reached the server: a soft flash and a check
+       (pulseSaved_; none under reduced motion). */
+    .item.saved-pulse { position: relative; animation: liveFlash 0.6s ease-out; }
+    .item.saved-pulse::after {
+      content: '✓'; position: absolute; left: -13px; top: 50%; margin-top: -9px;
+      font-size: 13px; font-weight: 700; color: var(--teal-dark); opacity: 0;
+      animation: savedCheck 0.6s ease-out;
+    }
+    @keyframes savedCheck { 0% { opacity: 0; transform: scale(0.6); } 30% { opacity: 1; transform: scale(1); } 100% { opacity: 0; } }
     .item-info { flex: 1; min-width: 0; }
     .item-name { font-size: 15px; font-weight: 500; margin: 0; }
     .item-meta { font-size: 12px; color: var(--text-3); margin: 2px 0 0; font-style: italic; }
@@ -1062,6 +1115,13 @@
     .checkin-meta { margin-top: 2px; font-size: 12px; color: var(--text-2); }
     .checkin-btn { flex: none; min-height: 40px; padding: 0 14px; border: none; border-radius: 10px; background: #1d4f8a; color: #fff; font: inherit; font-size: 13px; font-weight: 700; }
     .checkin-done { margin: 0 4px 12px; font-size: 12px; color: var(--text-2); }
+    /* Two or more to check in: one warm summary card, the cards under it on Show. */
+    .checkin-card.checkin-sum { background: var(--warn-fill); border-color: var(--warn-border); color: var(--amber-dark); }
+    .checkin-sum .checkin-icon { background: #fff; color: var(--warn-text); }
+    .checkin-sum .checkin-meta { color: var(--warn-text); }
+    .checkin-toggle { flex: none; min-height: 40px; padding: 0 14px; border: 1px solid var(--warn-border); border-radius: 10px;
+      background: #fff; color: var(--amber-dark); font: inherit; font-size: 13px; font-weight: 700; }
+    .checkin-list[hidden] { display: none; }
     .name-backdrop.checkin { align-items: stretch; }
     .name-sheet.checkin { border-radius: 0; height: 100%; box-sizing: border-box; overflow-y: auto; display: flex; flex-direction: column;
                           padding-top: calc(8px + env(safe-area-inset-top)); background: var(--bg-soft); }
@@ -1332,6 +1392,11 @@
 
     .settings-value { font-size: 13px; color: var(--text-2); display: flex; align-items: center; gap: 4px; white-space: nowrap; }
     .settings-value i { font-size: 16px; color: var(--text-3); }
+    /* Counting as, with no name picked: said in red, and a button to the sheet. */
+    .name-missing { color: #b42318; font-weight: 600; }   /* not var(--red): Roll Play's is 3.5:1 on white; this is 6.4:1 */
+    .settings-value.name-unset { flex-wrap: wrap; justify-content: flex-end; row-gap: 6px; max-width: 60%; }
+    .name-pick-btn { margin-left: 2px; min-height: 36px; padding: 0 12px; border: 1px solid var(--teal); border-radius: 999px;
+      background: var(--bg); color: var(--teal-dark); font: inherit; font-size: 13px; font-weight: 700; }
 
     /* PIN screen */
     .pin-screen {
@@ -1396,6 +1461,10 @@
     .pin-error {
       color: var(--red); font-size: 13px; font-weight: 500;
       min-height: 18px; margin-bottom: 14px;
+    }
+    .pin-label {
+      width: 100%; max-width: 280px; margin: 0 0 6px;
+      font-size: 13px; font-weight: 600; color: var(--text-2); text-align: center;
     }
     /* A line above the PIN box: Store Reports' link has expired, or the
        session it gave has ended (showPinScreen's note, schema v38). */
@@ -1481,7 +1550,26 @@
     .loading-bar-label {
       font-size: 14px; color: var(--text-2);
     }
-    .loading-bar-label-strong { color: var(--text); font-weight: 600; }
+    /* Placeholder rows while Today's vendors or a count list load
+       (renderSkeleton_): grey bars with a gentle shimmer. */
+    .skel-row { display: flex; align-items: center; gap: 12px; padding: 14px 0; border-bottom: 0.5px solid var(--border); }
+    .skel.cards .skel-row { padding: 14px; margin-bottom: 10px; border: 0.5px solid var(--border); border-radius: var(--r-lg); }
+    .skel-text { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+    .skel-bar {
+      display: block; height: 12px; width: 70%; border-radius: 6px;
+      background: linear-gradient(90deg, #e8e6df 25%, #f3f2ec 50%, #e8e6df 75%) 0 0 / 200% 100%;
+      animation: skelShimmer 1.4s ease-in-out infinite;
+    }
+    .skel-bar.short { width: 40%; height: 10px; }
+    .skel-bar.end { flex: none; width: 96px; height: 32px; border-radius: 999px; }
+    .skel.cards .skel-bar.end { width: 84px; height: 28px; }
+    @keyframes skelShimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+
+    /* Reduced motion: no slides, pulses or shimmer. */
+    @media (prefers-reduced-motion: reduce) {
+      .tabbar::before, .side-switch::before, .cb-line span { transition: none; }
+      .item.saved-pulse, .item.saved-pulse::after, .skel-bar { animation: none; }
+    }
 
     /* Error state */
     .error-state { padding: 32px 24px; text-align: center; }
@@ -1742,6 +1830,7 @@
       padding: 3px 10px;
       border-radius: 12px;
       cursor: pointer;
+      flex: none; white-space: nowrap;
     }
     .manager-banner.show ~ .topbar { padding-top: 10px; }
 
@@ -1888,7 +1977,7 @@
     html.desk .pin-title-desk { display: inline; }
     html.desk .pin-title { font-size: 32px; text-align: left; margin-bottom: 8px; }
     html.desk .pin-sub, html.desk .pin-help, html.desk .pin-switch-store, html.desk .pin-error { text-align: left; }
-    html.desk .pin-note { text-align: left; }
+    html.desk .pin-note, html.desk .pin-label { text-align: left; }
     html.desk .pin-input { text-align: left; padding-left: 18px; }
 
     /* Signing back in (a reload while signed in): this instead of the PIN
@@ -2891,6 +2980,7 @@ function parFlagCutoff_(today) {
     <!-- Store Reports' link has expired, or the session it gave has ended
          (showPinScreen's note, schema v38). -->
     <p class="pin-note" id="pin-note" role="status" hidden></p>
+    <label class="pin-label" for="pin-input"><span class="lang-en">Store PIN</span><span class="lang-es">PIN de la tienda</span></label>
     <input class="pin-input" id="pin-input" type="password" inputmode="numeric"
            autocomplete="off" maxlength="8" placeholder="••••">
     <p class="pin-error" id="pin-error"></p>
@@ -3053,8 +3143,8 @@ function parFlagCutoff_(today) {
         <span class="lang-es">Modo gerente &mdash; <strong id="manager-store-es">&nbsp;</strong></span>
       </span>
       <button class="exit-btn" id="manager-exit-btn" type="button">
-        <span class="lang-en">Exit</span>
-        <span class="lang-es">Salir</span>
+        <span class="lang-en">Exit manager</span>
+        <span class="lang-es">Salir de gerente</span>
       </button>
     </div>
 
@@ -3878,8 +3968,9 @@ function parFlagCutoff_(today) {
       elseCounted:      { en: "Counted on {v}'s list today", es: 'Contado hoy en la lista de {v}' },
       elseHelp:         { en: 'To count one here, clear its count on that list.', es: 'Para contarlo aquí, borra su conteo en esa lista.' },
       counted:          { en: 'counted', es: 'contados' },
+      countedOf:        { en: '{n} of {total}', es: '{n} de {total}' },
       reviewOrder:      { en: 'Review order', es: 'Revisar pedido' },
-      saveContinue:     { en: 'Save and continue later', es: 'Guardar y continuar después' },
+      saveForLater:     { en: 'Save for later', es: 'Guardar para después' },
       saving:           { en: 'Saving…', es: 'Guardando…' },
       saveError:        { en: "Couldn't save. Try again.", es: 'No se pudo guardar. Intenta de nuevo.' },
       backToCount:      { en: 'Back to count', es: 'Volver a contar' },
@@ -3920,6 +4011,12 @@ function parFlagCutoff_(today) {
       hsItemsN:         { en: '{n} items', es: '{n} artículos' },
       hsItems1:         { en: '1 item', es: '1 artículo' },
       hsCheckedToday:   { en: 'Checked in today: {list}', es: 'Recibido hoy: {list}' },
+      hsSumFrom:        { en: '{n} to check in from {v}', es: '{n} por recibir de {v}' },
+      hsSum:            { en: '{n} to check in', es: '{n} por recibir' },
+      hsOldest:         { en: 'Oldest {day}: {k} days waiting', es: 'La más antigua, {day}: {k} días esperando' },
+      hsOldest1:        { en: 'Oldest {day}: 1 day waiting', es: 'La más antigua, {day}: 1 día esperando' },
+      hsShowN:          { en: 'Show {n}', es: 'Ver {n}' },
+      hsHide:           { en: 'Hide', es: 'Ocultar' },
       hsLeadHeld:       { en: "HEH's own items you ordered from {v} on {day}. Count what came off the truck.", es: 'Los artículos propios de HEH que pediste a {v} el {day}. Cuenta lo que llegó.' },
       hsLeadShipped:    { en: 'What Happy Supply shipped{from}. Count what came off the truck.', es: 'Lo que envió Happy Supply{from}. Cuenta lo que llegó.' },
       hsChangeShort:    { en: 'Fewer than shipped? Type what came.', es: '¿Llegaron menos de las enviadas? Escribe lo que llegó.' },
@@ -3940,7 +4037,13 @@ function parFlagCutoff_(today) {
       someone:          { en: 'Someone', es: 'Alguien' },
       countingNow:      { en: 'counting', es: 'contando' },
       countingAs:       { en: 'Counting as', es: 'Contando como' },
-      notSet:           { en: 'Not set', es: 'Sin nombre' },
+      noNameYet:        { en: 'No name yet', es: 'Sin nombre aún' },
+      pickYourName:     { en: 'Pick your name', es: 'Elige tu nombre' },
+      mgrExitTitle:     { en: 'Exit manager mode?', es: '¿Salir del modo gerente?' },
+      mgrExitMsg:       { en: 'You go back to the store list. Opening a store again asks for a PIN.',
+                          es: 'Vuelves a la lista de tiendas. Al abrir una tienda de nuevo te pide un PIN.' },
+      mgrExitStay:      { en: 'Stay', es: 'Quedarme' },
+      mgrExit:          { en: 'Exit manager', es: 'Salir de gerente' },
       lastCountBy:      { en: 'Last count by', es: 'Último conteo de' },
       qePar:            { en: 'Par', es: 'Par' },
       qeToday:          { en: 'today', es: 'hoy' },
@@ -4264,6 +4367,19 @@ function parFlagCutoff_(today) {
     }
   }
 
+  // Exit manager asks first: it leaves the store, and coming back takes a PIN.
+  async function onManagerExitClick_() {
+    const ok = await showConfirm({
+      kind: 'warn',
+      icon: 'logout',
+      title: t('mgrExitTitle'),
+      msg:   t('mgrExitMsg'),
+      confirmLabel: t('mgrExit'),
+      cancelLabel:  t('mgrExitStay')
+    });
+    if (ok) exitManagerMode();
+  }
+
   function exitManagerMode() {
     try {
       sessionStorage.removeItem('mog_master_pin');
@@ -4463,6 +4579,7 @@ function parFlagCutoff_(today) {
       } catch (e) { /* best effort: the other side asks again */ }
       const page = managePageFor_(String(window.location.hash || '').replace('#', ''));
       const keep = (MANAGE_PAGES_[page] || page === 'history' || page === 'settings') ? '#' + page : '';
+      document.querySelectorAll('.side-switch').forEach(s => s.classList.add('going'));   // the pill slides while it opens
       window.location.href = '../' + encodeURIComponent(slug) + '/' + keep;
     });
   }
@@ -5332,7 +5449,12 @@ function parFlagCutoff_(today) {
         errEl.textContent = t('pinLockedError').replace('{minutes}', mins);
       }
       else if (m === 'CONFIG_MISSING') errEl.textContent = t('pinConfigError');
-      else if (m === 'Invalid PIN') errEl.textContent = t('pinError');
+      else if (m === 'Invalid PIN') {
+        // Empty and ready for the next try; the line stays under the field.
+        errEl.textContent = t('pinError');
+        $('pin-input').value = '';
+        $('pin-input').focus();
+      }
       else if (isNetworkError_(err)) errEl.textContent = t('pinNetworkError');
       // A BAD_JSON here means all three attempts got a page instead of the JSON
       // body — Google's serving layer, not our code. The raw text used to land
@@ -5564,8 +5686,8 @@ function parFlagCutoff_(today) {
   }
 
   function renderLoading(el) {
-    // Indeterminate loading bar — same visual family as renderLoadingBar
-    // and the transition overlay. We previously used a rotating spinner
+    // Indeterminate loading bar — same visual family as the transition
+    // overlay (Today and the count list use renderSkeleton_ instead). We previously used a rotating spinner
     // here but moved everything to bars for consistency: bars read more
     // clearly as "progress" and feel less ambiguous than a spinning
     // circle (which can look like the page hung).
@@ -5576,19 +5698,13 @@ function parFlagCutoff_(today) {
       '</div>';
   }
 
-  // Bar-style loader for vendor count screen — visually consistent with
-  // the mark-as-reviewed success bar. An indeterminate gray bar fills and
-  // resets in a loop while the data is fetched. Label sits above the bar
-  // (typically the vendor name).
-  function renderLoadingBar(el, label) {
-    el.innerHTML =
-      '<div class="loading-bar-state">' +
-        '<div class="loading-bar-label">' +
-          (state.lang === 'en' ? 'Loading ' : 'Cargando ') +
-          '<span class="loading-bar-label-strong">' + escapeHtml(label || '') + '</span>' +
-        '</div>' +
-        '<div class="bar md"><div class="bar-fill-indeterminate"></div></div>' +
-      '</div>';
+  // Placeholder rows shaped like what's loading: Today's vendor cards
+  // ('cards') or a count list's rows ('rows').
+  function renderSkeleton_(el, kind) {
+    const row = '<div class="skel-row"><span class="skel-text"><span class="skel-bar"></span><span class="skel-bar short"></span></span>' +
+      '<span class="skel-bar end"></span></div>';
+    el.innerHTML = '<div class="skel ' + kind + '" role="status" aria-label="' + escapeHtml(t('loading')) + '">' +
+      row.repeat(kind === 'cards' ? 5 : 8) + '</div>';
   }
   function renderError(el, retryFn) {
     el.innerHTML =
@@ -5817,6 +5933,7 @@ function parFlagCutoff_(today) {
         openHsReceive_(Number(btn.getAttribute('data-hs-receive')));
       });
     });
+    view.querySelectorAll('[data-hs-toggle]').forEach(btn => btn.addEventListener('click', () => hsToggleCheckIns_(btn)));
 
     // A vendor's Contact pill opens its contact sheet, not the vendor.
     view.querySelectorAll('.vc-btn[data-contact-vendor]').forEach(btn => {
@@ -5963,30 +6080,20 @@ function parFlagCutoff_(today) {
     //      The pre-existing format. Kept for vendors with cutoffs
     //      that aren't yet approaching, and for vendors with no
     //      cutoff at all (e.g. walk-in pickup).
-    let cutoffSegment = '';
+    let cutoffSegment = '', cutoffText = '';
     if (v.cutoffTime) {
+      const at = fmt12h(v.cutoffTime);
       if (urgency === 'missed') {
-        cutoffSegment =
-          ' &middot; <span class="cutoff-badge-missed">' +
-            '<i class="ti ti-alert-triangle" aria-hidden="true"></i>' +
-            escapeHtml(t('cutoffMissed')) +
-            ' (' + escapeHtml(fmt12h(v.cutoffTime)) + ')' +
-          '</span>';
+        cutoffText = t('cutoffMissed') + ' (' + at + ')';
+        cutoffSegment = ' &middot; <span class="cutoff-badge-missed">' +
+          '<i class="ti ti-alert-triangle" aria-hidden="true"></i>' + escapeHtml(cutoffText) + '</span>';
       } else if (urgency === 'approaching') {
-        cutoffSegment =
-          ' &middot; <span class="cutoff-badge-warn">' +
-            '<i class="ti ti-clock" aria-hidden="true"></i>' +
-            escapeHtml(t('cutoffApproaching')) +
-            ' ' + escapeHtml(fmt12h(v.cutoffTime)) +
-          '</span>';
-      } else if (status === 'reviewed' || status === 'sent') {
-        cutoffSegment =
-          ' &middot; ' + escapeHtml(t('orderByLabel')) +
-          ' ' + escapeHtml(fmt12h(v.cutoffTime));
+        cutoffText = t('cutoffApproaching') + ' ' + at;
+        cutoffSegment = ' &middot; <span class="cutoff-badge-warn">' +
+          '<i class="ti ti-clock" aria-hidden="true"></i>' + escapeHtml(cutoffText) + '</span>';
       } else {
-        cutoffSegment =
-          ' &middot; ' + escapeHtml(t('cutoff')) +
-          ' ' + escapeHtml(fmt12h(v.cutoffTime));
+        cutoffText = t((status === 'reviewed' || status === 'sent') ? 'orderByLabel' : 'cutoff') + ' ' + at;
+        cutoffSegment = ' &middot; ' + escapeHtml(cutoffText);
       }
     }
     // The number the count screen lists (shownItems_: each item on its main
@@ -5996,6 +6103,7 @@ function parFlagCutoff_(today) {
     const shown = shownCountFor_(v.name);
     const listed = shown !== null ? shown : (v.itemCount || 0);
     metaText = listed + ' ' + t(listed === 1 ? 'item' : 'items') + cutoffSegment;
+    let statusText = t('notStarted');   // for the name button's label
 
     if (status === 'sent') {
       // Vendor already has a LOG_ORDERS row stamped with the current cycle
@@ -6005,16 +6113,19 @@ function parFlagCutoff_(today) {
       // Rendered as a distinct grey "Submitted" state — neither red nor
       // green — to signal it isn't a fresh count.
       statusClass = ' status-sent';
-      pillHtml = '<span class="pill pill-sent"><i class="ti ti-archive" aria-hidden="true"></i>' + escapeHtml(t('submitted')) + '</span>';
+      statusText = t('submitted');
+      pillHtml = '<span class="pill pill-sent"><i class="ti ti-archive" aria-hidden="true"></i>' + escapeHtml(statusText) + '</span>';
     } else if (status === 'reviewed') {
       statusClass = ' status-reviewed';
-      pillHtml = '<span class="pill pill-done"><i class="ti ti-check" aria-hidden="true"></i>' + escapeHtml(t('reviewed')) + '</span>';
+      statusText = t('reviewed');
+      pillHtml = '<span class="pill pill-done"><i class="ti ti-check" aria-hidden="true"></i>' + escapeHtml(statusText) + '</span>';
     } else if (status === 'in_progress') {
       statusClass = ' status-progress';
       const entered = (v.enteredCount != null) ? v.enteredCount : null;
       // Denominator = what the count screen lists, so "entered X / Y" matches
       // it (and never falls below what's entered).
       const total   = Math.max(listed, entered || 0);
+      statusText = entered != null ? entered + ' / ' + total + ' ' + t('entered') : t('inProgress');
       // Two sub-cases:
       //   (a) entered > 0  → show a tappable "Mark reviewed" button in
       //       place of the passive pill. Lets the KM finish a vendor
@@ -6067,7 +6178,11 @@ function parFlagCutoff_(today) {
       '<div class="vendor-card tappable' + statusClass + urgencyClass + '" data-vendor="' + escapeHtml(v.name) + '">' +
         '<div class="vendor-row">' +
           '<div>' +
-            '<div class="vendor-name">' + escapeHtml(v.name) + contactHtml + '</div>' +
+            // The name is the card's button (stretched over it in CSS), so the
+            // Contact and Mark reviewed buttons are never inside a button.
+            '<div class="vendor-name"><button type="button" class="vc-open" aria-label="' +
+              escapeHtml([v.name, listed + ' ' + t(listed === 1 ? 'item' : 'items'), cutoffText, statusText].filter(Boolean).join(', ')) + '">' +
+              escapeHtml(v.name) + '</button>' + contactHtml + '</div>' +
             '<div class="vendor-meta">' + metaText + '</div>' + hsHtml +
             vendorLiveHtml_(v.name, status) +
           '</div>' +
@@ -6299,7 +6414,7 @@ function parFlagCutoff_(today) {
       return;
     }
     // No loading state when the payload is already in hand — it would flash.
-    if (!preloaded) renderLoading(view);
+    if (!preloaded) renderSkeleton_(view, 'cards');
     try {
       const data = preloaded || await api('getDashboard');
       state.cache.dashboard = data;
@@ -6556,7 +6671,7 @@ function parFlagCutoff_(today) {
     // genuinely have to wait (prefetch still in flight, or cold session
     // with no in-memory cache).
     if (!state.cache.vendorItems[vendor]) {
-      renderLoadingBar($('view-count'), vendor);
+      renderSkeleton_($('view-count'), 'rows');
     }
     try {
       // Goes through the shared fetcher so we hit the prefetch cache
@@ -7014,11 +7129,16 @@ function parFlagCutoff_(today) {
     if (!open.length && !done.length) return '';
     let html = '';
     if (open.length) {
-      html += '<div class="section-label">' + escapeHtml(t('hsToCheckIn')) + ' &middot; ' + open.length + '</div>' + open.map(o =>
+      const cards = open.map(o =>
         '<div class="checkin-card"><span class="checkin-icon" aria-hidden="true"><i class="ti ti-package"></i></span>' +
         '<div class="checkin-text"><div class="checkin-name">' + escapeHtml(t('hsFromV').replace('{v}', hsCheckInVendor_(o))) + '</div>' +
         '<div class="checkin-meta">' + escapeHtml(hsCheckInMeta_(o)) + '</div></div>' +
         '<button type="button" class="checkin-btn" data-hs-receive="' + o.id + '">' + escapeHtml(t('hsCheckIn')) + '</button></div>').join('');
+      html += '<div class="section-label">' + escapeHtml(t('hsToCheckIn')) + ' &middot; ' + open.length + '</div>';
+      // Two or more: one summary card, the cards under it on Show (open or
+      // closed for this session only, state.hsCheckInOpen).
+      html += open.length === 1 ? cards : hsCheckInSumHtml_(open) +
+        '<div class="checkin-list" id="hs-checkin-list"' + (state.hsCheckInOpen ? '' : ' hidden') + '>' + cards + '</div>';
     }
     if (done.length) {
       const at = iso => new Date(iso).toLocaleTimeString(state.lang === 'es' ? 'es-US' : 'en-US', { hour: 'numeric', minute: '2-digit' });
@@ -7026,6 +7146,31 @@ function parFlagCutoff_(today) {
         done.map(o => o.number + ' ' + at(o.receivedAt) + (o.receivedBy ? ' · ' + o.receivedBy : '')).join(', '))) + '</p>';
     }
     return html;
+  }
+  // The summary card: how many, from whom when they're all from one vendor,
+  // and how long the oldest has waited (its cycle day to this phone's today).
+  function hsCheckInSumHtml_(open) {
+    const vendors = open.map(hsCheckInVendor_);
+    const oneVendor = vendors.every(v => v === vendors[0]);
+    const oldest = open.map(o => o.cycleDate).filter(Boolean).sort()[0];
+    const k = oldest ? Math.round((Date.parse(todayStr_() + 'T12:00:00Z') - Date.parse(oldest + 'T12:00:00Z')) / 86400000) : null;
+    return '<div class="checkin-card checkin-sum"><span class="checkin-icon" aria-hidden="true"><i class="ti ti-package"></i></span>' +
+      '<div class="checkin-text"><div class="checkin-name">' +
+        escapeHtml((oneVendor ? t('hsSumFrom') : t('hsSum')).replace('{n}', open.length).replace('{v}', vendors[0])) + '</div>' +
+        (k === null ? '' : '<div class="checkin-meta">' +
+          escapeHtml(t(k === 1 ? 'hsOldest1' : 'hsOldest').replace('{day}', hsDay_(oldest)).replace('{k}', k)) + '</div>') +
+      '</div>' +
+      '<button type="button" class="checkin-toggle" data-hs-toggle="' + open.length + '" aria-controls="hs-checkin-list" aria-expanded="' +
+        !!state.hsCheckInOpen + '">' + escapeHtml(hsToggleText_(open.length)) + '</button></div>';
+  }
+  function hsToggleText_(n) { return state.hsCheckInOpen ? t('hsHide') : t('hsShowN').replace('{n}', n); }
+  // Show / Hide: in place, so focus stays on the button.
+  function hsToggleCheckIns_(btn) {
+    state.hsCheckInOpen = !state.hsCheckInOpen;
+    const list = $('hs-checkin-list');
+    if (list) list.hidden = !state.hsCheckInOpen;
+    btn.setAttribute('aria-expanded', String(state.hsCheckInOpen));
+    btn.textContent = hsToggleText_(Number(btn.getAttribute('data-hs-toggle')));
   }
   function hsTake_(data) { if (data && data.happySupply && typeof data.happySupply === 'object') direct.live.hs = data.happySupply; }
   function hsErrorText_(e) {
@@ -7529,16 +7674,6 @@ function parFlagCutoff_(today) {
     const split = listSplit_(ctx);
     const items = split.shown;
 
-    let toOrder = 0;
-    let counted = 0;
-    for (const it of items) {
-      if (it.onHand !== null && it.onHand !== '' && it.onHand !== undefined) {
-        counted++;
-        const s = computeSuggested(it);
-        if (s != null && s > 0) toOrder++;
-      }
-    }
-
     let html = '';
     // "Maria is counting this vendor too" (live counting; filled by
     // renderLiveBanner_ below and on every 10-second refresh).
@@ -7546,14 +7681,6 @@ function parFlagCutoff_(today) {
     // Emergency Override day picker — leads the screen while override is on
     // so the sizing question is answered before (or while) counting.
     html += overridePickerHtml_(ctx);
-    html += '<div class="count-progress">' +
-      '<span><span class="count-progress-strong">' + counted + ' ' +
-        (state.lang === 'en' ? 'of' : 'de') + ' ' + items.length + '</span> ' +
-        escapeHtml(t('counted')) + '</span>' +
-      '<span style="font-size:12px">' +
-        (toOrder > 0 ? toOrder + ' ' + escapeHtml(t('itemsToOrder')) : '&nbsp;') +
-      '</span>' +
-    '</div>';
 
     // Sticky column header strip — stays pinned to the top of the scroll
     // area so the user always knows which column is which on long lists.
@@ -7638,10 +7765,7 @@ function parFlagCutoff_(today) {
       html += '<button class="qe-add-btn" id="qe-add-btn">' + escapeHtml(t('qeAddItem')) + '</button>';
     }
 
-    // Save and continue later goes ABOVE Review order so the primary
-    // CTA (Review) sits at the bottom edge — closer to the thumb.
-    html += '<button class="cta-secondary" id="save-continue-btn" style="margin-top:18px">' + escapeHtml(t('saveContinue')) + '</button>';
-    html += '<button class="cta" id="review-btn" style="margin-top:8px">' + escapeHtml(t('reviewOrder')) + '</button>';
+    html += countBarHtml_(countedIn_(items), items.length);
 
     view.innerHTML = html;
     // Topbar shows the vendor name for at-a-glance clarity of which vendor
@@ -7765,21 +7889,42 @@ function parFlagCutoff_(today) {
     }
   }
 
+  // How many of a list's rows have a count (blank is not counted; 0 is).
+  function countedIn_(items) {
+    return items.filter(it => it.onHand !== null && it.onHand !== '' && it.onHand !== undefined).length;
+  }
+  // The count bar pinned under the list (mockup option A): "12 of 30
+  // counted" with a thin line for it, Save for later and Review order.
+  function countBarHtml_(counted, total) {
+    return '<div class="count-bar" id="count-bar">' +
+      '<div class="cb-line" aria-hidden="true"><span style="transform:scaleX(' + (total ? counted / total : 0) + ')"></span></div>' +
+      '<p class="cb-count"><span class="cb-num">' + escapeHtml(t('countedOf').replace('{n}', counted).replace('{total}', total)) + '</span>' +
+        '<span class="cb-word">' + escapeHtml(t('counted')) + '</span></p>' +
+      '<button type="button" class="cta-secondary" id="save-continue-btn">' + escapeHtml(t('saveForLater')) + '</button>' +
+      '<button type="button" class="cta" id="review-btn">' + escapeHtml(t('reviewOrder')) + '</button>' +
+    '</div>';
+  }
+  // The bar's number and line, live as rows are counted.
   function paintProgress_() {
-    const ctx = state.countContext;
-    const items = shownItems_(ctx);
-    let toOrder = 0, counted = 0;
-    for (const it of items) {
-      if (it.onHand !== null && it.onHand !== '' && it.onHand !== undefined) {
-        counted++;
-        const s = computeSuggested(it);
-        if (s != null && s > 0) toOrder++;
-      }
-    }
-    const prog = $('view-count').querySelector('.count-progress-strong');
-    if (prog) prog.textContent = counted + ' ' + (state.lang === 'en' ? 'of' : 'de') + ' ' + items.length;
-    const orderEl = $('view-count').querySelector('.count-progress span:nth-child(2)');
-    if (orderEl) orderEl.innerHTML = toOrder > 0 ? toOrder + ' ' + escapeHtml(t('itemsToOrder')) : '&nbsp;';
+    const items = shownItems_(state.countContext);
+    const counted = countedIn_(items), total = items.length;
+    const bar = $('view-count').querySelector('.count-bar');
+    if (!bar) return;
+    bar.querySelector('.cb-num').textContent = t('countedOf').replace('{n}', counted).replace('{total}', total);
+    bar.querySelector('.cb-line span').style.transform = 'scaleX(' + (total ? counted / total : 0) + ')';
+  }
+
+  // A brief flash and check on each drawn row whose count just reached the
+  // server (flushDirtyToServer; the CSS drops it under reduced motion).
+  function pulseSaved_(ids) {
+    if (state.currentView !== 'count') return;
+    ids.forEach(id => {
+      const row = $('view-count').querySelector('.item[data-id="' + cssEscape(id) + '"]');
+      if (!row) return;
+      row.classList.remove('saved-pulse');
+      void row.offsetWidth;   // restart the animation
+      row.classList.add('saved-pulse');
+    });
   }
 
   function cssEscape(s) {
@@ -8010,6 +8155,7 @@ function parFlagCutoff_(today) {
         // Only what was sent, unchanged since, stops being unsaved: a count
         // typed while this save was in flight stays dirty for the next one.
         ctx.dirty = clearSentDirty_(ctx.dirty, sent);
+        if (!queuedOffline) pulseSaved_(dirtyIds.filter(id => !Object.prototype.hasOwnProperty.call(ctx.dirty, id)));
         if (Object.keys(ctx.dirty).length) saveDraft(ctx.dateStr, ctx.vendor, ctx.dirty);
         else clearDraft(ctx.dateStr, ctx.vendor);
 
@@ -8122,7 +8268,7 @@ function parFlagCutoff_(today) {
 
     if (!saveOk) {
       setCountActionsDisabled(false);
-      btn.textContent = t('saveContinue');
+      btn.textContent = t('saveForLater');
       showToast(t('saveError'), 'error');
     }
   }
@@ -9833,7 +9979,7 @@ function parFlagCutoff_(today) {
   function renderSettings() {
     const view = $('view-settings');
     const initials = (state.location || 'L').split(' ').map(s => s[0]).join('').slice(0, 2).toUpperCase();
-    const versionStr = '0.44.1';
+    const versionStr = '0.45.0';
     const langLabel = state.lang === 'en' ? 'English' : 'Español';
 
     view.innerHTML =
@@ -9877,7 +10023,12 @@ function parFlagCutoff_(today) {
         (direct.mode === 'direct'
           ? '<div class="settings-row tappable" id="settings-name">' +
               '<div class="settings-label"><i class="ti ti-user" aria-hidden="true"></i>' + escapeHtml(t('countingAs')) + '</div>' +
-              '<div class="settings-value">' + escapeHtml(liveName_() === null ? t('notSet') : (liveName_() || t('someone'))) +
+              // No name picked (none, or skipped): said in red, with a button
+              // to the "Who's counting?" sheet (the row's click opens it).
+              '<div class="settings-value' + (liveName_() ? '' : ' name-unset') + '">' + (liveName_()
+                ? escapeHtml(liveName_())
+                : '<span class="name-missing">' + escapeHtml(t('noNameYet')) + '</span>' +
+                  '<button type="button" class="name-pick-btn" id="settings-pick-name">' + escapeHtml(t('pickYourName')) + '</button>') +
                 '<i class="ti ti-chevron-right" aria-hidden="true"></i></div>' +
             '</div>'
           : '') +
@@ -10633,6 +10784,8 @@ function parFlagCutoff_(today) {
     const b = e.target && e.target.closest ? e.target.closest('[data-side-go]') : null;
     if (b) goSide_(b.getAttribute('data-side-go'));
   });
+  // Back here from the other side through the browser's page cache: the pill where it was.
+  window.addEventListener('pageshow', () => document.querySelectorAll('.side-switch.going').forEach(s => s.classList.remove('going')));
   document.querySelectorAll('[data-manage]').forEach(b => {
     b.addEventListener('click', () => {
       const page = b.getAttribute('data-manage');
@@ -10723,7 +10876,7 @@ function parFlagCutoff_(today) {
   // Manager-mode exit button — wired here in BOOT (the banner element
   // is permanently in the DOM; .show class controls visibility).
   const mgrExitBtn = document.getElementById('manager-exit-btn');
-  if (mgrExitBtn) mgrExitBtn.addEventListener('click', exitManagerMode);
+  if (mgrExitBtn) mgrExitBtn.addEventListener('click', onManagerExitClick_);
   $('stale-reset-btn').addEventListener('click', function () { location.reload(); });
   // Pull-to-refresh for every in-app view, and the PIN screen's own reload
   // escape hatch. Both exist because a standalone home-screen install has no
