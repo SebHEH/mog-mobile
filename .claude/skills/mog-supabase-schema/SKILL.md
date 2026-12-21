@@ -93,6 +93,11 @@ file is run once, in order. Re-running any of them must stay harmless.
   in `template/index.html`), or a queued save that meets it stops the drain and blocks every save
   behind it on phones still running the older app. Skip such rows (answer `saved` lower) instead of
   refusing, as v32 does for a day outside the window or an unknown item (2026-12-02).
+- **In a smoke row, call a function that writes in its own statement, then check** (2026-12-21,
+  smoke_v41): `perform pg_temp.chk(..., public.mog_login(...) ->> 'error' = 'Invalid PIN' and
+  (select fail_count ...) = 1)` reads `fail_count` from before the call, since a statement's
+  subquery sees the rows as they were when it started. Put the answer in a variable
+  (`r := public.mog_login(...)`), then check `r` and the table in the next statement.
 - **Throwaway stores are `zztestN`.** `rprfotest` (`is_test`) holds rprfo's REAL PIN: never sign in
   there by script (memory `reference_fake_supabase_preview`).
 - **The fake copies the SQL's link rules.** An area rename sent as delete plus insert loses its pick
