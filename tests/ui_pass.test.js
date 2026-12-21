@@ -19,7 +19,8 @@
 //     buttons above it, never a button inside a button
 //   - the cutoff chips: their own background, at least 4.5:1
 //   - the PIN screen: a label for the field, a wrong PIN empties it and puts
-//     the cursor back, the line right under it
+//     the cursor back, the line right under it; it names the place alone (no
+//     BOH / FOH), and Sign in works again after a sign-out (app v0.46.0)
 //   - every new string in EN and ES; nothing moves under reduced motion
 // Each has a planted-defect control.
 //
@@ -254,6 +255,18 @@ async function pinProblems(template, bad) {
     bad('PIN: a wrong PIN leaves ' + JSON.stringify({ value: i.value, focused: i.focused, line: ids['pin-error'].textContent }));
   if (!/<label class="pin-label" for="pin-input"><span class="lang-en">Store PIN<\/span><span class="lang-es">PIN de la tienda<\/span><\/label>\s*<input class="pin-input" id="pin-input"[^>]*>\s*<p class="pin-error" id="pin-error">/.test(template))
     bad('PIN: no "Store PIN" label right above the field, or the line is not right under it');
+
+  // Signed in, then out: the sign-in left the button off.
+  const cls = { add() {}, remove() {} };
+  for (const id of ['screen-pin', 'screen-stale', 'screen-main', 'pin-note']) ids[id] = el(id);
+  ids['pin-submit'].disabled = true;
+  const c2 = Object.assign(base(template, 'en'), { $: id => ids[id] || null, setTimeout() {}, document: { documentElement: { classList: cls } } });
+  run(template, c2, ['showPinScreen', 'storeNameForVendor_']);
+  c2.showPinScreen();
+  if (ids['pin-submit'].disabled) bad('PIN: Sign in stays off after a sign-out');
+  for (const [loc, want] of [['Rosslyn BOH', 'Rosslyn'], ['Rosslyn FOH', 'Rosslyn'], ['Founders', 'Founders']])
+    if (c2.storeNameForVendor_(loc) !== want) bad('PIN: ' + loc + ' reads ' + c2.storeNameForVendor_(loc));
+  if (template.indexOf("$('pin-place').textContent = storeNameForVendor_(st.location);") < 0) bad('PIN: the title does not name the place alone');
 }
 
 // ---- 8. Strings and reduced motion ----
@@ -302,6 +315,8 @@ const CONTROLS = [
   { name: 'a wrong PIN stays in the field', find: "        $('pin-input').value = '';\n", replace: '' },
   { name: 'a wrong PIN leaves the cursor out', find: "        $('pin-input').focus();\n      }", replace: '      }' },
   { name: 'no label on the PIN field', find: '<label class="pin-label" for="pin-input">', replace: '<label class="pin-label">' },
+  { name: 'Sign in stays off after a sign-out', find: "    $('pin-submit').disabled = false;   //", replace: '    //' },
+  { name: 'the side in the sign-in title', find: "$('pin-place').textContent = storeNameForVendor_(st.location);", replace: "$('pin-place').textContent = st.location;" },
   { name: 'a new string in English only', find: "hsHide:           { en: 'Hide', es: 'Ocultar' },", replace: "hsHide:           { en: 'Hide', es: '' }," },
   { name: 'the shimmer moves under reduced motion', find: '      .item.saved-pulse, .item.saved-pulse::after, .skel-bar { animation: none; }\n', replace: '' }
 ];

@@ -148,7 +148,7 @@ Open the same store link on a computer (a mouse and a wide window). The sidebar 
   - HQ can send a named LTO to many stores. Its items wait at the top of Items until set up.
   - A store can rename a vendor, and its items and lists follow.
   - One spelling per vendor: "B&T Distributors LLC", "Elpis Wholesale".
-- **Dec 21:** one guide per location: **BOH | FOH** on Today switches sides, and either side's PIN opens both. The hub opens the side last used on that phone.
+- **Dec 21:** one guide per location: **BOH | FOH** on Today switches sides, and either side's PIN opens both. The hub opens the side last used on that phone. The sign-in page now looks like **Choose your location** and names the place only (**ROSSLYN Order Guide**): **Back** picks another store, the round arrow reloads the app.
 - **Nov 15:** the day closes just after midnight in the new system, not 3:30 AM in the Sheet; the phone no longer resets the day itself, and shows **Taking longer than usual · Refresh** if the close hasn't run yet. The **Email me the daily summary** button, its Resend banner and Settings → **Daily summary** are gone: the recap email goes out after the close.
 - **Nov 3:** each item shows on its **main vendor's count screen only**, its other vendors behind a small arrow. Fewer double counts. Happy Supply and Elpis are built (section 11).
 
