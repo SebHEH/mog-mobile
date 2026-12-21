@@ -39,7 +39,8 @@ function loadPhone(html) {
                 t: k => STRINGS[k] || k, fmtQty_: n => String(Number(n)),
                 escapeHtml: s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;') };
   vm.createContext(ctx);
-  vm.runInContext(slices(html, ['hs_', 'hsYmd_', 'hsDay_', 'hsCheckIns_', 'hsCheckedToday_', 'hsCheckInVendor_', 'hsCheckInMeta_', 'hsCheckInHtml_']), ctx);
+  vm.runInContext(slices(html, ['hs_', 'hsYmd_', 'hsDay_', 'hsCheckIns_', 'hsCheckedToday_', 'hsCheckInVendor_', 'hsCheckInMeta_', 'hsCheckInHtml_',
+                                'localYmd_', 'todayStr_', 'hsCheckInSumHtml_', 'hsToggleText_']), ctx);
   return ctx;
 }
 

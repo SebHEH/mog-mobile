@@ -141,6 +141,7 @@ async function appProblems(template) {
     const ctx = {
       String, encodeURIComponent,
       window: { MOG_SUPABASE: { slug: 'rpr' }, location: { hash, href: '' } },
+      document: { querySelectorAll: () => [] },   // the pill's slide (gate ui_pass)
       localStorage: { getItem: k => (ls.has(k) ? ls.get(k) : null), setItem: (k, v) => ls.set(k, String(v)) },
       state: { currentView: 'manage', isManagerMode: false },
       direct: { sibling: { slug: 'rprfo', side: 'FOH', vendorsToday: 5 } },

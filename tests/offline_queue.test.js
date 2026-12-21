@@ -88,7 +88,8 @@ function app(template, srv) {
     },
     setDashboardFetchedAt_() {}, saveDraft() {}, clearDraft() {}, getReviewedSet: () => ({}), setReviewed() {},
     writeOfflineCache_() {}, readVendorOfflineCache_: () => null, writeVendorOfflineCache_() {}, cacheTargetPars() {},
-    fetchVendorItems_: async () => ({ items: [] })
+    fetchVendorItems_: async () => ({ items: [] }),
+    pulseSaved_() {}   // the saved-count flash (gate ui_pass)
   };
   vm.createContext(ctx);
   const grab = (re, what) => { const m = re.exec(template); if (!m) throw new Error(what + ' not found'); return m[0]; };

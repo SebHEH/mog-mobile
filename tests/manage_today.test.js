@@ -37,6 +37,7 @@ function app(template) {
     stopCutoffTick_() {}, markManage_() {}, showView(v) { ctx.state.currentView = v; },
     renderToday(d) { calls.rendered.push(d); },
     renderLoading() { calls.loading++; },
+    renderSkeleton_() { calls.loading++; },
     prefetchTodaysVendors_() {},
     dashboardCacheIsStale_: () => false,
     maybeBackgroundRefreshDashboard_() {},
