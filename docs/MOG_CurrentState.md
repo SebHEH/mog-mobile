@@ -22,12 +22,12 @@ If this doc and `CLAUDE.md` conflict on a fact, `CLAUDE.md` wins for structure a
   - store app: a sticky bar on the count screen ("n of total counted", Save for later, Review order); one summary line for open check-ins with Show; Exit manager asks first; Counting as with no name says "No name yet" with Pick your name; vendor cards carry a real button (keyboard, screen reader); the PIN screen's "Store PIN" label and a wrong PIN clears; cutoff chips at 4.5:1; a save pulse, sliding indicators, skeleton rows; gate `ui_pass` (21 controls);
   - Manage → Items: Delete item in its own section below Save; Clear filters on no results; pill counts that match the filters; a banner on Inactive. HQ: passphrase Show/Hide and "Forgot it? Ask an HQ admin." (HQ has no in-app re-invite). Gate `items_hq_ui` (16 controls).
   - Canary rpr, rprfo and HQ (`2ba8f37`), checked by Sebastian 2026-12-21; then every store (`64b6221`, live, CI green, five stores boot-checked).
-  - Noticed, not changed: Rosslyn BOH has 6 open check-ins (EL-0023 to EL-0037, Transfer (Tysons), Dec 9 to 20) nobody checked in; HQ's invite help names two people.
+  - Noticed, not changed: Rosslyn BOH has 6 open check-ins (EL-0023 to EL-0037, Transfer (Tysons), Dec 9 to 20) nobody checked in (69 cases of shrimp; the store checks in by batch, last on 12-07: left to them, Sebastian 2026-12-21); HQ's invite help names two people.
 
 - **Sign-in page in the hub's look (2026-12-21; app v0.46.0 / store cache v93; mockups on the same canvas, row 3, Sebastian's pick B).** One page on phones and computers: the logo, the place alone ("ROSSLYN Order Guide", no BOH / FOH, since one PIN opens both), a white card with the PIN. Back replaces "Wrong store? Switch"; the refresh button at the top replaces "Reload the app". The computer's green brand panel is gone.
   - Fixed with it: after Sign out the Sign in button stayed disabled (a tap did nothing, only Enter worked). In every version before this one.
   - Gate `ui_pass` +2 controls (23); 61 gates; rendered at four stores' brands, phone and computer, English and Spanish.
-  - Canary: rpr and rprfo. Left: Sebastian checks it, then every store.
+  - Canary rpr and rprfo (`ec9ad00`), checked by Sebastian 2026-12-21; then every store.
 
 - **Schemas v33 to v37 are live.** Donny pasted [schema_v35.sql](../supabase/schema_v35.sql), [schema_v36.sql](../supabase/schema_v36.sql) and [schema_v37.sql](../supabase/schema_v37.sql) in the SQL Editor on 2026-12-09, in that order, every smoke test row PASS, then `check_api.sh` 197/197. v34 was live before that: Store Reports has read `mog_orders_export` with its read key since 2026-12-08. v33's SQL is in too, since v34 refuses to run without its `mog.me_matched_orders`. Store Reports' Orders screen now shows each order's MarginEdge invoice (v37) and a removed one (v35). The contract is in [docs/MOG_ProjectNotes.md](MOG_ProjectNotes.md) (Store Reports order export).
 
