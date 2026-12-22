@@ -626,6 +626,23 @@
     return { added: added, removed: removed };
   }
 
+  // The same for the items (a Set of ids) a list, an area or a route save
+  // touched: their rows follow their cards as they are.
+  function syncRowsOf(w, ids) {
+    const map = vendorMap(w);
+    for (const it of w.items) {
+      if (it.active !== true || !ids.has(s_(it.id))) continue;
+      syncEligiblePickRows(w, it.id, { eligible: normalizeEligibleList(it.eligible, s_(it.primaryVendor), map) });
+    }
+  }
+
+  // Off this vendor's count list, the item loses the vendor on its card too: a
+  // backup, unless it's the only vendor the item has left (owner, 2026-12-22).
+  function offListDropsVendor(it, vendor) {
+    const low = s_(vendor).toLowerCase(), main = s_(it.primaryVendor).toLowerCase(), eligible = it.eligible || [];
+    return main !== low && eligible.some(v => s_(v).toLowerCase() === low) && (!!main || eligible.length > 1);
+  }
+
   // A new MASTER_ITEMS row goes after the vendor's last item, else after the
   // last ITEM-#### row, else first (getLastRowForVendor_ / getLastItemRow_).
   function insertSeqFor(w, vendor) {
@@ -1136,7 +1153,8 @@
       const old = s_(it.primaryVendor);
       if (!old) {
         it.primaryVendor = vend;
-        it.eligible = [vend].concat((it.eligible || []).filter(v => s_(v).toLowerCase() !== vend.toLowerCase()));
+        settle(w, it, vendorMap(w));
+        syncRowsOf(w, new Set([s_(it.id)]));   // a backup's row may still hold its area
       } else if (old.toLowerCase() !== vend.toLowerCase()) {
         if (!(it.eligible || []).some(v => s_(v).toLowerCase() === vend.toLowerCase())) setItemsVendor(w, [s_(it.id)], vend, true);
         switchActiveVendor(w, s_(it.id), vend);
@@ -1474,9 +1492,12 @@
     direct.forEach(p => step(p.from, p.to));
     temps.forEach(p => step(p.from, p.to));
 
-    // Deleted areas go with their pick rows: those items lose that area.
+    // Deleted areas go with their pick rows: those items lose that area. One
+    // that another of its vendors keeps elsewhere goes there on every list.
+    const lost = new Set(w.pickRows.filter(r => doomed.has(s_(r.area).toLowerCase())).map(r => s_(r.id)));
     w.pickRows = w.pickRows.filter(r => !doomed.has(s_(r.area).toLowerCase()));
     w.areas = w.areas.filter(a => !doomed.has(s_(a.name).toLowerCase()));
+    syncRowsOf(w, lost);
 
     finalList.forEach(function (entry, i) {
       const name = String(entry.name).trim();
@@ -1550,6 +1571,11 @@
   // orders restart at 10 in each area, and the vendor's rows go to the end of
   // the pick path, as the Sheet rewrites them. The database holds only listed
   // vendors, items and areas, so anything else is refused.
+  // The items' cards and other lists stay in step (owner, 2026-12-22; the Sheet
+  // changed this list alone, and an item's next save rebuilt it from the card):
+  // one taken off a backup's list loses that vendor on its card (backupOff
+  // names them), and one getting its first area goes on its other vendors'
+  // lists there too. Off its main vendor's list, the card stays as it is.
   function reorderPickPath(w, vendor, payload) {
     if (!vendor) throw new Error('Vendor is required.');
     if (!Array.isArray(payload) || !payload.length) throw new Error('No items provided.');
@@ -1566,18 +1592,27 @@
       return { vendor: canon, id: x.id, area: x.area, shelfOrder: count * 10 };
     });
     const vLow = String(vendor).toLowerCase();
+    const placed = new Set(rows.map(r => r.id).filter(id => !firstArea(w, id)));
+    // A row with no area never showed on the page, so nobody took that one off.
+    const off = new Set(w.pickRows.filter(r => s_(r.vendor).toLowerCase() === vLow && s_(r.area) && !seen.has(r.id)).map(r => r.id));
+    const backupOff = w.items.filter(it => off.has(it.id) && offListDropsVendor(it, canon));
+    for (const it of backupOff) it.eligible = it.eligible.filter(v => s_(v).toLowerCase() !== canon.toLowerCase());
     const kept = w.pickRows.filter(r => s_(r.vendor).toLowerCase() !== vLow);
     let seq = kept.reduce((m, r) => Math.max(m, Number(r.seq) || 0), 0);
     w.pickRows = kept.concat(rows.map(r => Object.assign(r, { seq: ++seq })));
-    return { ok: true, count: rows.length };
+    syncRowsOf(w, placed);
+    const out = { ok: true, count: rows.length };
+    if (backupOff.length) out.backupOff = backupOff.map(it => s_(it.name));
+    return out;
   }
 
   // The Shelf to Sheet page (the app's own since 2026-11-11;
   // ReorderPickPath.html stays for the Sheet dialog and /exec): every vendor
   // A to Z with the items on its list and its own active items not on it yet
   // (the vendor column), and for the vendor asked for, pickPathForSidebar
-  // with each item's pack and the name of the LTO that made it (schema v14),
-  // if any. It saves with commitReorderPickPath.
+  // with each item's pack, the name of the LTO that made it (schema v14), if
+  // any, and offDrops when taking it off the list takes the vendor off its
+  // card. It saves with commitReorderPickPath.
   function getShelfPage(t, vendor) {
     const ltoName = new Map((t.ltos || []).map(l => [s_(l.id), s_(l.name)]));
     const byId = new Map(t.items.map(it => [s_(it.id), it]));
@@ -1585,6 +1620,7 @@
       const it = byId.get(x.id) || {};
       return { id: x.id, name: x.name, pack: s_(it.pack), lto: (it.lto && ltoName.get(s_(it.lto))) || '' };
     };
+    const listed = (x, v) => Object.assign(withPack(x), offListDropsVendor(byId.get(x.id) || {}, v) ? { offDrops: true } : {});
     const vendors = vendorList(t).slice().sort((a, b) => a.localeCompare(b)).map(name => {
       const p = pickPathForSidebar(t, name);
       return { name: name, onList: p.groups.reduce((n, g) => n + g.items.length, 0), notYet: p.unassigned.length };
@@ -1595,7 +1631,7 @@
     const p = pickPathForSidebar(t, canon);
     return { vendors: vendors,
              path: { vendor: p.vendor, unassigned: p.unassigned.map(withPack),
-                     groups: p.groups.map(g => ({ area: g.area, areaOrder: g.areaOrder, items: g.items.map(withPack) })) } };
+                     groups: p.groups.map(g => ({ area: g.area, areaOrder: g.areaOrder, items: g.items.map(x => listed(x, canon)) })) } };
   }
 
   // ---- CSV (Import Vendor, Import from MarginEdge) -------------------------------
@@ -1693,12 +1729,16 @@
     for (const from of shifts) for (const it of b.items) if (it.seq >= from) it.seq += 1;
     for (const r of renames) (r.rename === 'vendors' ? renameVendor : renameArea)(b, r.from, r.to);
     const dels = [], puts = [];
+    const goneAreas = new Set(b.areas.map(a => a.name).filter(n => !work.areas.some(a => a.name === n)));
     for (const t of TABLES) {
       const before = new Map(b[t].map(r => [keyOf(t, r), r]));
       const after = new Map(work[t].map(r => [keyOf(t, r), r]));
       for (const [k, r] of before) if (!after.has(k)) dels.push({ t: t, key: k, before: r, after: null });
       for (const [k, r] of after) {
-        const old = before.has(k) ? before.get(k) : null;
+        let old = before.has(k) ? before.get(k) : null;
+        // The database deletes a deleted area's rows with it, before the updates
+        // run: a row that moves out of one leaves first and comes back as new.
+        if (old && t === 'pickRows' && goneAreas.has(old.area)) { dels.push({ t: t, key: k, before: old, after: null }); old = null; }
         if (!old || !sameRow(old, r)) puts.push({ t: t, key: k, before: old, after: r });
       }
     }
@@ -1755,7 +1795,9 @@
       if (mineHere.some(f => theirs.indexOf(f) >= 0)) return null;   // both changed one field
       const after = clone(op.after);
       for (const f of theirs) after[f] = clone(now[f]);
-      if (!changed(op.t, op.before, after).length) continue;          // nothing of this save left on it
+      const left = changed(op.t, op.before, after);
+      if (!left.length) continue;                                     // nothing of this save left on it
+      if (left.some(f => mineHere.indexOf(f) < 0)) return null;       // the fresh tables made this save do something new
       out.push({ t: op.t, key: op.key, before: op.before, after: after });
     }
     return out;
@@ -1920,7 +1962,11 @@
       if (removed.length) parts.push('removed ' + removed.join(', '));
       return 'Saved the storage areas' + (parts.length ? ': ' + parts.join('; ') : ' (new order)');
     }
-    if (fn === 'commitReorderPickPath') return 'Saved the ' + normalizeVendorOrThrow(base, args[0]) + ' list (' + plural(result.count, 'item') + ')';
+    if (fn === 'commitReorderPickPath') {
+      const vend = normalizeVendorOrThrow(base, args[0]), off = result.backupOff || [];
+      return 'Saved the ' + vend + ' list (' + plural(result.count, 'item') + ')' +
+        (off.length ? '; took ' + vend + ' off ' + (off.length <= 6 ? off.join(', ') : plural(off.length, 'item')) : '');
+    }
     if (fn === 'commitPlaceBackupVendors') return 'Placed ' + plural(result.placed, 'item') + ' on their backup vendors\' lists (Health Check)';
     return fn;
   }
