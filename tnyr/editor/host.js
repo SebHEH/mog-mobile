@@ -230,6 +230,7 @@
       if (r.error === 'SESSION_EXPIRED' || r.error === 'EDITOR_NOT_DIRECT') throw new Error('SESSION_EXPIRED');
       if (r.error === 'CONFLICT' && pass === 0) { held = { tables: H.tables, version: H.version }; await refresh(); continue; }
       if (r.error === 'CONFLICT') {
+        H.tables = held.tables; H.version = held.version;   // as above: the same draft saved again must meet the conflict too
         throw new Error(tr('Someone else changed this just now. Reload the page and try again.',
                            'Alguien más acaba de cambiar esto. Recarga la página e inténtalo de nuevo.'));
       }
@@ -350,11 +351,16 @@
       const own = Object.prototype.hasOwnProperty.call(HOST_CALLS, fn) ? HOST_CALLS[fn] : null;
       const run = () => (own ? own(args || []) : callTool(fn, args || []));
       let result;
+      const held = { tables: H.tables, version: H.version };
       try {
         result = await run();
       } catch (e) {
         // Ran out mid-session inside the app: renew through the app, once.
         if (!SHELL || !e || e.message !== 'SESSION_EXPIRED' || !(await SERVER.editorPing(H.token)).ok) throw e;
+        // Renewing loaded fresh tables, but the page's draft came from the ones
+        // before: a save goes again from those, so what someone else changed
+        // meanwhile meets the CONFLICT and the merge (audit #105).
+        if (!own) { H.tables = held.tables; H.version = held.version; }
         result = await run();
       }
       return { __mogEnvelope: 1, result: result, pushCatalog: false };
