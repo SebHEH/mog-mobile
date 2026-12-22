@@ -1,0 +1,1048 @@
+==================== lists: JS write paths
+SUMMARY: Probe against bb9ae01, seed 20261222: 41,485 single writes over all 18 WRITES functions, a 20,000-step walk, 30,000 write/write/undo sequences and 30,000 two-editor sequences. The JS steps used the real catalogEdit.js, with ops applied by the repo's own fake of mog.editor_apply_ops. One hand-written case per finding was then driven through the real host.js and schema.sql to schema_v43.sql in PGlite, except where a finding says otherwise.
+
+SINGLE WRITES. Only 3 functions break a rule, always (C):
+- commitReorderPickPath, two separate causes: an item moved Off (known), and an item given its first area with nothing moved Off (new, 192 of 1,550 saves).
+- commitStorageAreasDraft, only when an area is deleted (221 of 861).
+- commitHqRoutes, only for an item with no main vendor (route 110 of 305, putBack 3 of 18).
+
+These held A, B and C on every single write: commitUpsertItem (add and edit), commitSwitchActiveVendor, commitSetVendorItems, commitDeleteItem, commitSetItemsArea, commitSetItemsActive, commitSetItemsVendor, commitImportItems, commitAddVendor, commitUpdateVendorMultsAndCutoff, commitRemoveVendor, commitSaveVendor (add, edit, rename, case-only rename), commitHqRollout, commitHqLto (end, rollback, standard), commitHqRoutes (item with a main vendor, new item, end, putBack with a main vendor), and commitStorageAreasDraft with no delete. commitPlaceBackupVendors had nothing to write from a valid start; on drifted items it fixed them.
+
+SEQUENCES. Undo broke a rule in 882 of 30,000, two editors at once in 417 of 30,000. One root: mog.editor_apply_ops compares only each op's own row. mergeReplay has its own form of it (9 of the 417).
+
+TWO MORE, outside A/B/C:
+- Undo of "Added vendor" leaves the dead vendor name on cards, and later saves of those items are REJECTED.
+- Needs review > Apply silently takes the vendor off every other item that lists it but has no area yet.
+
+YOUR WORKING TREE. I fuzzed a snapshot of your uncommitted catalogEdit.js. The route fix works. Still broken there: first area given in Shelf to Sheet, area delete, and an item moved Off its MAIN vendor's list. With my edits on top of the snapshot, plus the main-vendor option in #off-main, all 61,485 single and walk steps held. With the server check added, 30,000 sequences (15,000 of each kind) held too.
+
+SHIP ORDER. App fixes first, then heal the live drift, then the server check. The other way round, normal saves are refused with "Someone else changed this". The probe files are in the p-js folder: lib.js, fuzz1.js, fuzz2.js, pg.mjs, pg2.mjs, patch.js, extra_v44.sql.
+NOT CHECKED: [
+ "Live data was not read, so how many live items are in any of these states is unknown.",
+ "In a browser nothing was clicked: page arguments were built from reading Items, Vendors, Areas, ShelfToSheet, hq/index.html, hq/ltos.js, hq/warehouse.js and meImport.js. The PGlite cases ran the real host.js in a fake tab, calling the write functions directly.",
+ "Phone screens for a broken item: homeList_ in template/index.html was read, not run.",
+ "Coverage limits: the three-way case where a second conflict lands during the retry, two HQ sign-ins at once, and undo of an undo were not fuzzed. The undo and two-editor fuzz always start from a catalog that holds A, B and C; an already drifted start was tried only by hand (Place it, then Undo; a healing pack edit, then Undo).",
+ "One small leftover seen once in 30,000: after a merge an item can have a main vendor missing from its own stored list (main=Funtea, card=[]). Both the editor and the server treat the main vendor as on the card, so I did not count it as a break.",
+ "tests/night_close, ordermath_equivalence, ordermath_purity and store_ns fail in my copies with or without the patches. night_close fails because the copy is not a git checkout; I did not look into the other three. They say nothing about these fixes, so run them in the repo.",
+ "The working-tree snapshot was taken once, mid-edit. Re-run fuzz1.js with CE_FILE set to the final catalogEdit.js before shipping; it takes about 10 seconds."
+]
+
+---  #shelf-first-area CONFIRMED 
+WHERE: template/editor/catalogEdit.js:1553-1573 (reorderPickPath, row write at 1571)
+SCENARIO: Item: main Sysco, backup Amazon, no storage area yet (any imported or LTO item with a backup). Shelf to Sheet > Sysco > the "isn't on its count list yet" box > pick Freezer > Save Sysco's list. Nothing is moved Off. A real page sends exactly this.
+EVIDENCE: PGlite through host.js: cards [Sysco, Amazon], rows only "Sysco / ITEM-0001 @ Freezer". Broken: C, Amazon on the card with no row. The Overview then says "1 item is missing from a backup vendor's list: Item 1 (Amazon)." Fuzz: 192 of 1,550 saves with nothing Off, and the most common break in the random walk (184). Every other way of giving an area (item panel, bulk Move to area) places the backups; this one writes only its own vendor's rows. Still broken in the working-tree snapshot (192 of 1,550).
+FIX: Add a helper after syncEligiblePickRows:
+  function syncRowsOf(w, ids) {
+    const map = vendorMap(w);
+    for (const id of ids) {
+      const it = w.items.find(x => s_(x.id) === id);
+      if (it) syncEligiblePickRows(w, id, { eligible: it.active === true ? normalizeEligibleList(it.eligible, s_(it.primaryVendor), map) : [] });
+    }
+  }
+and after line 1571 (w.pickRows = kept.concat(...)):
+    syncRowsOf(w, seen);
+Verified: 0 breaks for this cause after it, on both bb9ae01 and the working-tree snapshot.
+REACH: tests/catalog_edit.test.js fails on purpose: its parity with PickPath.gs commitReorderPickPath_ needs an intended difference pinned (backupCounts differ). In the patched copy manage_pages, wh_routes, wh_orders, wh_elpis, wh_places, items_bulk, lto, me_import, hq_rollout and count_lists pass. Undo of the save takes the added backup rows out too (they are in the same ops).
+DECISION: 
+
+---  #area-delete CONFIRMED 
+WHERE: template/editor/catalogEdit.js:1477-1479 (storageAreasDraft) and 1691-1710 (diff)
+SCENARIO: Item on Sysco's list in Walk-in and on Amazon's list in Freezer (one drag on Shelf to Sheet puts it there). Storage areas > delete Freezer > Save. A real page sends it.
+EVIDENCE: PGlite: rows left "Sysco / ITEM-0001 @ Walk-in", card still [Sysco, Amazon]. The Areas page counted it onlyHere: 0, so nothing warned. Next, a pack-only edit put "Amazon / ITEM-0001 @ Walk-in" back. Fuzz: 221 of 861 deletes. Still broken in the working-tree snapshot.
+TRAP: syncing alone is not enough. diff() then emits an UPDATE of the Amazon row, but the area delete runs first and cascades that row away, so the server answers CONFLICT and the page says "Someone else changed this just now" with nobody else there. I hit this in PGlite before adding the diff() edit.
+FIX: In storageAreasDraft:
+    const lost = new Set(w.pickRows.filter(r => doomed.has(s_(r.area).toLowerCase())).map(r => s_(r.id)));
+    w.pickRows = ...filter (as now);  w.areas = ...filter (as now);
+    syncRowsOf(w, lost);
+In diff(), before the TABLES loop:
+    const goneAreas = new Set(b.areas.map(a => a.name).filter(n => !work.areas.some(a => a.name === n)));
+and in the loop:
+        let old = before.has(k) ? before.get(k) : null;
+        if (old && t === 'pickRows' && goneAreas.has(old.area)) { dels.push({ t: t, key: k, before: old, after: null }); old = null; }
+Verified: 861 of 861 deletes write and hold, 0 refused; the PGlite case ends with both rows in Walk-in.
+REACH: catalog_edit's parity with PickPath.gs commitStorageAreasDraft_ needs the same intended difference pinned. manage_pages, editor_host and vendor_rename ran with it. The Areas page wording stays true (an item with no other area still comes off the lists).
+DECISION: Which outcome for that item. Recommended: it goes to its other area on that vendor's list, which is what its next save does today. The other choice is that the vendor comes off its card.
+
+---  #route-no-main CONFIRMED 
+WHERE: template/editor/catalogEdit.js:1137-1139 (makeMain, no main vendor); reached from commitHqRoutes routes (1172) and putBack (1185)
+SCENARIO: Item with no main vendor (its vendor was removed), backup Amazon, row on Amazon's list. HQ > the item > Stores > pick this item and vendor Elpis > Save. HQ's item list offers every active item, with or without a main vendor, and its vendor list offers all the store's vendors. "Put <vendor> back" does the same.
+EVIDENCE: PGlite through mog_hq_apply: main=Elpis, card=[Elpis, Amazon], rows only "Amazon / ITEM-0001 @ Walk-in". Fuzz: route 110 of 305, putBack 3 of 18. PutBack was fuzzed only, not run in PGlite. Read, not driven: the phone's homeList_ then keeps the item on Amazon's list, so it isn't ordered under the route's vendor.
+FIX: Replace line 1139 with:
+        settle(w, it, vendorMap(w));
+        syncRowsOf(w, [s_(it.id)]);
+The working tree already adds syncEligiblePickRows after line 1139. That works too: the snapshot held in all route and putBack cases.
+REACH: wh_routes, wh_orders, wh_elpis and wh_places pass with it.
+DECISION: 
+
+---  #off-main CONFIRMED looks
+WHERE: template/editor/catalogEdit.js:1553-1573; the working-tree version still leaves this case
+SCENARIO: Item: main Chefs Warehouse, backup US Foods, rows on both. Shelf to Sheet > Chefs Warehouse > Move to > Off Chefs Warehouse's list > Save. The working tree takes the vendor off the card when the vendor is a BACKUP; when it is the MAIN vendor it leaves the card and the backups' rows.
+EVIDENCE: Working-tree snapshot plus my other fixes: 122 of 411 saves with something Off still break C, every remaining break of this kind. Minimal end state: main=Chefs Warehouse card=[Chefs Warehouse, US Foods], rows only "US Foods / ITEM-0006 @ Freezer". By the code, the Overview then counts it as missing from its MAIN vendor's list, and its next save or Place it puts the row back, which is the original complaint.
+FIX: If Off the main vendor's list should mean off every list (it waits for an area again), in the working-tree version, before the w.pickRows = kept.concat line:
+    const mainOff = new Set(w.pickRows.filter(r => s_(r.vendor).toLowerCase() === vLow && s_(r.area) && !seen.has(r.id) && byId.has(r.id) && isMain(byId.get(r.id))).map(r => r.id));
+and after it:
+    w.pickRows = w.pickRows.filter(r => !mainOff.has(r.id));
+    syncRowsOf(w, seen);
+Verified on the snapshot plus the other fixes: every function holds in 41,485 single writes and 20,000 walk steps.
+REACH: Must be settled before the server check (#row-only-check) ships: with that check, today's bb9ae01 Off save is refused with "Someone else changed this just now" (driven in PGlite with a backup vendor). catalog_edit parity and manage_pages' Off case.
+DECISION: What moving an item Off its MAIN vendor's list does to its backups' lists: (1) off all of them until it gets an area again (recommended, keeps the rules), or (2) stays on the backups' lists, which leaves C broken on purpose and needs an exception in the server check and the Overview row.
+
+---  #row-only-check CONFIRMED 
+WHERE: supabase/schema_v29.sql:119-303 (mog.editor_apply_ops, the latest); used by mog_editor_apply (schema_v6.sql:463), mog_editor_undo (schema_v8.sql:181) and mog_hq_apply (schema_v14.sql:508); client twins catalogEdit.js:1767 applyOps and 1802 inverseOps
+SCENARIO: UNDO, each a real page sequence:
+(a) "Made 1 item active", then give it an area, then Undo the first.
+(b) Add backup Amazon while the item has no area, then give it an area, then Undo the first.
+(c) Move to Freezer, then add backup Amazon, then Undo the move.
+(d) Delete an area, make its item inactive, Undo the delete.
+(e) Shelf to Sheet moves a backup Off, the vendor is taken off the card, Undo the shelf save.
+TWO PAGES open:
+(f) one makes an item inactive, the other moves it to an area.
+(g) one adds a backup, the other moves it to an area.
+(h) one imports an item from Elpis, the other removes Elpis.
+EVIDENCE: PGlite end states for a, b, c, d, f, g, h; case e was fuzzed only.
+a: INACTIVE item with a row on Sysco (B).
+b: card [Sysco], rows on Sysco and Amazon (A).
+c: card [Sysco, Amazon], row only on Amazon, so the item is off its MAIN vendor's list (C).
+d: inactive item with a row (B).
+f: "moved":1 answered, inactive item with a row (B).
+g: Amazon on the card with no row (C).
+h: card=[Elpis] with no such vendor.
+Fuzz: undo 882 of 30,000 (674 of them a deleted vendor left on cards, see #undo-added-vendor), two editors 417 of 30,000. None met a CONFLICT, because each op's own row still matched.
+FIX: schema_v44.sql, verified in PGlite. New mog.card_breaks(p_slug) returns setof text: item ids whose card and rows disagree (row on a vendor not on the card, row of an inactive item, a listed card vendor with no row while the item has an area, a card naming a vendor the store hasn't); security definer, search_path '', revoked from public, anon, authenticated. Then in editor_apply_ops declare
+  v_was text[] := array(select mog.card_breaks(p_slug));
+and after the loop:
+  select b into v_bad from mog.card_breaks(p_slug) b where b <> all (v_was) limit 1;
+  if v_bad is not null then
+    raise exception 'CONFLICT: items % and its count lists no longer match', v_bad;
+  end if;
+Full text in the probe folder's extra_v44.sql. Results: Undo is refused with today's message; two pages reload and replay by themselves (f answers "moved 0, 1 skipped (inactive)", g places both rows, h is refused). Fuzz with the same rule in JS: 0 broken in 60,000 sequences.
+REACH: The app fixes and #off-main must be live at every store first, or Shelf to Sheet and area deletes are refused. fake_supabase.js editorApplyOps needs the same check. smoke_v16.sql fails 29 of 50, all from one hand-written op that changes the main vendor with no row; the other SQL smokes run_pglite counts still pass. health_app fails on its Undo of Place it: while live drift exists, Undo of "Placed N items" and of any save that healed a drifted item is refused, so heal the live rows before turning this on. Cost: a one-item save on 700 items and 1,400 rows went from 33.5 ms to 51.3 ms in PGlite. laterChange comes back null for these, so the page says only "Something this change touched has changed since."
+DECISION: 
+
+---  #merge-replay CONFIRMED 
+WHERE: template/editor/catalogEdit.js:1735-1762 (mergeReplay), called by template/editor/host.js:209-223
+SCENARIO: Item with no area. Page A is open on it. Someone else makes it inactive (or adds backup Amazon). Page A saves a new pack AND an area in one item-panel save. The item row conflicts, host.js reloads, replays and merges.
+EVIDENCE: PGlite, inactive case: the item stays INACTIVE (their field kept) but "Sysco / ITEM-0001 @ Freezer" is inserted (B); the page answers ok and logs "pack CS -> BOX; area Freezer". Backup case: card [Sysco, Amazon], only the Sysco row (C). Cause: the merge keeps the other editor's `active` or `eligible` but sends pick rows worked out from this page's older values. Fuzz: 9 of 30,000 (4 of them B, and 2 where an area delete races a shelf save).
+FIX: No change needed in mergeReplay once #row-only-check ships: the merged ops are refused and host.js already says "Someone else changed this just now. Reload the page and try again." (driven for both cases). To close it in the client alone, return null from mergeReplay when a kept field of an item is `active`, `eligible` or `primaryVendor` and the ops also write a pick row of that item. I did not test that client-only version.
+REACH: editor_host's merge and expired cases passed with the check in the fake.
+DECISION: 
+
+---  #undo-added-vendor CONFIRMED 
+WHERE: supabase/schema_v8.sql:181 (mog_editor_undo deletes the vendor; rows cascade, primary_vendor set null, eligible_vendors untouched) and supabase/schema_v29.sql:194-199 ("Vendor is not listed")
+SCENARIO: Vendors > add Costco. Make it item 1's main vendor and item 2's backup. Changes > Undo "Added vendor Costco". By the fuzz, undoing a MarginEdge import that added the vendor does the same, and so does one editor removing a vendor while another adds an item to it.
+EVIDENCE: PGlite after the undo (answer ok): "ITEM-0001 main=none card=[Costco]", "ITEM-0002 main=Sysco card=[Sysco, Costco]", no such vendor. Then:
+- make ITEM-0001 inactive: "REJECTED: Vendor "Costco" is not listed"
+- Apply a phone's par for ITEM-0002: the same refusal
+- an HQ route on ITEM-0002: the same, so that all-or-none HQ save is refused for every store in it
+Saving the item in the item panel cleans it, as does making an item with a main vendor inactive. Fuzz: 674 undo sequences and 269 two-editor ones ended this way.
+FIX: Covered by #row-only-check: its "card names a vendor the store hasn't" rule refuses the undo while items still name the vendor (driven: CONFLICT, and the later saves then work). Taking the vendor off first with Remove vendor still works.
+REACH: Same schema file and fake as #row-only-check. If live rows already hold a dead name, clean them once: select slug, item_id, v from mog.items i, unnest(eligible_vendors) v where not exists (select 1 from mog.vendors x where x.slug = i.slug and x.name = v).
+DECISION: 
+
+---  #review-apply-drops CONFIRMED 
+WHERE: template/editor/host.js:743-746 (reviewOps, add_today)
+SCENARIO: Item 1 lists Amazon as a backup and has no storage area yet (imported, LTO, or just made active). A phone adds item 2 to Amazon for one day. Overview > Needs review > Apply.
+EVIDENCE: PGlite through host.js doReview: ITEM-0001's card goes from [Sysco, Amazon] to [Sysco]. The log says only 'Applied a phone change: added "Item 2" to Amazon'. Cause: it calls commitSetVendorItems, whose list means "every item for this vendor", with only the items that have a ROW. Fuzz: 227 of 899 applies changed another item's card. A, B and C hold, so the Overview shows nothing. It is the only page that still sends commitSetVendorItems.
+FIX: Replace line 745 with:
+    const onCard = H.tables.items.filter(it => (it.eligible || []).indexOf(r.vendor) >= 0).map(it => it.id);
+    const out = CE.call(H.tables, 'commitSetVendorItems', [r.vendor, onList.concat(onCard, [r.itemId])]);
+Driven: item 1 keeps Amazon and item 2 lands on the list. commitSetItemsVendor is not a drop-in: it skips an item with no main vendor, and the review would close with nothing saved.
+REACH: tests/editor_host.test.js:531-532: the planted control's find and replace strings name the old line, so update both (editor_host passes after that). Add a review case with an item that has no area.
+DECISION: 
+
+---  #case-variant-names NOT_REPRODUCED 
+WHERE: template/editor/catalogEdit.js:1408-1416 (renameVendor compares exact names); supabase/schema_v29.sql:174 (array_replace)
+SCENARIO: A card holding "FUNTEA" while the vendor is "Funtea", then the vendor is renamed.
+EVIDENCE: Planted by hand it breaks: the rename leaves the old name on the card and moves the row (104 of 362 renames in that run, rules A and D), and an HQ route on such an item can be refused "Vendor is not listed" (39 cases). I found no way for a page to create such a card: every editor write stores the vendor's own spelling, the Sheet import normalises it (Sync.gs:1126), the server refuses an exact-name mismatch, and vendor names are unique ignoring case. No fuzz sequence that started clean produced one, case-only renames included.
+FIX: None needed. The live query under #undo-added-vendor would also list any such name.
+REACH: None
+DECISION: 
+==================== lists: SQL, undo, races
+SUMMARY: All four scenarios leave stray rows today. I drove each one through mog_editor_login, mog_editor_apply and mog_editor_undo in PGlite with the full v1 to v43 chain.
+
+**The guard**
+- It is one 8-line helper plus a few lines in mog.editor_apply_ops. It refuses a save or undo only when an item that was clean before the ops has a stray row after them.
+- It closes every rule A and B case I drove. Old strays stay editable, and renames, area swaps, deletes and their undos still work.
+- No existing smoke row breaks, in this version or the stricter one. I advise against the stricter one: it blocks unrelated edits of an item that already holds an old stray.
+
+**Two worse problems found on the way, both with one editor**
+- Undoing "added a storage area" or "added a vendor" after items were put on it silently wipes those items' rows. Undoing that undo brings back none of the rows.
+- Applying a phone's "added X to W" in Needs review silently takes W off every other card that has no row on W's list. That includes items with no storage area yet.
+
+**Rule C should not go in the database.** A correct undo of a pack edit breaks it, and so does the Shelf to Sheet save that shipped pages send.
+
+**Ready to use**
+- C:/Users/RAD-SEB/AppData/Local/Temp/claude/1e63b77986702853/52bc69dc-3ac6-56f3-a4f2-8214271b67f4/scratchpad/p-sql/guard_plus_undo.sql holds the helper, editor_apply_ops and mog_editor_undo in full. It still needs the v44 header, prerequisite check, lockdown block and notify line.
+- guard_new.sql in the same folder is the guard alone.
+- The drivers there are drive.mjs, drive2.mjs, drive3.mjs, drive_review.mjs, drive_hq.mjs and drive_switch.mjs.
+
+Skipped: I wrote no smoke_v44, plants or schema header. The main risk is that some undos that used to go through now stop with a message.
+NOT CHECKED: [
+ "Live data: how many items hold a stray row, have a card without its own main vendor, or name a vendor that is gone. I gave a read-only query for the second one but did not run it anywhere.",
+ "How often past phone-review Applies have already stripped a vendor from other cards at live stores.",
+ "smoke_v44.sql, plants_v44.json, the check_api.sh lines, the v44 header with its lockdown block, and the docs rows are not written.",
+ "The fake's version of the undo naming (laterChange) is not written or tested.",
+ "Nothing was driven in a real browser. I ran host.js's save path as a copy of its logic in my driver, and reviewOps as the function cut from the file.",
+ "HQ's CONFLICT wording in template/hq/index.html was read, not driven. mog_hq_apply was driven with a stand-in for its session check.",
+ "ui_pass.test.js fails in my clone with and without the changes because the clone has CRLF line endings. I did not run it in the real repo.",
+ "Postgres on Supabase: all timings and results are from PGlite."
+]
+
+---  stray-row-guard CONFIRMED 
+WHERE: supabase/schema_v29.sql:119 (mog.editor_apply_ops), supabase/schema_v8.sql:181 (mog_editor_undo), template/editor/host.js:203-240 (callTool), host.js:818-836 (doUndo)
+SCENARIO: Store: X = ITEM-0001, main V, card [V,W], rows V@A1 and W@A1.
+(a) Delete area A1, take W off X, undo the area delete. (a2) Shelf to Sheet takes X off W's list, W comes off the card, undo the shelf save.
+(b) As (a), but X is made inactive in between.
+(c) Editor 2 takes W off X (or makes X inactive). Editor 1, on old tables, then uses Place it, Shelf to Sheet on W, the vendor-list save, bulk move to area, or the item panel with only the area changed.
+(d) Editor 1 places the W row. Editor 2, on old tables, then drops W from the card or makes X inactive.
+EVIDENCE: DRIVEN, as shipped (drive_asis.txt), end states:
+(a) undo ok; card=[V] rows=[V@A1, W@A1]; stray W/ITEM-0001.
+(a2) same end state.
+(b) undo ok; active=false rows=[V@A1, W@A1]; both rows stray.
+(c, W dropped) all five ways save: card=[V] rows=[V, W]; stray W/ITEM-0001.
+(c, inactive) Shelf to Sheet leaves W@A1. Bulk move and the item panel leave V@A2 and W@A2. Place it and the vendor-list save send no ops.
+(d) bulk or item panel: card=[V] rows=[V@A1, W@A1]; inactive: active=false rows=[V@A1].
+Effect: a stray W row shows X on W's list on phones. An inactive item's rows are ignored there (OrderMath.gs:432, read only).
+
+DRIVEN with guard_new.sql: no strays in any case. What the person sees:
+- Save (c): CONFLICT, host.js refreshes and replays.
+  - Place it: replay has no ops, so it counts as saved with placed 0.
+  - Bulk move to area: W-dropped case merges and saves the V row only; inactive case has no ops left and reports saved.
+  - Shelf to Sheet, vendor-list save, item panel: second CONFLICT, 'Someone else changed this just now. Reload the page and try again.' Nothing is saved and the held tables are put back.
+- Save (d): mergeReplay returns null, 'Someone else changed this just now, so your change wasn't saved. Reload the page and make it again.'
+- Undo (a, b): {ok:false, error:CONFLICT, detail:'pickRows W / ITEM-0001 is not on the item any more', laterChange:null}, shown as 'Something this change touched has changed since.' Undoing the later change first and then this one works.
+- HQ save: mog_hq_apply answers CONFLICT with the slug and detail. By reading hq/index.html, HQ then says nothing was saved anywhere and reloads.
+
+Old stray already in the store (X lists [V,Z], stray row on W): with this guard all 13 edits I tried save, including renaming vendor W, renaming the area, Shelf to Sheet on V and on W, and the phone par Apply. The strict version (refuse any stray on a touched item) wrongly refuses switch main vendor, Shelf to Sheet on V, Shelf to Sheet on W, Place it, and the phone par Apply.
+
+Deletes in op order: the check runs after the loop, so passing states don't matter. Vendor rename and undo, area swap, remove main vendor and undo, delete item and undo, inactive and undo, and an HQ send with a new vendor all pass.
+
+Cost in PGlite, 600 items and 900 rows: 1 op 1.1 to 6.1 ms; 300 ops 50.6 to 53.5 ms.
+FIX: schema_v44.sql, two parts.
+1) New helper:
+create or replace function mog.pick_rows_astray(p_slug text) returns setof mog.pick_rows language sql stable security definer set search_path = '' as $$
+  select p.* from mog.pick_rows p join mog.items i on i.slug = p.slug and i.item_id = p.item_id
+   where p.slug = p_slug and (not i.active or not (p.vendor = any (i.eligible_vendors) or p.vendor is not distinct from i.primary_vendor));
+$$;
+2) mog.editor_apply_ops, from v29:
+- declare: v_old text[];
+- before the loop: v_old := array(select r.item_id from mog.pick_rows_astray(p_slug) r);
+- after 'end loop;':
+  select 'pickRows ' || r.vendor || ' / ' || r.item_id into v_bad from mog.pick_rows_astray(p_slug) r where r.item_id <> all (v_old) limit 1;
+  if v_bad is not null then raise exception 'CONFLICT: % is not on the item any more', v_bad; end if;
+It compares item ids, not vendor names, so renaming a stray's vendor isn't refused. Known limit: an item that already holds a stray can gain another unnoticed.
+Full text: guard_new.sql in my folder.
+REACH: - Smoke chain with it as schema_v44.sql: ALL PASS, no row broken, re-run changes no row. smoke.sql, smoke_v2 and smoke_v4 (skipped by the runner) fail exactly the same rows with and without it. backup_role_pglite and night_schedule_pglite pass.
+- tests/fake_supabase.js editorApplyOps1 needs the same check (patch_fake.mjs has it). With it, every gate passes except ui_pass, which already failed in my clone because of its CRLF line endings. items_bulk shows FAIL in that run only because I killed the process; it passes alone.
+- catalogEdit.applyOps needs nothing: host.js uses it only after the server accepted.
+- Still to write: smoke_v44.sql, plants, the check_api.sh line for the helper (404), the lockdown block, docs.
+- Older open pages already handle CONFLICT.
+- By design, once v44 is live, Undo of the approved rpfr clean-up (three stray rows) is refused, because it would put strays back. Driven on a copy of that case.
+- One false refusal is possible: an item whose card lacks its own main vendor can't have its main vendor switched (driven; only HQ routes call that now). Check live first, read only: select slug, item_id from mog.items where primary_vendor is not null and not primary_vendor = any (eligible_vendors).
+DECISION: 
+
+---  undo-add-area-or-vendor-wipes-rows CONFIRMED 
+WHERE: supabase/schema_v29.sql:267-268 (vendor delete), :285-286 (area delete); cascades at supabase/schema_v4.sql:105-116; set null at schema_v6.sql:79-82
+SCENARIO: One person: (1) add area A3, move X to it, undo 'added A3'. (2) Add vendor Q, make it Y's main vendor and X's backup, undo 'added Q'.
+Two editors: (3) editor 2 puts X in A2, editor 1 deletes A2 on old tables where it was empty. (4) Editor 2 puts vendor Z on Y, editor 1 removes Z on old tables.
+EVIDENCE: DRIVEN as shipped:
+(1) Undo ok; X's rows go from [V@A3, W@A3] to []. Undoing that undo brings the area back but not the rows.
+(2) Undo ok; X card=[V,W,Q] with Q gone from the store; Y main=null, card=[V,Q], its Q row gone.
+(3) Saved with one op (areas A2 del); X rows=[]; its undo restores no rows.
+(4) Saved with one op (vendors Z del); Y card=[V,Z] while Z is no longer a vendor. A later phone par Apply on Y then fails with 'REJECTED: Vendor "Z" is not listed'.
+The deleted rows go by foreign key cascade, so they are in no change log entry.
+With the check: (1) and (2) undo refused, nothing lost, 'Something this change touched has changed since.' (3) and (4) not saved, '...so your change wasn't saved. Reload the page and make it again.'
+FIX: In the same schema_v44 editor_apply_ops, just before each delete:
+- vendors: if exists (select 1 from mog.pick_rows p where p.slug = p_slug and p.vendor = v_b ->> 'name') or exists (select 1 from mog.items i where i.slug = p_slug and (v_b ->> 'name') = any (i.eligible_vendors)) then raise exception 'CONFLICT: vendors % has items on it', v_b ->> 'name'; end if;
+- areas: if exists (select 1 from mog.pick_rows p where p.slug = p_slug and p.area = v_b ->> 'name') then raise exception 'CONFLICT: areas % has items in it', v_b ->> 'name'; end if;
+This is safe for normal saves because diff() sends the row deletes and the card changes before the area or vendor delete.
+REACH: - Smoke chain ALL PASS with it (guard_plus.sql), including smoke_v8 and smoke_v10, which delete vendors.
+- Normal area and vendor deletes, an area deleted while another takes its name, an HQ send with a new vendor, and the undo of each all still work (driven).
+- The fake needs the same two lines (patch_plus.mjs). With them editor_host, editor_fixes, quick_edits, catalog_edit, vendor_rename, vendor_contacts, hq_rollout, lto, items_bulk, manage_pages, wh_routes and ten more gates pass. I did not run run_all.js on that clone as one run.
+- The undo message names no later change in these cases.
+DECISION: 
+
+---  review-apply-strips-vendor CONFIRMED 
+WHERE: template/editor/host.js:737-748 (reviewOps), template/editor/catalogEdit.js:766-824 (setVendorItems)
+SCENARIO: Needs review, Apply on a phone's one-day 'added ITEM-0002 to W'. The store also has ITEM-0001 (W on the card, no row on W's list) and ITEM-0003 (W on the card, no storage area yet).
+EVIDENCE: DRIVEN with host.js's own reviewOps against PGlite. As shipped, 4 ops saved under the label 'Applied a phone change: added "Added on the phone" to W'. ITEM-0001 card [V,W] becomes [V]; ITEM-0003 card [V,W] becomes [V]. The change log doesn't mention either.
+Cause: reviewOps passes only the items that have a W row, and setVendorItems drops the vendor from every active item not in that list.
+Rule C violations feed this, but an item with no storage area is a normal state, so it also hits clean stores.
+With the fix: 2 ops, only ITEM-0002 changes.
+FIX: host.js reviewOps, last return:
+return { ops: out.ops.filter(o => (o.after || o.before).id === r.itemId), label: ... };
+Keep the 'const out = CE.call(H.tables, 'commitSetVendorItems', ...)' line as it is: an editor_host control plants on that exact text.
+REACH: reviewOps is the only caller of commitSetVendorItems left in template/. With the fix, editor_host and quick_edits pass. Needs build.py and the rprfo canary, plus one gate row with an item that has W on its card and no row. Cards already stripped by past Applies aren't restored: look in mog.change_log for labels like 'Applied a phone change: added%' whose ops touch more than one item.
+DECISION: 
+
+---  undo-names-the-later-change CONFIRMED looks
+WHERE: supabase/schema_v8.sql:181 (mog_editor_undo, its laterChange query)
+SCENARIO: With the guard on: delete area A1, take W off X, edit X's pack, undo the area delete.
+EVIDENCE: DRIVEN. With the guard alone, laterChange is null and the person reads only 'Something this change touched has changed since.' The query matches rows of the same table only, and here the undo is about pickRows while the later change is about items.
+With the fix they read '...has changed since: "Removed 1 item from W". Undo that first.' For the inactive case it names 'Made 1 item inactive'. It skips the innocent pack edit made after.
+FIX: Optional, same schema_v44:
+- The guard raises with the item id: raise exception 'CONFLICT: ...' using detail = <item_id>.
+- mog_editor_undo's CONFLICT branch reads it: get stacked diagnostics v_item = pg_exception_detail.
+- When v_item isn't empty, v_later is the newest not-undone later change with an items op on that id whose eligible or active differs between before and after. Otherwise today's query runs.
+Full text: guard_plus_undo.sql.
+REACH: Smoke chain ALL PASS with it, including smoke_v6:190, which checks laterChange. It redefines mog_editor_undo, and the fake's undo (tests/fake_supabase.js, about line 2745) needs the same lookup; I did not write that part. The guard works without this.
+DECISION: 
+
+---  hq-route-no-main-vendor CONFIRMED 
+WHERE: template/editor/catalogEdit.js:1134-1138 (hqRoutes makeMain, the no-main branch)
+SCENARIO: X's main vendor V was removed, leaving main=null, card [W], row W@A1. HQ then links a route on X under vendor Z.
+EVIDENCE: DRIVEN in PGlite: one op, items ITEM-0001 upd. Result: main=Z card=[Z,W] rows=[W@A1]. The new main vendor has no row, so rule C is broken. No stray is left, so the guard doesn't catch it (the end state is the same with the guard on).
+FIX: In makeMain's 'if (!old)' branch, replace the it.eligible line with:
+it.eligible = normalizeEligibleList(it.eligible, vend, vendorMap(w));
+syncEligiblePickRows(w, it.id, { eligible: it.eligible });
+REACH: Driven in Node after the fix: card [Z,W], rows W@A1 and Z@A1. wh_routes, hq_rollout, lto, catalog_edit, wh_elpis and elpis_setup pass. It ships with the HQ page and the editor through build.py. The main session was already editing catalogEdit.js and wh_routes.test.js, so check this isn't done there.
+DECISION: 
+
+---  rule-c-in-database CONFIRMED 
+WHERE: supabase/schema_v29.sql:119, template/editor/catalogEdit.js:593 and :1553
+SCENARIO: (1) X lists V and W with a row on V only. Someone edits its pack, which also puts the W row back, then undoes it. (2) A page that is already open saves Shelf to Sheet with X off W's list.
+EVIDENCE: DRIVEN as shipped. (1) The undo correctly returns X to card=[V,W] rows=[V@A1], which breaks rule C. A database rule would refuse that correct undo. (2) The save ends at card=[V,W] rows=[V@A1], so every older open page's 'Off the list' save would be refused.
+FIX: Do not enforce rule C in the database. Fix it where it starts, in reorderPickPath and hqRoutes.
+REACH: None. This records why the guard covers rules A and B only.
+DECISION: 
+
+---  writers-map CONFIRMED 
+WHERE: supabase/schema_v29.sql:119; schema_v6.sql:463; schema_v8.sql:181 and :255; schema_v14.sql:508; schema_v7.sql:250; schema_v4.sql:199, :284 and :373; schema_v39.sql (mog.store_retire)
+SCENARIO: Which functions write mog.pick_rows or an item's eligible_vendors, active or primary_vendor. Read from pg_proc, pg_constraint and pg_trigger after loading the chain to v43.
+EVIDENCE: Writers, live definitions:
+1. mog.editor_apply_ops (v29): all four tables. Called by mog_editor_apply (v6: host.js callTool and doReview), mog_editor_undo (v8: host.js doUndo) and mog_hq_apply (v14, five arguments; the v11 and v12 signatures forward to it: hq/index.html and hq/ltos.js, with ops from commitHqRollout, commitHqLto and commitHqRoutes).
+2. mog.replace_catalog_tables (v4), through mog_sync_seed_catalog: closed to the public key, refused once editor_direct is on.
+3. mog_sync_switch_editor (v8): deletes all four tables on start-empty; closed to the public key.
+4. mog.copy_store_catalog (v4): SQL Editor only, test stores.
+5. mog_set_par (v7, phones): writes par only.
+6. mog.store_retire (v39): deletes the store, which cascades.
+
+Foreign keys:
+- pick_rows to vendors, items and areas: update cascade, delete cascade.
+- items.primary_vendor and items.wh_vendor to vendors: update cascade, delete set null.
+- hq_vendor_links to vendors: cascade both ways.
+- eligible_vendors is a plain text array with no foreign key. Only the rename op and item ops touch it.
+Triggers: none on these four tables. The only two are on mog.stores (stores_manager_pin, stores_side_fill).
+FIX: None. editor_apply_ops is the one place every live catalog write goes through, so one guard there covers saves, undo and HQ.
+REACH: Seeds and copy_store_catalog bypass the guard. Neither is reachable for a live store.
+DECISION: 
+==================== LOWs: SQL (#112 #114 #119 #125)
+SUMMARY: All four items still happen at bb9ae01. I drove each one in PGlite against schema.sql to schema_v43.sql, and the phone and HQ parts through the real template code with the repo's fake.
+
+**Draft that passes**
+- I built one draft schema_v44.sql (store_set_pin, store_edit, upsert_counts, mog_save_counts2, mog_sr_signin_new) plus the client and fake edits, in my folder only.
+- run_pglite: ALL PASS, and re-running v44 changes no row. This needs one row rewritten in smoke_v32 and one in smoke_v38.
+- run_all: ALL PASS (61 gates). This needs only tests/sr_signin.test.js:158 changed from 60 to 40.
+
+**New bug that decides how #112 may ship**
+- After a PIN change in HQ, a phone still open on the old PIN sends it at every 10-second tick. The store locks after 5 ticks (50 seconds), and a colleague with the new PIN is refused.
+- It already happens at the store itself today. #112's SQL fix would bring it to the other side too.
+- So the phone guard (finding pin-change-lockout) goes out first, then the v44 SQL.
+
+**Not defects**
+- #125's "used codes are never cleared" is documented as the record of who came in. Clearing them is an owner choice.
+- #119's skipped unknown item does no harm: the item is out of the catalog and leaves the phone's list at the next read.
+
+**Files** (under C:/Users/RAD-SEB/AppData/Local/Temp/claude/1e63b77986702853/52bc69dc-3ac6-56f3-a4f2-8214271b67f4/scratchpad/p-sqllows/)
+- gen44.py: generates v44 with sqlgen.py, needs its paths pointed at the repo
+- patch44.py, with adj.py's correction: the client and fake edits
+- smokefix.py: the two smoke rows
+- lf44/src44/supabase/schema_v44.sql: the draft. Its header is a stub, so it needs the real header.
+- probe.mjs, phone2.js, hqcard.js: the probes. The node_modules links they used are removed.
+
+v44 has `delete` inside a function body, so tell the maintainer to watch for the connector's confirmation before sending it.
+NOT CHECKED: [
+ "Nothing live was read: whether a live store has a pair a rename would hit today, how many rows mog.sr_signins holds, and whether any test store still exists all come from the audit and docs.",
+ "Two people at the same instant (a PIN change during an edit): PGlite has one connection.",
+ "A Manage read with a session opened by the old PIN: my probe named a function that doesn't exist. The session row is in the same table, and the draft ended all five sessions, that one included.",
+ "The new HQ card lines and the new PIN-screen line were read as text only; no page was rendered.",
+ "Manager-mode phones after a manager PIN change: read in the code as the same loop, not driven.",
+ "No smoke_v44.sql, plants_v44.json or new gate controls were written; the rows they need are listed per finding. The draft v44 header is a stub.",
+ "#114 option (b), renaming both sides in one save, was not drafted.",
+ "v44 was not tried through the Supabase connector. It holds a `delete` inside mog.store_set_pin, so it may stop on the confirmation question."
+]
+
+---  pin-change-lockout CONFIRMED looks
+WHERE: template/index.html:3778-3804 (directLogin_), 3833-3842 (directCall_), 7203-7219 (liveTick_); the PIN change is supabase/schema_v26.sql:228 mog.store_set_pin
+SCENARIO: New, found while probing #112. A phone is signed in at FOH with PIN 2222 and on screen. HQ changes the FOH PIN to 3333. The phone's 10-second tick gets SESSION_EXPIRED, drops the token, and calls mog_login with the old PIN. It does this again at every tick, because state.pin and direct.mode are never cleared.
+EVIDENCE: Driven with the real liveTick_ and DIRECT CLIENT block against tests/fake_supabase.js. At bb9ae01 the store's fail_count over 8 ticks was: 1, 2, 3, 4, 5 LOCKED, 5 LOCKED, 5 LOCKED, 5 LOCKED. A colleague signing in with the NEW PIN got {"ok":false,"error":"Too many attempts","lockout":true}. By reading: after 5 minutes the lock ends and the same phone fills it again, until it is reloaded or closed; the tick swallows the error, so the KM sees nothing. A manager PIN change ends every master session (schema_v26.sql:283), so manager-mode phones should do the same at each store (read, not driven). With the fix: fail_count 1, 1, 1, 1, 1, 1, 1, 1, the phone goes to the PIN screen, and the colleague signs in.
+FIX: template/index.html, in directLogin_, before `if (!body.ok) throw envelopeError_(body);`:
+```js
+    // Signed in with this PIN before and refused now: it was changed in HQ.
+    // Sent again at every live tick it would lock the store out for everyone
+    // (5 wrong, 5 minutes), so it's let go and the PIN screen asks.
+    if (body.error === 'Invalid PIN' && direct.mode === 'direct') {
+      state.pin = '';
+      direct.mode = null;
+      if (typeof direct.onSrEnd === 'function') direct.onSrEnd('pinChanged');
+    }
+```
+`function srSessionEnded_()` becomes `function srSessionEnded_(note)`, and its last line becomes:
+```js
+    try { sessionStorage.removeItem('mog_pin_session'); } catch (e) { /* non-fatal */ }
+    showPinScreen(note || 'srLinkExpired');
+```
+Add to T.msg beside srLinkExpired:
+```js
+      pinChanged:       { en: 'The store PIN was changed. Enter the new one.', es: 'El PIN de la tienda cambió. Escribe el nuevo.' },
+```
+direct.mode is null until a good sign-in, so a wrong PIN typed on the PIN screen behaves as before.
+REACH: App release (build.py, canary first). All 61 gates pass with it. Keep `srForget_();\n    srLetGo_();\n    state.cache.dashboard = null;` together: sr_signin.test.js:544 plants on that text. Add a gate scenario (sr_signin or side_switch): change the PIN in the fake, run ticks, expect one failed try. srSessionEnded_ keeps drafts and unsent counts, as it does for Store Reports sessions. Limit: each open phone still sends the old PIN once, so five or more phones open at one store can still cause one 5-minute lock. No SQL and no fake change.
+DECISION: The wording of the new line on the PIN screen (EN and ES above). The phone going to the PIN screen, instead of staying on a screen that no longer saves, is also a visible change.
+
+---  #112 CONFIRMED 
+WHERE: supabase/schema_v26.sql:251 (mog.store_set_pin, latest definition at line 228)
+SCENARIO: Pair zzpb (BOH, PIN 1111) and zzpf (FOH, PIN 2222). Sign in at BOH with 2222, then in HQ change the FOH PIN to 3333. The BOH session opened with the old FOH PIN keeps reading and saving until its 12 hours end.
+EVIDENCE: At bb9ae01: HQ answered signedOut 2 (FOH's two sessions, SESSION_EXPIRED after). At BOH the session opened with the old FOH PIN: snapshot 'ok store', mog_save_counts2 'ok'. A fresh sign-in at BOH with the old FOH PIN: 'Invalid PIN'. With the fix: signedOut 5, every BOH and FOH session SESSION_EXPIRED, and the new FOH PIN and the BOH PIN each open both sides. A store with no other side still ends only its own (signedOut 1). A Manage session opened at BOH with the old FOH PIN is a row of the same mog.sessions table and is included in the 5; I did not call a Manage read with it.
+FIX: schema_v44.sql, from schema_v26.sql:228, one line changed:
+```sql
+  delete from mog.sessions where slug in (s.slug, mog.store_sibling(s.slug));
+```
+and the comment above the function: `v44 (audit #112): so is everyone at its other side, where this PIN signs in too (v41).`
+A null sibling is harmless in the IN list (driven). Ship the phone guard (pin-change-lockout) first: without it, BOH phones holding the old FOH PIN lock BOH in 50 seconds once their session ends (driven: 1, 2, 3, 4, 5 LOCKED).
+REACH: Called only by mog_hq_stores 'pin'. No smoke row or gate pins today's behaviour: smoke_v26 (rows 'pin: ...') and hq_stores.test.js:257 pass unchanged. tests/fake_supabase.js:1342-1343 must copy it:
+```js
+    let out = 0;
+    for (const x of [s, this.stores.get(this.siblingOf(slug))]) if (x) { out += x.sessions.size; x.sessions.clear(); }
+```
+smoke_v44 needs: a BOH session opened with the FOH PIN ends, signedOut counts both sides, a store with no other side ends only its own. Docs: LogicBlueprint R15d, SupabaseMigration section 7, FileInventory. mog_sync_set_pins (schema_v26.sql:439) has the same one-side delete, but it answers PINS_IN_HQ for every store Supabase closes, so leave it. BOH phones opened with BOH's own PIN sign in again by themselves (driven: 0 failures).
+DECISION: Separate and optional, wording only: the Change PIN card says 'Saving signs out every phone and computer at this store.' (template/hq/stores.js:202), and the result says 'N sign-ins ended there'. After the fix that is both sides. Suggested: 'Saving signs out every phone and computer at this store, and at its other side (BOH or FOH) if it has one.'
+
+---  #114 CONFIRMED looks
+WHERE: supabase/schema_v42.sql:86 (mog.store_edit, latest); supabase/schema_v41.sql:62-98 (mog.store_side_mates, mog.store_sibling); template/hq/stores.js:256-278 (editedCard)
+SCENARIO: Lei'd Poke Tysons BOH (PIN 5551) and FOH (5552) are a pair, and Ballston FOH (5553) is alone. (1) HQ edits BOH's site to 'Tysons Corner'. (2) Then to 'Ballston'. (3) A test pair where only BOH is made live.
+EVIDENCE: (1) The answer is {changed:['name'], web:true, ...} with nothing about the pair. store_sibling is null both ways, the BOH PIN at FOH gives 'Invalid PIN' and FOH's fail_count goes to 1, and there is no 'sibling' at sign-in. (2) It pairs with Ballston FOH: PIN 5551 opens Ballston FOH, and 5553 opens the renamed BOH. (3) The pair is gone, also silent. HQ's page says only 'Saves its name.' before, and the name change after (driven on the real stores.js). Narrower since v42: a store in use can't be ticked Test (REJECTED), so the tick splits a pair only for a store never used, or when one side of a test pair goes live. Going by the audit's list of live stores (live not read by me), the only store alone at its place is Lei'd Poke Tysons FOH, and no Lei'd BOH exists, so a wrong pairing isn't reachable with today's stores. The v41 header (lines 15-16) states the ending as design; the defect is the silence.
+FIX: Smallest fix: the server says when a save ended or made a pair, and the saved card shows it. No copy of the pairing rule in the page.
+schema_v44.sql, from schema_v42.sql:86. In DECLARE after v_changed:
+```sql
+  v_was     text := mog.store_sibling(v_slug);
+  v_pair    text;
+```
+Replace the return with:
+```sql
+  v_pair := mog.store_sibling(v_slug);
+  return jsonb_build_object('slug', v_slug, 'location', v_loc, 'was', v_st.location,
+    'abbr', v_abbr, 'address', v_address, 'isTest', v_test, 'wasTest', v_st.is_test,
+    'changed', to_jsonb(v_changed),
+    'web', 'name' = any (v_changed) or 'address' = any (v_changed) or 'test' = any (v_changed))
+    || case when v_pair is distinct from v_was then jsonb_build_object(
+         'pairWas', (select s.location from mog.stores s where s.slug = v_was),
+         'pair',    (select s.location from mog.stores s where s.slug = v_pair)) else '{}'::jsonb end;
+```
+template/hq/stores.js, editedCard, after the 'Phones and Manage show it' row:
+```js
+      if (e.pair) rows.push('Now paired with ' + e.pair + ': the app has a BOH | FOH switch, and each side\'s PIN opens both');
+```
+and between the list and `web` in the returned string:
+```js
+        (e.pairWas ? '<div class="warnbox">No longer paired with ' + esc(e.pairWas) + ': no BOH | FOH switch, and each PIN opens its own side only. ' +
+          'Give both the same site and the same Test tick to pair them.</div>' : '')
+```
+Driven: the rename shows the first line, renaming back shows the second, and a code-only edit adds neither key.
+REACH: Called only by mog_hq_stores 'edit'. smoke_v40, v41 and v42 pass unchanged, and so do gates hq_edit_store, hq_stores and side_switch. tests/hq_edit_store.test.js:31 reads the refusals out of schema_v40.sql; none change. tests/fake_supabase.js:1388-1399 must copy it: `const pairName = () => { const o = this.stores.get(this.siblingOf(slug)); return o ? o.profile.location : null; };`, taken before the write (pairWas) and after it (pair), both added only when they differ. Then a gate scenario in hq_edit_store and smoke_v44 rows (ended, made, code only). plants_v40 and plants_v42 entries that plant inside store_edit stop biting once v44 redefines it, so put the new plants in plants_v44.json. The hub works out places from names in stores.json with its own rule, so it follows only after 'Update <slug>'. build.py writes hq/stores.js.
+DECISION: Which behaviour: (a) recommended, say it on the saved card as above (covers a rename, the Test tick and a wrong pairing; HQ still renames the other side by hand); or (b) a site change renames both sides in one save. (b) leaves nothing to forget, but one Edit then changes two stores, needs two 'Update <slug>' runs, and must not carry the Test tick, or the other side goes live too. (b) was not drafted. The card's wording also needs a yes.
+
+---  #119 CONFIRMED 
+WHERE: supabase/schema_v32.sql:106-107 and 119-120 (mog.upsert_counts, latest at line 90); supabase/schema_v5.sql:194-198 (mog_save_counts2); template/index.html:4043-4049 (save path) and 6964-6973 (onCountInputChange)
+SCENARIO: Ana saves ITEM-0001 = 5 and ITEM-0002 = 7. Ben's save sends ITEM-0001 = 200000, ITEM-0002 = 8, and GONE-0009 = 4 (not in the catalog).
+EVIDENCE: At bb9ae01 the answer is {ok:true, saved:2} for 3 rows sent. ITEM-0001 is now null 'by Ben' (Ana's 5 is gone), and GONE-0009 has no row. On the phone (real save path): right after the save it shows 200000; after the next 10-second read the box is blank, with no message. So the phone corrects itself within 10 seconds, but the earlier count is lost and the item drops out of the order unless someone counts it again. The unknown item: the phone shows it for up to 10 seconds, then the new catalog arrives and the item leaves the list. Nothing could order it, so no fix is needed there. A queued 300000 leaves the queue without blocking (0 left). Live: the audit's highest count is 253, so the number case comes only from a typing slip.
+FIX: Server, schema_v44.sql, from schema_v32.sql:90. Replace the select's `case when ... end, now()` with the plain value, and filter after the subquery:
+```sql
+  select p_slug, p_cycle_date, d.vendor, d.item_id, d.on_hand, now()
+    from ( ... unchanged ... ) d
+   where d.on_hand is null or (d.on_hand >= 0 and d.on_hand <= 100000)
+  on conflict ...
+```
+mog_save_counts2 (from schema_v5.sql:160) needs one more condition, or the kept row's counted_by becomes the person whose number was skipped:
+```sql
+     and k.updated_at = now()   -- v44: only the rows this save wrote
+```
+Phone, template/index.html, onCountInputChange, after the below-zero line:
+```js
+    // Over the most the server takes (mog.upsert_counts): the last number stays.
+    if (val > 100000) {
+      const was = (state.countContext.items.find(i => i.id === id) || {}).onHand;
+      input.value = (was === null || was === undefined) ? '' : was;
+      return;
+    }
+```
+Driven: typing 200000 stops at 20000. A 200000 sent by an older app leaves 5 'by Ana', and the phone reads 5 at the next tick. Not needed: the audit's idea of naming the skipped ids. It would be a new answer field and new text for a row that no longer matters.
+REACH: This is a skip, not a refusal, so isSaveRefusal_ and the offline queue are untouched. Callers of upsert_counts: mog_save_counts, mog_save_counts2, mog_sync_put_counts. smoke_v32 row 8 'counts: on hand above 100000 or below 0 is stored blank' pins today's behaviour and must be rewritten to: saved = 0, count32('ITEM-0001', c0) = 3, not has32('ITEM-0002', c0). Verified: 21/21 with it. No gate pins it. tests/fake_supabase.js:297-300 (upsert): keep toOnHand(e.onHand), then before the write loop `for (const [k, v] of latest) if (v.onHand !== null && !(v.onHand >= 0 && v.onHand <= 100000)) latest.delete(k);`. Text that isn't a number still blanks the count (unchanged). In smoke_v44 now() never moves in one DO block, so to check counted_by, first set the earlier row's updated_at back a minute. mog_save_counts2 goes in the lockdown list. The phone edit needs a gate control.
+DECISION: 
+
+---  #125 CONFIRMED 
+WHERE: supabase/schema_v38.sql:148 (mog_sr_signin_new, latest at line 123); supabase/schema_v9.sql:682 (mog_people_join) and mog.people_name_ok in the same file (40); template/index.html:4346-4356 (setCountingName_)
+SCENARIO: Store Reports asks for a code for 'Maria Guadalupe Hernandez Villanueva de la Cruz' (47 characters). The app trades the code, then calls mog_people_join with the srName it got.
+EVIDENCE: srName comes back at 47 characters, and mog_people_join answers 'A name is 1 to 40 characters.', which setCountingName_ swallows. In practice it hardly matters: the app keeps the first 40 characters itself, and its next snapshot adds that name to People through presence (driven: people = ['Maria Guadalupe Hernandez Villanueva de']). It bites only when that name was removed in People before: join is the only way back, so the next snapshot gives nameGone true and 'Who's counting?' is asked again. With the fix: srName is 39 characters, join ok, nameGone false. Codes: a used code dated 90 days ago is still there after a new one is made.
+FIX: schema_v44.sql, from schema_v38.sql:123, one number (and the comment above it):
+```sql
+  v_name := btrim(left(btrim(regexp_replace(coalesce(p_name, ''), '\s+', ' ', 'g')), 40));
+```
+Leave the codes alone unless the owner decides otherwise. If they are to go, one line after the insert into mog.sr_signins: `delete from mog.sr_signins where made_at < now() - interval '90 days';` (not run by me).
+REACH: smoke_v38 row 7 'code: a long name is cut to 60 characters' (three places: the row name, repeat('x', 60), <= 60) becomes 40. Verified: 24/24. tests/sr_signin.test.js:158 becomes 40, and tests/fake_supabase.js:3072 `.slice(0, 60)` becomes `.slice(0, 40)`, with its comment at 3064. plants_v38.json entry 'a name over 60 characters kept' and the others inside mog_sr_signin_new stop biting once v44 redefines it. Docs that say 60: MOG_ProjectNotes.md:199, MOG_SupabaseMigration.md:260, the smoke_v38 header. Store Reports needs no change: it may send any length and never gets the name back. mog_sr_signin_new goes in the lockdown list. The client-only alternative is to send liveName_() instead of name in the joinPerson call; the SQL is better because it covers every app version with no phone release.
+DECISION: Clearing used codes is a business choice, not a defect. schema_v38.sql:24 and MOG_ProjectNotes.md:210 say the rows are kept as the record of who came in from Store Reports. Options: keep them (recommended, one small row per tap), or drop them after 90 days, or after a week as the audit says; that deletes history.
+==================== attack the proposed fix
+SUMMARY: The proposal's core holds: "Off a backup's list" also takes the vendor off the card, and one Undo brings both back. I found six holes that need a change and one part to drop. I ran your working tree's catalogEdit.js (parts 1 and 2, unchanged since my snapshot) through the real host.js on schema v1 to v43 in PGlite. Part 4 was the first helper's A/B guard (p-sql/guard_new.sql), and I wrote part 3 myself.
+
+FIX BEFORE THE FAN-OUT
+1. host.js: when a save fails while it is being replayed, the page keeps its old draft on top of fresh tables. The next Save then takes the vendor off an item someone else just added. Today that costs the item's row but the card keeps the vendor. With part 1 the vendor goes too, and nothing on the Overview shows it.
+2. The "left off the list" filter drops a counted item from the phone and from tonight's order when someone only swaps two other items. Drop the filter, or spare rows already on the list.
+3. With the guard on, an HQ route save is refused forever if the item's card doesn't list its own main vendor. Without the guard, the same save leaves a stray row.
+4. An item with no main vendor loses its only vendor.
+
+PART 3 IS UNNECESSARY once the approved rpfr clean-up has run and the guard is live, because no new stray can form. Built as proposed, its fix can never be undone, and it says "Placed 0 items".
+
+RARE: a replay can take a vendor off a card this save never meant to change. One line closes it.
+
+MAIN VENDOR: "Off the main vendor's list" still comes back with the item's next edit when a backup lists the item. The code matches the owner's decision, but the new Blueprint and KM brief sentences are wrong.
+
+HELD: items added after the page loaded, renewed sessions, rows with no area, a route whose vendor is this one, LTO rollback, and the phones' catalog (identical to today's Off).
+
+GATES: 57 pass on your working tree. The 4 that fail (night_close, ordermath_equivalence, ordermath_purity, store_ns) need git history my copy doesn't have. With all my fixes in, catalog_edit, manage_pages, wh_routes, editor_host, items_bulk, lto, hq_rollout and quick_edits pass.
+
+SHIP ORDER: the clean-up SQL, then the app fixes, then the guard.
+
+FILES, in C:/Users/RAD-SEB/AppData/Local/Temp/claude/1e63b77986702853/52bc69dc-3ac6-56f3-a4f2-8214271b67f4/scratchpad/p-refute:
+- nf.js: the patched catalogEdit.js.
+- host_min.js: the patched host.js.
+- nf/tests: the gates adjusted to match.
+- s1.mjs to s4.mjs and fuzz3.js: the drivers.
+NOT CHECKED: [
+ "Live data: how many items have no main vendor, or a card missing its own main vendor. The read-only query for the second is in guard-refuses-hq-route-forever.",
+ "Nothing was opened in a real browser. The page's own draft functions ran in Node and saves went through host.js in a fake tab, so the toast and box texts were read, not seen.",
+ "HQ's all-or-none save across several stores was read, not driven. I ran commitHqRoutes through the store editor's save instead.",
+ "The first-area and area-delete findings from the other probe (an item left on a card with no row) are outside these four parts and I didn't re-run them. Until they are fixed, the Blueprint's 'never disagree' sentence isn't true.",
+ "The guard was the helper's p-sql/guard_new.sql. I didn't test its second version, which also refuses deleting a vendor or an area with items on it.",
+ "Lost signal and a second session failure during a replay are covered by the host.js fix by reading. My runs for those two didn't reach that point.",
+ "run_all ran on the working tree's version only. On the version with all fixes I ran the eight closest gates, not the full set. The four gates that need git history must be run in the repo.",
+ "The SQL smoke files were not re-run here; the other helper's report covers them."
+]
+
+---  failed-replay-then-save-strips-vendor CONFIRMED 
+WHERE: template/editor/host.js:203-237 (callTool: only lines 212 and 233 put the page's tables back)
+SCENARIO: Items 1, 2 and 3 are on Amazon's list as backups; the page is open on Amazon. Someone else adds Amazon to Item 4 and deletes Item 1.
+- This page moves Item 1 down and saves: "Item not found: ITEM-0001".
+- The person moves Item 1 Off and saves again.
+The same happens when the other person renames an area on the list: the first save says '"Walk-in" is not a recognised Storage Area.', the person moves everything to another area and saves.
+EVIDENCE: Driven through the real host.js on PGlite, both cases.
+Working tree, second save: {ok:true, count:2, backupOff:["Item 4"]}. Item 4 ends card=[Sysco] lists=[Sysco], and the log says "took Amazon off Item 4". No conflict was met.
+bb9ae01, same steps: Item 4 ends card=[Sysco, Amazon] lists=[Sysco]. The row is lost, but the Overview shows it and Place it repairs it.
+Cause: CE.call throws on the second pass, after refresh() loaded fresh tables, and nothing restores the old ones. The next save works from fresh tables with the old draft, so everything added since looks "taken off".
+With the fix, both second saves answer "Someone else changed this just now, so your change wasn't saved. Reload the page and make it again." and Item 4 keeps Amazon.
+FIX: In host.js, wrap callTool so any failed save restores the tables:
+  async function callTool(fn, args) {
+    const drawn = { tables: H.tables, version: H.version };   // what the page's draft came from
+    try { return await saveOrReplay(fn, args); }
+    catch (e) { H.tables = drawn.tables; H.version = drawn.version; throw e; }   // any failed save: the next try meets the conflict too
+  }
+Rename today's callTool to saveOrReplay, and delete the two "H.tables = held.tables; H.version = held.version;" statements at 212 and 233, which this replaces. Leave line 363 (audit #105) as it is. Full file: host_min.js.
+REACH: Covers a refused send, a lost signal and a second session failure too (by the code; I drove only the two thrown replays). editor_host: two controls (tests lines 518 and 522) name the removed statements, so point them at the new catch; with that the gate is ALL PASS. Add one row: a replay that throws, then a save. Editor pages only, no app version.
+DECISION: 
+
+---  filter-drops-counted-item CONFIRMED 
+WHERE: template/editor/catalogEdit.js:1568-1569 in the working tree (stray, and payload.filter)
+SCENARIO: Item 1 has a row on Amazon's list but Amazon isn't on its card (rpfr's three live rows are like this). A phone counted it on Amazon today. Someone opens Shelf to Sheet on Amazon and only swaps Items 2 and 3.
+EVIDENCE: Driven, with the phone side read through mog_snapshot and OrderMath.gs.
+Before: Amazon[Item 1=1, Item 2, Item 3], tonight's log has Item 1, qty 2.
+Working tree after the swap: the answer is count 2 with no word about Item 1, Amazon[Item 3, Item 2], and tonight's log is [].
+bb9ae01 after the swap: Item 1 and its order line stay.
+With the guard on, Undo of that save is then refused every time: CONFLICT 'pickRows Amazon / ITEM-0001 is not on the item any more', laterChange null.
+The page only ever sends items on the list or the vendor's own items. So the filter does something in just two cases: dropping existing strays, and a replay after someone else changed the card.
+FIX: Smallest: delete the 'const stray' line and '&& !stray(x.id)'. The guard already refuses the replay cases.
+Or keep the filter and spare rows already on the list, moving the 'const vLow' line above it:
+  const onList = new Set(w.pickRows.filter(r => s_(r.vendor).toLowerCase() === vLow).map(r => r.id));
+  const stray = id => byId.has(id) && !onList.has(id) && !isMain(byId.get(id)) && !isBackup(byId.get(id));
+The difference: if someone takes Amazon off Item 2 while this page moves Item 2, the second version still saves. The first says "Someone else changed this... Reload".
+REACH: Dropped: in tests/catalog_edit.test.js remove the 'known' filter and the control 'an item goes on the list of a vendor its card does not name'; the gate is then ALL PASS. Kept with onList: that control no longer bites, so it needs a hand-written replay case. Also reword the comment 'An item whose card doesn't name the vendor is left off.' Either way, run the rpfr clean-up when nobody is counting there: it drops those rows from the phones too.
+DECISION: 
+
+---  part-3-unnecessary CONFIRMED 
+WHERE: template/editor/catalogEdit.js:340 (missingBackupRows), :434 (backups_placed), :514 (placeBackupVendors); template/editor/host.js:308; template/editor/Overview.html:265
+SCENARIO: Part 3 built as proposed (ce3.js), guard on, one stray row. Overview > Place it, then Undo from Changes.
+EVIDENCE: Driven.
+- The row reads "1 item is missing from a backup vendor's list: Item 1 (Amazon)", which is the opposite of the problem.
+- The fix answers "Placed 0 items on their backup vendors' lists. Undo it from Changes if needed."
+- Undo: CONFLICT 'pickRows Amazon / ITEM-0001 is not on the item any more', laterChange null. The guard refuses it every time, because it would put the stray back.
+After the guard is live and the known strays are gone, the check has nothing to find: every live catalog write goes through mog.editor_apply_ops (the first SQL helper's writers map), and the guard there tests the same rule.
+FIX: Drop part 3. Run the approved clean-up (scratchpad/fix_list_rows.sql), then the guard. If part 3 must ship without the guard, it needs its own row and wording: "Item 1 is on Amazon's list, but Amazon isn't one of its vendors" with "Take it off".
+REACH: Nothing to change in health_app or manage_pages when it is dropped.
+The clean-up script's header says each store's Changes shows it with Undo. For rpfr that Undo stops working once the guard is live, because it would put three strays back. rprfo's Undo keeps working. Also with the guard, Undo of any earlier edit that happened to remove a stray is refused; I drove this for a pack edit.
+DECISION: 
+
+---  guard-refuses-hq-route-forever CONFIRMED 
+WHERE: template/editor/catalogEdit.js:1135-1146 (hqRoutes makeMain) and switchActiveVendor
+SCENARIO: (a) An item whose card doesn't list its own main vendor: main=Sysco, card=[Amazon], rows on both. HQ links a route under Amazon, or puts Amazon back.
+(b) An item with no main vendor whose card names a vendor the store no longer has, after Undo of "Added vendor". HQ links a route under any vendor.
+EVIDENCE: Driven on PGlite.
+(a) Guard on: refused, "Someone else changed this just now". Reloading can't help, since the tables are the same. Guard off, today's code: it saves and leaves Sysco's row stray (card=[Amazon], lists Amazon and Sysco).
+(b) Refused with or without the guard: 'REJECTED: Vendor "Costco" is not listed'.
+Fuzz, 149,794 single saves with the guard on. From clean starts and three other kinds of drift: 0 refused. From cards missing their own main vendor: 91 HQ route and put-back saves refused, plus 174 commitSwitchActiveVendor, which no page calls.
+With the fix: no HQ refusals (74,955 saves), and (a) and (b) both save.
+Read, not driven: mog_hq_apply saves all stores or none, so one such item stops the whole HQ save.
+FIX: In makeMain, after 'const old = s_(it.primaryVendor);' add:
+      settle(w, it, vendorMap(w));   // a card can lack its own main vendor, and its row there would then be nobody's
+and replace the it.eligible line of the no-main branch with:
+        it.eligible = normalizeEligibleList(it.eligible, vend, vendorMap(w));
+Keep the working tree's syncEligiblePickRows line after it.
+REACH: wh_routes, lto and hq_rollout pass with it. Read-only check for live items in state (a), not run: select slug, item_id from mog.items where primary_vendor is not null and not primary_vendor = any (eligible_vendors).
+DECISION: 
+
+---  only-vendor-taken-off CONFIRMED 
+WHERE: template/editor/catalogEdit.js:1580-1581 in the working tree (backupOff)
+SCENARIO: Item 1's main vendor was removed, so main=none, card=[Amazon], and it is counted and ordered on Amazon's list. Someone moves it Off Amazon's list.
+EVIDENCE: Driven. Working tree: main=none card=[] lists=[]. The toast text says Amazon "is no longer a backup" for it, and the item panel then offers no vendor. bb9ae01: main=none card=[Amazon] lists=[], and the panel offers Amazon.
+In both versions the item is on no list, and the Overview warns twice (no storage area, no main vendor). What part 1 adds is forgetting who it came from.
+Fuzz: 23 of 193 cards that lost a vendor from clean starts were this case.
+FIX: On line 1581:
+  .filter(it => it && isBackup(it) && (s_(it.primaryVendor) || it.eligible.length > 1));
+REACH: The catalog_edit twin needs the same condition: return !on[id] && backup(id) && (main[id] || elig[id].length > 1). ALL PASS with it.
+DECISION: 
+
+---  off-main-list-comes-back CONFIRMED looks
+WHERE: template/editor/catalogEdit.js:1558-1589 in the working tree; docs/MOG_LogicBlueprint.md (R7's new bullet); docs/MOG_OrderingApp_KM_Brief.md (the new Shelf to Sheet line)
+SCENARIO: Item 2: main Sysco, backup Amazon, on both lists. Shelf to Sheet > Sysco > Off Sysco's list > Save. Later someone edits its pack.
+EVIDENCE: Driven. After the Off: card=[Sysco, Amazon], lists=[Amazon]. Sysco's page shows it in the "not on its count list yet" box, and the Overview says it is missing from "a backup vendor's list: Item 2 (Sysco)". After the pack edit it is back on Sysco's list at Walk-in, with nobody giving it an area. Place it does the same.
+So the KM brief's "waits in the box at the top until it gets an area" is wrong whenever a backup still lists the item, and the Blueprint's "never disagree" doesn't hold in that state.
+FIX: No code change: the behaviour matches the owner's decision. In both docs, say instead: "Off its main vendor's list, the item keeps its vendors. If a backup's list still has it, its next edit puts it back on the main vendor's list."
+REACH: MOG_LogicBlueprint.md and .html, and the KM brief. One helper suggested taking the item off every list instead. I'd not do that: nothing would then order the item until someone gives it an area.
+DECISION: Is it fine that an item moved Off its main vendor's list comes back with its next edit while a backup still lists it? Recommended: yes, leave it. The other choice takes it off every list until it gets an area, so it isn't ordered from anyone meanwhile.
+
+---  replay-changes-another-card CONFIRMED 
+WHERE: template/editor/catalogEdit.js:1766 in the working tree (mergeReplay)
+SCENARIO: Rare. This page takes Item 2 off Sysco's list, where Sysco is its main vendor (the card should stay), and also takes Item 3 off (Sysco is a backup there). Meanwhile HQ makes Amazon Item 2's main vendor, and someone edits Item 3's pack. The save conflicts and is replayed.
+EVIDENCE: Driven. The replay finds Sysco is now only a backup of Item 2 and takes it off that card. Item 2 ends card=[Amazon]. The change log says only "took Sysco off Item 3", because the label comes from the first pass. With the line below, the save is refused with the reload message and Item 2 keeps both vendors.
+FIX: After the line 'if (!was || !now) return null;' add:
+      if (op.t === 'items' && !mine[op.t + '\u0001' + op.key]) return null;   // a card this save didn't change on the page
+REACH: editor_host, items_bulk and quick_edits pass. Two-editor fuzz, 12,000 sequences: "both changed it" refusals went from 853 to 876.
+Not closed: the same race with no conflict elsewhere saves straight in and leaves Sysco on the card with no row, so the next edit puts the row back. The guard allows that, since it is not a stray.
+DECISION: 
+
+---  box-text-before-save CONFIRMED looks
+WHERE: template/editor/ShelfToSheet.html:293-305 (the box) and :274 (the Off option)
+SCENARIO: Someone moves or drags a backup item Off Amazon's list. Before saving, it sits in the box at the top.
+EVIDENCE: Read in the code, not rendered. The box says "1 Amazon item isn't on its count list yet. Pick an area for each." for any item in it, backups included. So a person can park a backup there expecting it to wait. Save then takes Amazon off the item and it leaves the box. The first mention is the toast after the save.
+FIX: Optional. In getShelfPage's withPack, add a flag for an item whose main vendor isn't this vendor. In the box, give that row a second line: "Saving takes Amazon off this item." / "Al guardar, Amazon deja de ser proveedor de este artículo." I didn't build this.
+REACH: getShelfPage's answer is compared in manage_pages. The page needs a look at the canary, since it changes what a screen says.
+DECISION: Show that line on a backup in the box before Save, or leave the toast after Save as the only notice? Recommended: show it.
+
+---  cases-that-held NOT_REPRODUCED 
+WHERE: template/editor/catalogEdit.js (reorderPickPath, hqLto, hqRoutes), template/editor/host.js:340-370, supabase/schema_v22.sql:251, apps-script/OrderMath.gs
+SCENARIO: The other cases you named, each driven on the working tree unless noted.
+EVIDENCE: - Item added by someone else after the page loaded: with no conflict it keeps Amazon and its row; with a conflict the save is refused.
+- Session renewed by the app while someone else adds an item (audit #105's path): refused, nothing lost.
+- Rows with no area: the page can't show them and the save drops the row, as today. The card keeps the vendor, so the Overview still reports it.
+- Route whose vendor is this one: HQ's route row is the same before and after, and Put back restores the card and the row. By the code, mog_wh_send checks wh_vendor since v21, not the card, so a phone's order isn't refused.
+- LTO: Off, then roll back, then send again all work. Undo of the Off is refused only while the rollback stands, and names it.
+- An item panel still open on the item: its save is refused with the reload message, and Amazon stays off.
+- Phones: the catalog after an Off is byte-identical to today's. A count already made on that list stops being ordered tonight, as today. New: the next edit no longer brings the row back.
+- One Undo restores the card and the row. If the item was edited since, Undo names that edit first.
+- Fuzz: Shelf to Sheet never took a vendor off a card the person hadn't moved Off (869 cards across five kinds of start).
+FIX: None.
+REACH: All gates that compare the old behaviour (catalog_edit, manage_pages, wh_routes) are already updated in the working tree and pass.
+DECISION: 
+==================== LOWs: HQ, close, docs, CI
+SUMMARY: Probed against bb9ae01, all locally; the repo was not touched.
+
+- #113, #116, #124 and #81 still happen. #113, #116 and #124 were driven to the bad outcome with the shipped code. #113 is wider than the audit says.
+- #126: the Blueprint half is already fixed. tests/README.md and a few doc lines are still wrong.
+- The fixes for #113, #116, #124 and #81 are written and run in scratch: 62 gates, all pass except ui_pass, which also fails there without the fixes. Cause: the scratch clone has CRLF files and ui_pass can't read them (item ui-pass-crlf).
+
+Folder: C:/Users/RAD-SEB/AppData/Local/Temp/claude/1e63b77986702853/52bc69dc-3ac6-56f3-a4f2-8214271b67f4/scratchpad/p-hq
+- final/build_output.test.js: the finished #81 gate, ready to copy to tests/.
+- apply_fix.py and apply_gates.py: every code and gate edit as exact old/new pairs, each anchor asserted once. They patch the fix/ folder beside them, so change ROOT or copy the pairs.
+- v44_store_edit.sql: the whole mog.store_edit with the #113 lines.
+- edit_probe.js, relay_probe.js, sql_probe.mjs, replay.js: the repros.
+
+Order:
+1. #113 needs a schema change (v44) live BEFORE the HQ page. hq/ has no canary, so a push is live at once.
+2. #114 replaces the same function, mog.store_edit, so do both in one file.
+3. #124 needs a redeploy of the Edge Function close. It is worth holding for the next deploy, not a reason to touch close before Sunday 12-27.
+
+Left out on purpose: a retry that rebuilds the New store and Delete cards after a lost answer (the message says what to tell Claude instead), and hand-written README rows for the 31 missing gates.
+Risk: the page without v44 refuses most Edit store saves. Nothing wrong is written, but editing stops working.
+NOT CHECKED: [
+ "Nothing live was read: not the database, the Edge Function close, the relay, GitHub's runs or any store page.",
+ "The live stores' names were not compared with the pattern concept + site + side that both the page and the new SQL expect. A store whose stored name differs already opens Edit store with 'Saves its name.' today; with the fix it still would.",
+ "#113 and #116 were driven through the page's code with plain-object boxes and the fake server, not in a browser. The new messages were not looked at on screen.",
+ "run_pglite.mjs was not run as a whole with a v44 file: the chain to v43, the new mog.store_edit, smoke_v40 and smoke_v42 were run in a scratch runner. smoke_v44.sql is not written.",
+ "Whether the 3 commits the new gate marks red (d48761d, 89dc05c, 5c95126) were pushed on their own or together with their canary commits was not looked up.",
+ "#81's gate was run on Windows with Python on the path, not in GitHub Actions.",
+ "The rest of #88 (making run_all fail a gate with no README row or GATE line) was not built: the README line makes it unnecessary."
+]
+
+---  #113 CONFIRMED 
+WHERE: template/hq/stores.js:108-111 (editRow), :102-106 (formFrom), :119-126 (editChanges), :487; supabase/schema_v42.sql:93-94 (mog.store_edit, the live version); template/hq/index.html:579, 653 (when HQ reads its data)
+SCENARIO: Two HQ sign-ins, A and B, on leidtyson (Lei'd Poke Tyson BOH (TEST), code LEIDTYSB, address 8032 Leesburg...). A opens Edit store. B saves a change. A then changes ONE other field and saves. Five cases, all the same in effect:
+1. B: address '2 New Ave'. A: code.
+2. B: site 'Tysons Corner'. A: address.
+3. B: code 'LTC'. A: address.
+4. B: made the store live. A: code.
+5. B: live plus a new address. A: site.
+The form need not be open at the same time: HQ reads its data only when the page opens, at sign-in and after its own saves, so an HQ tab open since the morning is already an old form.
+EVIDENCE: Driven: the real stores.js on the fake (node edit_probe.js). A's status says 'Saves its code.' or 'Saves its address.', but A sent all five keys, and in every case B's change was put back:
+- case 2 sent {"slug":"leidtyson","site":"Tyson","abbr":"LEIDTYSB","address":"9 Pike","isTest":true}; the row went from 'Lei'd Poke Tysons Corner BOH (TEST)' back to 'Lei'd Poke Tyson BOH (TEST)'.
+- case 4: the live store became a test store again, 'off the hub' (v42 refuses that only for a store with counts, orders or links).
+WIDER THAN THE AUDIT: the name and the code are put back too, and the audit's 'the SQL already keeps a key left out' is true only for the address and the test tick. In Postgres (PGlite, schema.sql to v43, node sql_probe.mjs), store_edit with no site answers 'REJECTED: the site is 2 to 40 letters (the place, like Ballston)'. So the page alone can't fix it.
+With the fix: all five cases keep B's change, A sends e.g. {"slug":"leidtyson","address":"9 Pike"}, and smoke_v40 16/16 and smoke_v42 23/23 still pass with the new function.
+FIX: 1) schema_v44.sql, mog.store_edit (whole function in v44_store_edit.sql): insert just before `v_address := case when p_row ? 'address'`:
+  if not p_row ? 'site' then
+    v_site := regexp_replace(regexp_replace(btrim(v_st.location), '\s*\(TEST\)$', '', 'i'), '\s+(BOH|FOH)$', '', 'i');
+    if lower(translate(v_site, '’‘', '''''')) like lower(v_cname) || ' %' then
+      v_site := btrim(substr(v_site, length(v_cname) + 2));
+    end if;
+  end if;
+  if not p_row ? 'abbr' then v_abbr := upper(btrim(coalesce(v_st.abbr, ''))); end if;
+
+2) template/hq/stores.js
+formFrom: was: { location: st.location || '', site: siteOf(st), abbr: st.abbr || '', address: String(st.address || '').trim(), isTest: !!st.isTest }
+
+  function editRow(f) {
+    const v = { site: site(f.site), abbr: String(f.abbr || '').trim().toUpperCase(),
+                address: String(f.address || '').trim(), isTest: !!f.isTest };
+    const r = { slug: f.slug };
+    for (const k of Object.keys(v)) if (v[k] !== f.was[k] || (f.sent && k in f.sent)) r[k] = v[k];   // f.sent is #116's; drop it if #116 waits
+    return r;
+  }
+  function editChanges(f) {
+    const r = editRow(f), out = [];
+    if ('site' in r || locationOf(f) !== f.was.location) out.push('name');
+    if ('abbr' in r) out.push('code');
+    if ('address' in r) out.push('address');
+    if ('isTest' in r) out.push('test');
+    return out;
+  }
+
+3) tests/fake_supabase.js 'edit' (replaces the site and abbr lines, about :1370):
+    const sent = k => Object.prototype.hasOwnProperty.call(row, k);
+    const own = String(was || '').replace(/\s*\(TEST\)\s*$/i, '').replace(/\s+(BOH|FOH)$/i, '');
+    const bare = own.replace(/[’‘]/g, '\'').toLowerCase().indexOf(cname.toLowerCase() + ' ') === 0 ? own.slice(cname.length + 1) : own;
+    const site = (sent('site') ? str('site') : bare).trim().replace(/\s+/g, ' ');
+    const abbr = (sent('abbr') ? str('abbr') : String(s.profile.abbr || '')).trim().toUpperCase();
+
+4) python build.py (hq/stores.js).
+REACH: Order: v44 live first, then the page. The new page on the old SQL refuses any save that doesn't change the site AND the code; an HQ tab still on the old page works against v44 as before (every key sent, checked).
+Gates:
+- hq_edit_store: line 171 expects the full row, so it must become { slug, site: 'Tysons Corner', address: '1 Main St' }; the control 'the test tick isn't a change' loses its anchor (new one: "    if ('isTest' in r) out.push('test');"); new checks and controls 'old form' are in apply_gates.py. With them: ALL PASS, and red against today's page.
+- hq_edit_store:31 reads schema_v40.sql for the refusals; it should read the newest file that defines store_edit.
+- hq_stores and hq_save_outcomes: pass unchanged.
+New files: schema_v44.sql, smoke_v44.sql (rows: code only, address only, live only, site only, nothing, an empty site still refused, a curly apostrophe; all already run in sql_probe.mjs), plants_v44.json.
+Docs: MOG_SupabaseMigration.md:203 and :251, MOG_FileInventory.md; the comment 'the site and the code are always sent' (schema_v42.sql:81) is no longer true in the new file.
+#114 also changes mog.store_edit: one file for both.
+DECISION: 
+
+---  #116 CONFIRMED looks
+WHERE: template/hq/stores.js:447-456 (send: a lost answer and a refusal both come back as null), :482-498 (saveEdit), :256-278 (editedCard); the same loss at :457-468 (New store) and :540-550 (Delete)
+SCENARIO: HQ > Stores > rpr > Edit. Change the site to 'Rosslyn North' and the address. Press Save changes. The server saves it, but the answer never arrives (HQ gives up after 30 s, or the connection drops). Press Save changes again.
+EVIDENCE: Driven (edit_probe.js; the save runs, then the rpc throws HQ's own time-out message):
+- First press: the row IS saved; the page says 'The server did not answer. Check the connection and try again.'
+- Second press: the card reads 'Roll Play Rosslyn North BOH: nothing to change'. No 'Update rpr', so stores.json, the page and the hub keep the old name and address.
+- If the store code is typed in between: the card says 'Store code: RPN' only, again with no 'Update rpr'.
+- If the site is typed back to 'Rosslyn' after the lost answer: 'No changes yet.', Save is disabled, and the new name stays saved.
+Same loss at the two siblings (driven):
+- Delete: the store is gone; the retry says 'There's no store leidball.' and no 'Remove leidball' card ever shows. That leaves a deleted store's page online, #117's state.
+- New store: it was made; the retry says 'There's already a store called Lei'd Poke Reston BOH.' and no 'Publish leidreston' card shows.
+With the fix, all three edit cases end right: the card shows name, address and 'Update rpr'; the typed-back site is sent and saved.
+FIX: template/hq/stores.js, on top of #113's editRow:
+
+above send():
+    const LOST = {
+      edit: () => ' It may have saved: press Save changes again to be sure.',
+      create: slug => ' The store may have been made: reload the page first. If it\'s listed, tell Claude "Publish ' + slug + '".',
+      retire: slug => ' The store may be gone: reload the page first. If it is, tell Claude "Remove ' + slug + '".'
+    };
+in send(): `K.busy = true; K.lost = false;` and
+      } catch (err) { K.lost = true; say(key, err.message + (LOST[action] ? LOST[action](row.slug) : ''), true); return null; }
+in saveEdit():
+      const row = editRow(f), d = await send('edit', row, 'es');
+      if (!d) {
+        if (K.lost) f.sent = Object.assign({}, f.sent, row);   // may be saved: these keys go again
+        ...as today
+      }
+      // After a lost answer the server may say "nothing to change": the card tells what changed since the form opened.
+      if (f.sent) {
+        d.changed = editChanges(Object.assign(formFrom(Object.assign({}, d, { concept: f.concept, side: f.side })), { was: f.was }));
+        d.was = f.was.location; d.web = d.changed.some(k => k !== 'code');
+      }
+      K.edited = d; ...
+REACH: - No SQL of its own, but it is written on #113's editRow (f.sent), so ship the two together.
+- python build.py for hq/stores.js; HQ only, no store canary.
+- Gates: hq_edit_store gains P.lose in its rpc, a 'lost' check and the control 'a lost answer isn't remembered' (apply_gates.py; ALL PASS). hq_save_outcomes and hq_stores pass unchanged.
+- mog-add-store SKILL.md needs no change: the 'Update', 'Publish' and 'Remove' phrases stay.
+- Not covered: a card is kept in memory only, so a page reload drops it, as today. That is why the New store and Delete messages name the phrase themselves.
+DECISION: The three new sentences after a lost answer change what HQ says, so they need a yes. The rest (the retry showing the usual card) shows nothing new and could ship without them, but then someone who doesn't press Save again is never told.
+
+---  #124 CONFIRMED 
+WHERE: supabase/functions/close/core.mjs:652 (runUnscannedTest; the audit's :626 is the real Sunday send, whose key is right); mail-relay/Relay.gs:51 (a known key is answered, not sent, for 6 hours)
+SCENARIO: A maintainer runs select mog.unscanned_test('rprfo', '<address>'), then runs it again for the same store and address within 6 hours, e.g. after the email's look or its data changed.
+EVIDENCE: Driven: the real core.mjs, its own relayMailer and the real Relay.gs with fake Google services (relay_probe.js). The audit had this as PLAUSIBLE.
+1st test: answer ok true, subject '(1 missing)', emails sent by the relay: 1
+2nd test: answer ok true, subject '(2 missing)', emails sent by the relay: 0, and the note still records {"sent":1}
+The relay answered duplicate: true, which nobody reports.
+The other three test steps (test, backup_test, alert_test; core.mjs:223, 330, 481) send no key, so only this one does it.
+With the fix: 3 tests, 3 emails. The third had its first answer lost and relayMailer retried it: still one email.
+FIX: core.mjs:652:
+                            // The time first: every test is its own email, and a retry of this one still isn't sent twice.
+                            idempotencyKey: ('mog-unscanned-test/' + Date.now() + '/' + slug + '/' + data.sunday + '/' + to.toLowerCase()).slice(0, 256) });
+The time goes before the address because the key is cut at 256 characters: at the end, a long address would cut it off.
+REACH: - tests/unscanned_invoices.test.js:166 pins the exact old key: use /^mog-unscanned-test\/\d{13}\/rpr\/2026-11-29\/me@example\.com$/. One new control: find "'mog-unscanned-test/' + Date.now() + '/' + ", replace "'mog-unscanned-test/' + ". Both in apply_gates.py; ALL PASS.
+- mail_relay and night_close pass unchanged. Relay.gs needs no change and no relay deploy.
+- It is live only after a redeploy of the Edge Function close (it becomes version 10): hold it for the next deploy. Until then, a second test within 6 hours goes to a different address, or waits.
+DECISION: 
+
+---  #126 CONFIRMED 
+WHERE: tests/README.md:9 and its table (:11-42); docs/MOG_CurrentState.md:60 (last sentences), :66-67; .claude/skills/mog-session-handoff/SKILL.md:89; docs/MOG_LogicBlueprint.md:6
+SCENARIO: Read each doc against the code at bb9ae01.
+EVIDENCE: ALREADY FIXED:
+- docs/MOG_LogicBlueprint.html has R15d since 9f1c6f6 (0 mentions at f6e451b, 2 at 9f1c6f6, 2 in the .md). A fresh render of the .md is identical to the committed .html.
+- CurrentState's Versions line now starts at app v0.47.0 / cache v94.
+STILL WRONG (checked):
+- tests/README.md:9 says '(57 gates)'; run_all runs 61. The table has 30 gates, 31 are missing (part of #88).
+- CurrentState:60 still says 'Live test stores today: leidtyson ... and rprfotest', and four lines further down says both are deleted.
+- CurrentState:66-67 say 'all 10 stores'; stores.json has 11 (leidtysonsf). The live switches were not read.
+- mog-session-handoff SKILL.md:89 and the Blueprint's own comment give the renderer's path under C:/Users/sebcn/, which doesn't exist on this machine.
+FIX: 1. tests/README.md:9: `run_all: ALL PASS (57 gates)` becomes `run_all: ALL PASS (N gates)`, so no number can go stale.
+2. tests/README.md, one line under the table: 'A gate not in this table says what it proves in the `// GATE:` lines at the top of its file.' True today: 60 of the 61 have that line, and the one without it (slice_js_selftest.js) is in the table. This closes #88 without writing 31 rows.
+3. CurrentState:60: delete from 'Live test stores today:' to 'not in `stores.json`).'. Lines 66-67: 'all 10 stores' to 'every store'.
+4. SKILL.md:89 and Blueprint.md:6: `python ~/.claude/skills/project-logic-blueprint/scripts/render_blueprint_html.py docs/MOG_LogicBlueprint.md`, then render the .html again.
+REACH: Docs only; no gate reads these lines. The Blueprint .md and .html are being edited in the working tree now, so make edit 4 on top of that and render last. Skill edits are their own commit (mog-session-handoff's rule).
+DECISION: 
+
+---  #81 CONFIRMED 
+WHERE: .github/workflows/gates.yml (no step compares build.py's output); tests/manage_pages.test.js, tests/store_ns.test.js and tests/hq_stores.test.js each check only a part
+SCENARIO: 1. Change template/hq/stores.js, don't run build.py, push: CI stays green and HQ keeps serving the old page.
+2. Fan out but leave one store's folder on the old build.
+3. Edit rpt/index.html by hand.
+Nothing compares any of these with a fresh build.
+EVIDENCE: - gates.yml runs only node tests/run_all.js and the three PGlite scripts. Read, not driven in CI.
+- Driven in a scratch clone: with template/hq/stores.js changed and hq/ not rebuilt, only the new gate fails: 'hq/ is not what build.py writes: hq/stores.js'.
+- At bb9ae01 a fresh build equals every committed file, so the gate starts green.
+- The gate run on every past commit that touched build files, 2026-11-03 to today (replay.js): 81 commits, 78 green, every canary, Rosslyn-pair canary and fan-out included. 3 red: d48761d, 89dc05c, 5c95126, which committed template/ alone with the canary built a commit or two later.
+- Runs in about 3 s.
+FIX: Copy final/build_output.test.js to tests/build_output.test.js (134 lines, no new dependency). run_all picks it up; CI already has Python.
+
+How it holds while a canary is ahead. It runs build.py on a temp copy of its inputs and compares the output with the repo, line endings aside:
+1. hq/, supabase/functions/close/shared.mjs and the hub's registry line: exact, always. None of them has a canary.
+2. The canary, read from route.py's CANARY (rprfo): exact, always. So a template change nobody built fails.
+3. The other stores: either all on the build, or most of them still on the old one. Allowed ahead of the rest: the canary's own other side (rpr, worked out from stores.json) and a store published meanwhile. If most are built and one isn't, it fails: a store the fan-out missed, or a page edited by hand.
+4. A store still on the old build must carry its own stores.json entry (address, name, concept, ns), Supabase slug, theme and icon. So a change to stores.json is built at its store even during a canary.
+5. A folder for every store, and no store folder that isn't in stores.json.
+The rule in 3: if (old.some(s => s !== canary) && restOld.length * 2 <= rest.length) bad.push(...)
+
+Why 'most' and not 'all': the first version wanted every other store on the same side and went red on 4 good commits of 12-10 to 12-15, when leidtysonsf was published while rprfo was ahead.
+
+It checks itself with 4 states that must pass (nothing pending, canary, canary pair, a store published during a canary) and 12 planted defects; all behave.
+REACH: - New rule for the workflow: a template commit includes the canary's build. mog-deploy-workflow's 'Staged-commit discipline' should say so; the 3 red commits are that pattern. CI runs on the head of a push, so an unbuilt commit pushed together with its canary commit would not show there, but run_all is red locally until python build.py runs. That includes the working tree now, where template/editor is changed and not built.
+- If CANARY moves, the gate follows route.py.
+- Known limits: a hand edit to a non-canary store while a canary is ahead is not caught until the fan-out, which overwrites it anyway; for a store still on the old build, only its main page's own parts are checked, not the store name inside its editor/ pages.
+- Update tests/README.md and docs/MOG_AuditMap.md (area 6). gates.yml's comment 'store_ns and hq_stores run build.py' gains this gate.
+- wait_live.py's {store} marker already checks every store after a fan-out; this catches it before the push.
+DECISION: 
+
+---  ui-pass-crlf CONFIRMED 
+WHERE: tests/ui_pass.test.js:326 (reads the template), :45-49 (tableOf's regex wants \n)
+SCENARIO: Found on the way, not in the audit. Clone the repo fresh on a Windows machine with core.autocrlf=true (this machine's setting) and run node tests/ui_pass.test.js at bb9ae01.
+EVIDENCE: In a fresh clone template/index.html has CRLF line endings, and the gate fails with 7 problems, 'the T table was not found' (exit 1), without any change to the code. The same commit exported with LF: ui_pass: ALL PASS. The other 60 gates pass on the CRLF clone. CI (Linux) and this repo's working copy (LF) don't show it; another maintainer's fresh clone or a new worktree would.
+FIX: tests/ui_pass.test.js:326:
+    const template = F.source(null, 'template/index.html').replace(/\r\n/g, '\n');
+With it: ui_pass: ALL PASS on the CRLF clone.
+REACH: That gate only. tests/README.md already asks gates to cope with CRLF.
+DECISION: 
+==================== LOWs: app (#118 #120-#123)
+SUMMARY: All five still happen at bb9ae01. I drove each one in real Chrome (headless) on the built rpr/rprfo pages and the hub, against tests/fake_supabase.js and a local stand-in for the icon CDN. I then drove each fix the same way.
+
+- **No fix changes a screen.** Total: about 15 lines in template/index.html, template/sw.js and the root sw.js.
+- **#122: don't use the audit's fix.** `crossorigin` on the link removes every icon on the first load after the update, because the old worker hands its kept opaque copy to a CORS request. A worker-only fix (`fetch(req.url)`, keep only `resp.ok`) has no such gap. The hub's worker has the same bug.
+- **#121 hits more than expected.** After a release, the next start with no signal from the hub's home-screen icon is the browser's error page.
+- **Two related bugs found on the way:**
+  - The same cleanup line in the store worker also deletes the other side's offline page.
+  - Manage's own PIN card also sends a PIN twice on a double Enter.
+
+**Ready to port:** the exact edits (code, gate checks, controls) are in C:/Users/RAD-SEB/AppData/Local/Temp/claude/1e63b77986702853/52bc69dc-3ac6-56f3-a4f2-8214271b67f4/scratchpad/p-app/fixes.js and apply.js. They are already applied and built in the scratch copy p-app/fix/, including the three edited gate files. The two extra bugs are not in that copy.
+
+**Gates on the scratch copy:** audit_low_app (14 controls), signout_newday, ui_pass (24 controls), side_switch, sr_signin and recipients_people all pass. run_all shows the same 4 failures with and without the fixes: night_close, ordermath_equivalence, ordermath_purity and store_ns. They run `git show` or `git ls-tree`, and the export has no git history, so run_all must be rerun in the repo.
+
+**Watch out:** two existing control anchors break with these fixes, `#54 Sign out keeps the name` (audit_low_app) and `Sign out keeps the Manage session` (signout_newday). Both are re-anchored in apply.js.
+NOT CHECKED: [
+ "iPhone Safari (WebKit): none of this ran there. The #122 worker fix returns a CORS answer to a plain stylesheet request, which the Fetch standard allows, but I only saw it work in Chrome.",
+ "A real phone, and the live pages: nothing live was opened. The only outside requests were to cdn.jsdelivr.net, for the icon CSS, one font file and the response headers.",
+ "run_all in the real repo with the fixes: night_close, ordermath_equivalence, ordermath_purity and store_ns can't run in the scratch export (no git history), with or without the fixes.",
+ "How often jsdelivr really fails, or fails in a way that also misses the HTTP cache (a week): not measured.",
+ "A brand-new device's first visit with the worker's forced reload (FORCE_CLIENT_RELOAD): the test driver hung after it, so I marked the test phones as already migrated, as phones that already ran it are. The server log shows the reload happened, so I take the hang as a driver problem, not a product fault.",
+ "HQ's sign-in form on a double Enter: read only.",
+ "The two extra findings' fixes (the other side's offline page, Manage's PIN card) were driven in Chrome but are not in the scratch copy and have not been through run_all."
+]
+
+---  #118 CONFIRMED 
+WHERE: template/index.html:4679 (signOut removes only liveNameKey_()); copied at template/index.html:3695 (goSide_)
+SCENARIO: Sign in at rpr with 1111, answer "Who's counting?" with Ana, press FOH, then Settings > Sign out at rprfo. The next KM signs in at rpr and counts one item.
+EVIDENCE: Driven in Chrome (papp.js 118).
+TODAY, signed out at FOH: {"mog_hub_last_slug":"rprfo","mog_last_side":"FOH","mog_name_rpr":"Ana"}
+TODAY, next KM at BOH: "Who's counting?" asked: false | saved ["Baldor ITEM-0001=4 by Ana"]
+FIXED: no mog_name_* left; asked: true | saved ["... by Bo"].
+Read in code: goSide_ copies only when the other side has no name, so a leftover Ana is also never replaced by a later switch.
+FIX: template/index.html, signOut: replace
+    try { localStorage.removeItem(liveNameKey_()); } catch (e) { /* non-fatal */ }
+with
+    // The location's other side too: the switch copied the name there
+    // (goSide_; audit #118).
+    try {
+      localStorage.removeItem(liveNameKey_());
+      const sib = siblingSide_();
+      if (sib) localStorage.removeItem('mog_name_' + sib.slug);
+    } catch (e) { /* non-fatal */ }
+direct.sibling is still set at that point: signOut clears mode, token and sr, not sibling.
+REACH: Caller: onSignOutClick_ only.
+
+Gates:
+- audit_low_app signOutCase needs siblingSide_ in its slices and a sibling argument. Its '#54 Sign out keeps the name' control anchor changes to "      localStorage.removeItem(liveNameKey_());\n      const sib".
+- Add a check: with sibling rpr, mog_name_rpr is gone and mog_name_tnyt stays. Add control '#118 Sign out keeps the other side's name', which deletes the `if (sib)` line.
+- The existing check that rpr's name stays with no sibling still holds. signout_newday, side_switch and sr_signin pass unchanged by this fix.
+
+Side effect, driven: counts waiting for the other side at Sign out are later saved with no name (p_by null) instead of Ana. This side's own queue already behaves that way (read in code: line 4044 sends liveName_(), which Sign out just removed).
+DECISION: 
+
+---  #120 CONFIRMED 
+WHERE: template/index.html:3456-3474 (exitManagerMode); token written at template/index.html:9015-9016 (openManage_)
+SCENARIO: Manager code 9999 at rpr on a computer, open Items, Exit manager, confirm. Then open rpr/editor/items.html in a window narrower than 900 px.
+EVIDENCE: Driven in Chrome (papp.js 120).
+TODAY, after Exit manager at the hub: {"mog_edit_lang":"en","mog_edit_token":"tok1-rpr",...}
+TODAY, Manage by its address, window 880: {"pinCard":false,"overlay":false,"lime":true}, so Items opened with no PIN.
+TODAY, window 1280: goes to the app's PIN screen, so no way in there.
+FIXED: both keys gone; window 880 shows the PIN card.
+
+Reach is narrow (read in code): host.js sends a mouse-driven window of 900 px or more to the app, and mgeIsPhone_ blocks phones. That leaves a narrow computer window or a tablet that reports as a computer. The token lasts 12 hours.
+FIX: template/index.html, exitManagerMode: replace
+    try { localStorage.removeItem('mog_hub_last_slug'); }
+    catch (e) { /* non-fatal */ }
+with
+    // The Manage session goes too, as Sign out drops it (audits #47, #120).
+    try {
+      localStorage.removeItem('mog_hub_last_slug');
+      localStorage.removeItem('mog_edit_token');
+      localStorage.removeItem('mog_edit_lang');
+    }
+    catch (e) { /* non-fatal */ }
+REACH: Caller: onManagerExitClick_ only (ui_pass stubs exitManagerMode, so it is unaffected). The hub's own exitManagerMode_ (index.html:1038) needs no change: once the store page's Exit clears the token, nothing is left there.
+
+Gate signout_newday:
+- Its control 'Sign out keeps the Manage session' anchors on "    localStorage.removeItem('mog_edit_token');", which now matches twice and crashes with "anchor not unique". Anchor it on "    state.isManagerMode = false;\n    localStorage.removeItem('mog_edit_token');".
+- Slice exitManagerMode with window.location = { href: '' }. Check that token, language and manager PIN are gone, href is '../?force_picker=1', and the save queue is kept. Add control 'Exit manager keeps the Manage session'.
+DECISION: 
+
+---  #121 CONFIRMED 
+WHERE: template/sw.js:212
+SCENARIO: A phone has opened the hub and a store, and starts from the hub's home-screen icon. A store release goes out, the icon is tapped once online, and the next start is with no signal.
+EVIDENCE: Driven in Chrome (p121.js).
+TODAY: opening a store for the first time already leaves no mog-hub-* cache. After v95 is released and the icon is tapped online: only mog-shell-v95 and mog-runtime-v95.
+TODAY, next start offline from the icon: net::ERR_FAILED (browser error page).
+FIXED: mog-hub-v14 and mog-hub-runtime-v14 are kept; the same offline start goes through the hub to /rpr/ and shows the PIN screen.
+
+It is not only on updates: each store's first install does it too. The hub's copy comes back at the next online hub visit.
+FIX: template/sw.js:212:
+      keys.filter(k => k.indexOf('mog-') === 0 && k.indexOf('mog-hub-') !== 0 && !allow.has(k))
+and bump CACHE_VERSION v94 to v95. The hub's own worker already cleans up mog-hub-* (sw.js, activate).
+REACH: No gate covers the activate handler today.
+
+Add activateCase to audit_low_app: run the whole template/sw.js in a vm with a stub self and caches, then fire activate. Over ['mog-hub-v14','mog-hub-runtime-v14','mog-shell-v1','mog-runtime-v1','mog-migrations','other-app'] it must delete exactly mog-shell-v1 and mog-runtime-v1. Control: remove the new condition.
+
+The release that ships this already spares the hub, because the new worker does the cleaning. See sw-other-store-offline-page for the same line's second bug.
+DECISION: 
+
+---  sw-other-store-offline-page CONFIRMED 
+WHERE: template/sw.js:209-214 (cache names carry no store: template/sw.js:38-39)
+SCENARIO: New, found while driving #121. A phone uses both rpr and rprfo. A release goes out, rpr is opened online and updates, then rprfo is opened with no signal.
+EVIDENCE: Driven in Chrome (p121.js). Every store shares the names mog-shell-vN and mog-runtime-vN on one origin, so rpr's update deletes rprfo's page with its own.
+TODAY, and with the #121 line alone, offline FOH shows: "Offline and no cached shell available."
+With the fix below: mog-shell-v94 keeps /rprfo/ and /rprfo/index.html, offline FOH opens its PIN screen, and mog-shell-v94 is gone once FOH updates.
+
+The value is small: with no signal the page opens to the PIN screen only, since a kept PIN can't be checked (read in code, BOOT).
+FIX: template/sw.js, in place of the filter and map lines (includes #121):
+      keys.filter(k => k.indexOf('mog-') === 0 && k.indexOf('mog-hub-') !== 0 && !allow.has(k)).map(async k => {
+        // Every store shares these names (one origin): another store's page stays
+        // until its own worker updates.
+        const c = await caches.open(k);
+        if (k.indexOf('mog-shell-') === 0) await Promise.all(PRECACHE_URLS.map(u => c.delete(u)));
+        if (k.indexOf('mog-shell-') !== 0 || !(await c.keys()).length) await caches.delete(k);
+      })
+REACH: template/sw.js only. The gate needs a Map-backed fake of caches (match, put, keys, delete). Working case: C:/Users/RAD-SEB/AppData/Local/Temp/claude/1e63b77986702853/52bc69dc-3ac6-56f3-a4f2-8214271b67f4/scratchpad/p-app/pshell.js. It is not in the scratch copy p-app/fix/, which holds the #121 line only.
+
+Limit: a store never opened again on that phone keeps its old page in the cache. The other side's old icon cache is still dropped, so its icons are missing offline until it updates.
+DECISION: Fix with #121 (5 more lines in the same place), or leave as a new LOW item. I would take it with #121: both sides on one phone is the normal case since the BOH | FOH switch.
+
+---  #122 CONFIRMED 
+WHERE: template/sw.js:292-298 (handleCdnAsset_); same bug at sw.js:120-121 (hub, cacheFirst_); links at template/index.html:22 and index.html:14
+SCENARIO: The icon CDN answers 503 on a load that goes through the worker and is not already in the browser's HTTP cache. The CDN then recovers and the page is reloaded.
+EVIDENCE: Driven in Chrome (p122.js, phub.js) with the real CSS and one real font file.
+TODAY, CDN 503: mog-runtime-v94 = ["cdn:tabler-icons.min.css opaque 0"].
+TODAY, CDN back, 3 reloads: still no icons, and only 503,503 ever reached the CDN. The hub is the same in mog-hub-runtime-v14, which lasts until a hub version bump.
+
+The audit's fix (crossorigin on the link, keep only ok) over a phone holding v94's opaque copy:
+- First load, old worker still in charge: {"glyphRule":false,"fontFaces":0}, "net::ERR_FAILED". An opaque answer to a CORS request is a network error, so there are no icons at all.
+- They came back only after the app's own reload, about 2.6 s later. That reload is automatic only on the PIN screen and Today. A no-signal start before the new worker is in also has no icons.
+
+Font files: crossorigin changes nothing for them. They are CORS requests either way, kept as "cors 200" before and after.
+
+Worker-only fix below: icons present on every one of those loads. A 503 is not kept and the next load recovers, with or without the CORS header on the error. Icons also work offline.
+
+Live jsdelivr headers read with curl: access-control-allow-origin: * on the CSS, the font and a 404; vary: Accept-Encoding only.
+FIX: No change to the link. template/sw.js, handleCdnAsset_: replace the fetch, the if and its 4-line comment with
+    // By address, so it's a CORS request: the CSS <link> has no crossorigin,
+    // and its own answer would be opaque, a failed one looking like a good
+    // one (audits #51, #122). jsdelivr allows every origin.
+    const resp = await fetch(req.url);
+    if (resp && resp.ok) {
+CACHE_VERSION to v95. Also reword the header comment at template/sw.js:27-29 ("its answer is opaque: it's cached anyway"); that comment edit is not in the scratch copy.
+
+sw.js (hub), cacheFirst_:
+      // By address (CORS), so a failed file is told from a good one (audit #122).
+      return fetch(req.url).then(resp => {
+        if (resp && resp.ok) {
+CACHE_VERSION v14 to v15; the bump is what clears a bad copy already kept.
+REACH: Gate audit_low_app pins today's behaviour twice: the check "#51 the icon CSS's opaque answer is cached" and its control '#51 the opaque CSS is not cached'. Replace both.
+
+New checks, run for handleCdnAsset_ and the hub's cacheFirst_:
+- a cors 200 is kept;
+- the request goes out by address;
+- a cors 503 and an opaque answer are not kept.
+
+Four controls: icon CSS not cached; fetch(req) again; a failed file kept; the hub keeps a failed file.
+
+The hub's sw.js goes live on push with no canary. The two workers don't depend on each other. If the crossorigin route is taken anyway, expect one load without icons on every phone at the release.
+DECISION: 
+
+---  #123 CONFIRMED 
+WHERE: template/index.html:10023 (Enter calls handlePinSubmit); template/index.html:4549-4554 (no check that a try is out)
+SCENARIO: Type a wrong PIN once and press Enter twice, or hold Enter, before the server answers (300 ms in the test).
+EVIDENCE: Driven in Chrome against the fake (papp.js 123).
+TODAY, Enter twice: sent [Invalid PIN, Invalid PIN], failCount 2; the 3rd typed PIN locks the store: "Too many attempts. Try again in 5 minute(s)."
+TODAY, typed once with Enter held for 8 key repeats: 4 refusals, then the lockout. One held key locks the whole store for 5 minutes.
+TODAY, right PIN, Enter twice: [ok, ok], two sign-ins.
+FIXED: one PIN sent each time, failCount 1, 2, 3; the held key sends 1. After Sign out, a wrong then the right PIN by Enter still works.
+
+The real SQL counts the same way (read: schema_v41.sql mog_login locks the row FOR UPDATE, adds 1, locks at 5).
+FIX: template/index.html, handlePinSubmit: replace `if (!pin) return;` with
+    if (!pin || btn.disabled) return;   // Enter again while a try is out (audit #123)
+REACH: Safe with the existing resets: the catch turns the button back on, and showPinScreen does after Sign out or an ended Store Reports session (template/index.html:4234).
+
+Gate ui_pass, pinProblems: add two calls while tryPin is pending (1 try expected), then one more after the refusal (goes out). Control 'Enter twice sends the PIN twice'. No existing check pins the old behaviour.
+
+HQ's sign-in needs nothing (read, not driven): it is a form whose submit button is off during a try, so Enter does nothing. The hub's manager code sends no request.
+DECISION: 
+
+---  editor-pin-enter-twice CONFIRMED 
+WHERE: apps-script/EditorShell.html:1450-1459 (mgeSubmit_) and :1174-1185 (mgeShow_), built into every <slug>/editor/*.html
+SCENARIO: New, the same bug on Manage's own PIN card. Open rpr/editor/items.html in an 880 px window, type a wrong PIN, press Enter twice.
+EVIDENCE: Driven in Chrome (peditor.js).
+TODAY: [Invalid PIN, Invalid PIN], failCount 2, on the same per-store lockout as the app.
+Also today: after a good sign-in, when the card is shown again for an ended session, the Unlock button is still off ("Unlock off: true"); only Enter works.
+FIXED: one PIN sent; Unlock is on again.
+
+The card appears only when a Manage page is opened by its own address, not inside the app.
+FIX: apps-script/EditorShell.html, two edits that go together (the first alone would leave the card dead after an ended session):
+1. mgeSubmit_, before mgeErr_('', ''):
+    if (btn && btn.disabled) return;
+2. mgeShow_, in the 'pin' branch:
+      var p = mgeEl_('mge-pin'), b = mgeEl_('mge-btn');
+      if (b) b.disabled = false;
+REACH: build.py puts it in every store's Manage pages, so all 11 stores' editor/ folders change. No gate covers mgeSubmit_ or mgeShow_ (grep over tests/ finds neither). Not in the scratch copy p-app/fix/.
+DECISION: Fix with #123, or leave as a new LOW item. Low reach, since Manage normally opens inside the app.
