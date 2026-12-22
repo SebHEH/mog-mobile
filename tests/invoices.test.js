@@ -207,8 +207,9 @@ function deletionProblems(Fk) {
   order('2026-12-01', 'ZZ35 Sysco');
   order('2026-12-02', 'ZZ35 Baldor');
   order('2026-12-03', 'ZZ35 Chef');
-  const tok = sb.handle('mog_editor_login', { p_slug: 'zztest28', p_pin: PIN }).data.token;
-  const read = () => sb.handle('mog_invoices', { p_token: tok, p_from: '2026-12-01', p_to: '2026-12-07' });
+  // A fresh sign-in each time: the sweeps below move the clock a day on.
+  const read = () => sb.handle('mog_invoices', { p_token: sb.handle('mog_editor_login', { p_slug: 'zztest28', p_pin: PIN }).data.token,
+                                                 p_from: '2026-12-01', p_to: '2026-12-07' });
   const row = id => sb.me.invoices.get(id);
 
   if (sb.handle('mog_invoices_deleted', { p_key: 'nope', p_unit: 9000028, p_deleted: [] }).error !== 'BAD_INTAKE_KEY') bad('a wrong key on a notice');
@@ -242,12 +243,17 @@ function deletionProblems(Fk) {
   r = sweep('2026-12-15', '2026-12-21', ['zz35-s1', 'zz35-s2', 'zz35-s3']);
   if (!(r.ok && r.data.flagged === 0 && row('zz35-s4').missingCount === 1 && !row('zz35-s4').deletedAt)) bad('the first absence does not flag', r);
   if (row('zz35-out').missingCount !== 0 || row('zz35-out').deletedAt) bad('an invoice outside the window is untouched', row('zz35-out'));
+  // v43 (audit #110): the same list again that day counts nothing; the next day's does.
+  r = sweep('2026-12-15', '2026-12-21', ['zz35-s1', 'zz35-s2', 'zz35-s3']);
+  if (!(r.ok && r.data.missed === 0 && r.data.flagged === 0 && row('zz35-s4').missingCount === 1 && !row('zz35-s4').deletedAt)) bad('a second list the same day counts again', r);
+  sb.nowMs += 86400000;
   r = sweep('2026-12-15', '2026-12-21', ['zz35-s1', 'zz35-s2', 'zz35-s3']);
   if (!(r.ok && r.data.flagged === 1 && row('zz35-s4').deletedSource === 'sweep' && row('zz35-s4').deletedReason === 'No longer in MarginEdge')) bad('the second absence flags', r);
   r = sweep('2026-12-15', '2026-12-21', ['zz35-s1', 'zz35-s2', 'zz35-s3', 'zz35-s4']);
   if (!(r.ok && r.data.revived === 1 && !row('zz35-s4').deletedAt && row('zz35-s4').missingCount === 0)) bad('present again clears a sweep flag', r);
 
   sweep('2026-12-03', '2026-12-05', ['zz35-miss2']);
+  sb.nowMs += 86400000;
   r = sweep('2026-12-03', '2026-12-05', ['zz35-miss2']);
   if (!(r.ok && row('zz35-miss').deletedSource === 'sweep' && row('zz35-out').missingCount === 0)) bad('two absences flag the in-window invoice only', r);
 
@@ -410,6 +416,8 @@ async function problems(srcOf) {
 }
 
 const CONTROLS = [
+  { name: 'the fake counts a miss on every list, not once a day (v43)', file: 'tests/fake_supabase.js',
+    find: '    } else if (!i.deletedAt && !(i.missingCount && i.missedOn === this.today())) {', replace: '    } else if (!i.deletedAt) {' },
   { name: 'the fake matches an invoice on the order\'s own day', file: 'tests/fake_supabase.js',
     find: 'i.date > o.date && i.date <= lastDay', replace: 'i.date >= o.date && i.date <= lastDay' },
   { name: 'the fake counts a credit as an order\'s invoice', file: 'tests/fake_supabase.js',
@@ -443,7 +451,7 @@ const CONTROLS = [
   { name: 'the fake flags an invoice on the first absence', file: 'tests/fake_supabase.js',
     find: 'if (i.missingCount >= 2) {', replace: 'if (i.missingCount >= 1) {' },
   { name: 'the fake accepts a short sweep list', file: 'tests/fake_supabase.js',
-    find: 'if (live > 0 && (ids.length * 2 < live || matched * 2 < live)) {', replace: 'if (false && (ids.length * 2 < live || matched * 2 < live)) {' },
+    find: 'if (live > 0 && (ids.length * 2 < live', replace: 'if (false && (ids.length * 2 < live' },
   { name: 'the fake keeps a flag when the invoice is sent again', file: 'tests/fake_supabase.js',
     find: 'deletedAt: null, deletedReason: null, deletedSource: null, missingCount: 0',
     replace: 'deletedAt: (me.invoices.get(id) || {}).deletedAt || null, deletedReason: (me.invoices.get(id) || {}).deletedReason || null, deletedSource: (me.invoices.get(id) || {}).deletedSource || null, missingCount: (me.invoices.get(id) || {}).missingCount || 0' },

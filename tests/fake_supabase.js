@@ -2893,6 +2893,8 @@ FakeSupabase.prototype.handleInvoicesDeleted = function (p) {
 
 // schema_v35.sql: the day's orderId list. Two absences flag; a return clears a sweep flag;
 // a short list, or one that matches under half the live in-window rows, writes nothing.
+// schema_v43.sql: an absence counts once a day, and a list missing over a tenth of the rows
+// (and over 2) writes nothing.
 FakeSupabase.prototype.handleInvoicesSweep = function (p) {
   const gate = this.intakeGate(p);
   if (!gate.ok) return gate;
@@ -2908,7 +2910,7 @@ FakeSupabase.prototype.handleInvoicesSweep = function (p) {
   const liveRows = Array.from(this.me.invoices.values()).filter(i => inWindow(i) && !i.deletedAt);
   const live = liveRows.length;
   const matched = liveRows.filter(i => ids.indexOf(i.id) >= 0).length;
-  if (live > 0 && (ids.length * 2 < live || matched * 2 < live)) {
+  if (live > 0 && (ids.length * 2 < live || matched * 2 < live || live - matched > Math.max(2, Math.floor(live / 10)))) {
     return { ok: false, error: 'REJECTED: invoice list looks partial (' + ids.length + ' ids, ' + matched
       + ' matching, for ' + live + ' in-window invoices); nothing flagged' };
   }
@@ -2923,8 +2925,9 @@ FakeSupabase.prototype.handleInvoicesSweep = function (p) {
         i.updatedAt = this.nowMs;
         reset++;
       }
-    } else if (!i.deletedAt) {
+    } else if (!i.deletedAt && !(i.missingCount && i.missedOn === this.today())) {
       i.missingCount = (i.missingCount || 0) + 1;
+      i.missedOn = this.today();
       missed++;
       if (i.missingCount >= 2) {
         i.deletedAt = this.today();

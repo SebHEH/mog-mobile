@@ -330,6 +330,8 @@ check "v41 helper: vendors_today not exposed"       404 ''   -X POST "${J[@]}" -
 # schema v42 (no new entry point: Edit store's rule, the Sunday email's switch and its alerts)
 check "v42 helper: unscanned_feed_stale not exposed" 404 ''  -X POST "${J[@]}" -d '{"p_slug":"rpr"}' "$(rpc unscanned_feed_stale)"
 
+# schema v43: no new entry point (mog_invoices_sweep replaced, same signature: its v35 probe holds)
+
 echo "---"
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -202,6 +202,8 @@ begin
       r ->> 'ok' = 'false' and (r ->> 'error') like 'REJECTED: invoice list looks partial%'
         and (select i.missing_count = 1 and i.deleted_at is null from mog.me_invoices i where i.me_order_id = 'zz35-s4'), r);
 
+    -- v43: a miss counts once a day, so the second one is another day's.
+    update mog.me_invoices set missed_on = missed_on - 1 where me_order_id like 'zz35-%';
     r := public.mog_invoices_sweep(key35, 9000350, date '2026-12-01', date '2026-12-21',
       '["zz35-s1","zz35-s2","zz35-s3"]'::jsonb);
     perform pg_temp.chk('sweep: the second absence flags No longer in MarginEdge',
@@ -224,6 +226,7 @@ begin
         and (select i.missing_count = 1 and i.deleted_at is null from mog.me_invoices i where i.me_order_id = 'zz35-s4'), r);
 
     r := public.mog_invoices_sweep(key35, 9000350, date '2026-11-24', date '2026-11-26', '["zz35-miss2"]'::jsonb);
+    update mog.me_invoices set missed_on = missed_on - 1 where me_order_id like 'zz35-%';
     r := public.mog_invoices_sweep(key35, 9000350, date '2026-11-24', date '2026-11-26', '["zz35-miss2"]'::jsonb);
     perform pg_temp.chk('sweep: two absences flag the in-window invoice and leave the October invoice alone',
       (r ->> 'ok')::boolean and (r -> 'data' ->> 'live')::int = 2 and (r -> 'data' ->> 'flagged')::int = 1

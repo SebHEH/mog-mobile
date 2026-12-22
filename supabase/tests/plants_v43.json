@@ -1,0 +1,53 @@
+{
+  "smoke": "smoke_v43.sql",
+  "plants": [
+    {
+      "name": "a miss counts on every call again",
+      "file": "schema_v43.sql",
+      "old": "       and (i.missing_count = 0 or i.missed_on is distinct from v_today)   -- one miss a day (v43)\n",
+      "new": "",
+      "count": 1,
+      "row": "day: the same list again that day counts nothing and marks nothing"
+    },
+    {
+      "name": "the miss's day isn't kept",
+      "file": "schema_v43.sql",
+      "old": "           missed_on = v_today,\n",
+      "new": "",
+      "count": 1,
+      "row": "day: 2 of 10 missing count one miss each, dated today in New York, and mark nothing"
+    },
+    {
+      "name": "a list missing over a tenth is taken",
+      "file": "schema_v43.sql",
+      "old": "\n                     or v_live - v_matched > greatest(2, v_live / 10)) then",
+      "new": ") then",
+      "count": 1,
+      "row": "partial: a list holding 6 of 10 is refused, twice, and nothing is counted or marked"
+    },
+    {
+      "name": "the limit is a fifth",
+      "file": "schema_v43.sql",
+      "old": "greatest(2, v_live / 10)",
+      "new": "greatest(2, v_live / 5)",
+      "count": 1,
+      "row": "tenth: 5 of 40 missing is refused, and nothing is counted"
+    },
+    {
+      "name": "never more than 2 may be missing",
+      "file": "schema_v43.sql",
+      "old": "greatest(2, v_live / 10)",
+      "new": "2",
+      "count": 1,
+      "row": "tenth: 4 of 40 missing is taken"
+    },
+    {
+      "name": "the first miss of the day never counts",
+      "file": "schema_v43.sql",
+      "old": "(i.missing_count = 0 or i.missed_on is distinct from v_today)",
+      "new": "(i.missed_on is distinct from v_today)",
+      "count": 1,
+      "row": "back: an absence after that starts again at one, the same day too"
+    }
+  ]
+}
