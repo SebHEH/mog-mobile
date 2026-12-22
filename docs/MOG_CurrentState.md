@@ -33,7 +33,7 @@ If this doc and `CLAUDE.md` conflict on a fact, `CLAUDE.md` wins for structure a
 
 - **Schemas v33 to v37 are live.** Donny pasted [schema_v35.sql](../supabase/schema_v35.sql), [schema_v36.sql](../supabase/schema_v36.sql) and [schema_v37.sql](../supabase/schema_v37.sql) in the SQL Editor on 2026-12-09, in that order, every smoke test row PASS, then `check_api.sh` 197/197. v34 was live before that: Store Reports has read `mog_orders_export` with its read key since 2026-12-08. v33's SQL is in too, since v34 refuses to run without its `mog.me_matched_orders`. Store Reports' Orders screen now shows each order's MarginEdge invoice (v37) and a removed one (v35). The contract is in [docs/MOG_ProjectNotes.md](MOG_ProjectNotes.md) (Store Reports order export).
 
-- **The Edge Function `close` is version 9** (2026-12-22, on Sebastian's yes; byte-identical to the repo, 401 without the secret; its first night is the 12-22 cycle). v33's Sunday unscanned-invoices email is ready and has never gone out: every store has a switch for it (`mog.stores.unscanned_on`, schema v42), off everywhere. **Turning one on writes to the GMs: only on Sebastian's yes** (audit #107; a sample went to him 12-22). v35's app is at every store since the 2026-12-21 fan-outs.
+- **The Edge Function `close` is version 9** (2026-12-22, on Sebastian's yes; byte-identical to the repo, 401 without the secret; its first night is the 12-22 cycle). v33's Sunday unscanned-invoices email is ready and has never gone out: every store has a switch for it (`mog.stores.unscanned_on`, schema v42), **on at Rosslyn FOH (`rprfo`) only since 2026-12-22, on Sebastian's yes**, off at the other ten. First email: Sunday 12-27, 8 AM ET. Read `mog.unscanned_runs` and `mog.night_log` (step `unscanned`) after it, then ask him about the other nine linked stores. Undo: `update mog.stores set unscanned_on = false where slug = 'rprfo';`. **Turning one on writes to the GMs: only on his yes** (audit #107). v35's app is at every store since the 2026-12-21 fan-outs.
 
 - **Schema v42 is live** ([supabase/schema_v42.sql](../supabase/schema_v42.sql), 2026-12-22 through the connector; smoke_v42 23/23 live, `check_api.sh` 215/215): Edit store can't make a store in use a test store, so HQ can't delete a live one (audit #106); the Sunday invoices email's switch, its wait for MarginEdge's feed, and its two alerts (#108, #109).
 
@@ -57,7 +57,7 @@ If this doc and `CLAUDE.md` conflict on a fact, `CLAUDE.md` wins for structure a
   1. ~~[supabase/schema_v39.sql](../supabase/schema_v39.sql)~~ done (the connector ran it, `delete` in its bodies and all);
   2. ~~[supabase/tests/smoke_v39.sql](../supabase/tests/smoke_v39.sql)~~ done, 19/19;
   3. ~~`check_api.sh`~~ done, 207/207;
-  4. ~~HQ → Stores → Delete on `leidtyson` and `rprfotest`~~ done (read 2026-12-22: both in `mog.stores_retired`). **Left: "Remove leidtyson"**: its `stores.json` entry and folder are still here and its page is still online (audit #117).
+  4. ~~HQ → Stores → Delete on `leidtyson` and `rprfotest`~~ done (read 2026-12-22: both in `mog.stores_retired`). `leidtyson`'s `stores.json` entry, folder and page removed the same day (audit #117).
 
 - **Phones** count straight into Supabase (`phone_direct` on all 10 stores).
 - **The catalog, order history, recipients and People** live in Supabase and are edited in the app on a computer (`editor_direct` on all 10).
@@ -271,7 +271,7 @@ No store has an Apps Script deploy target since Sheet retirement step 5 (2026-11
 
 ## Live stores (stores.json)
 
-12 entries, all with `"editor": "supabase"`: the 10 stores from Sheets, Lei’d Poke Tysons FOH (`leidtysonsf`, made in HQ, on the hub) and one test store made in HQ (`leidtyson`, no Sheet, not on the hub). The template isn't published. Hub: `https://sebheh.github.io/mog-mobile/`.
+11 entries, all with `"editor": "supabase"`: the 10 stores from Sheets and Lei’d Poke Tysons FOH (`leidtysonsf`, made in HQ, on the hub). No test store is left; `leidtyson` and `rprfotest` are retired addresses. The template isn't published. Hub: `https://sebheh.github.io/mog-mobile/`.
 
 | Slug | Concept | Location |
 |---|---|---|
@@ -286,7 +286,6 @@ No store has an Apps Script deploy target since Sheet retirement step 5 (2026-11
 | `tnyr` | Teas’n You | Rockville BOH |
 | `tnyrf` | Teas’n You | Rockville FOH |
 | `leidtysonsf` | Lei’d Poke | Tysons FOH: made in HQ 2026-12-10, published 2026-12-10, on the hub |
-| `leidtyson` | Lei’d Poke | Tyson BOH (TEST): made in HQ 2026-11-16, published `fd8b786`, no `/exec` |
 
 ---
 

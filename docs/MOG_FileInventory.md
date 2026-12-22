@@ -203,5 +203,5 @@ mog-mobile/
 ├── _preview/                    GENERATED, git-ignored: build.py --preview output (app + editor) for Supabase test stores (rprfotest).
 └── rpr/ rprfo/ rpt/ rptfo/      GENERATED — do not edit.
     rpfr/ rpfrf/ tnyt/ tnytf/    (per-store dirs from build.py)
-    tnyr/ tnyrf/ leidtyson/
+    tnyr/ tnyrf/ leidtysonsf/
 ```

@@ -86,14 +86,5 @@
     "address": "8032 Leesburg Pike Ste D, Vienna, VA 22182",
     "editor": "supabase",
     "ns": "s_leidtysonsf"
-  },
-  {
-    "slug": "leidtyson",
-    "concept": "Lei’d Poke",
-    "location": "Tyson BOH",
-    "address": "8032 Leesburg Pike Ste D, Vienna, VA 22182",
-    "editor": "supabase",
-    "ns": "s_leidtyson",
-    "test": true
   }
 ]
