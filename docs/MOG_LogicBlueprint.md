@@ -270,7 +270,10 @@ naive rebuild silently loses.*
   next sign-in there sends it; until app v0.38.0 (2026-12-02, audit #43) sign-out deleted it.
   Counts are sent in the order they were made: while any are queued, a new save waits behind them
   (app v0.39.0, audit #45). A list the server refuses for its own content is set aside, named on
-  the offline strip and tried again at the next start, instead of blocking the rest (#46). The
+  the offline strip and tried again at the next start, instead of blocking the rest (#46). A phone
+  that counted one side of a location offline and switched to the other sends both sides' queues
+  from whichever page is open once the signal is back, each to its own store (app v0.47.0, audit
+  #111); before, the first side's counts waited until its page was opened again. The
   server takes only the current day and the 7 before it, and the store's own items (schema v32).
   *(Confirmed: the queue's `cycleDate` + `mog_save_counts`' `stale` answer, the drain's late warning
   and `dbSaveOnHand_` (2026-10-20); `drainSaveQueue_` awaited by `runStaleReset_`; owner-confirmed

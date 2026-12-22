@@ -67,7 +67,7 @@ function app(template, answer) {
   const slots = /\n {2}const OFFLINE_SLOTS = \{[\s\S]*?\n {2}\};/.exec(template);
   if (!slots) throw new Error('OFFLINE_SLOTS not found');
   vm.runInContext(slots[0] + '\n' +
-    slices(template, ['storeNs_', 'nsKey_', 'readSaveQueue_', 'clearAllOfflineState_', 'onSignOutClick_', 'signOut',
+    slices(template, ['storeNs_', 'nsKey_', 'siblingSide_', 'otherQueueKey_', 'readSaveQueue_', 'clearAllOfflineState_', 'onSignOutClick_', 'signOut',
                       'maybeBackgroundRefreshDashboard_']), ctx);
   return ctx;
 }
@@ -119,6 +119,15 @@ async function problems(template) {
   await ctx.onSignOutClick_();
   if (ctx.calls.confirm.length !== 0 || ctx.calls.pin !== 1) bad('Sign out with nothing waiting asked a question or did not sign out');
 
+  // The other side's counts are waiting (audit #111): asked too, and kept.
+  ctx = app(template, null);
+  seed(ctx);
+  ctx.localStorage.removeItem('mog_abc123_save_queue');
+  ctx.localStorage.setItem('mog_ns_rpr', 'other9');
+  ctx.direct.sibling = { slug: 'rpr', side: 'BOH', vendorsToday: 1 };
+  await ctx.onSignOutClick_();
+  if (ctx.calls.confirm.length !== 1 || !ctx.localStorage.getItem('mog_other9_save_queue')) bad("Sign out with the other side's counts waiting did not ask, or deleted them (#111)");
+
   // #44: a refresh bringing a new day.
   const next = { date: '2026-12-03', vendors: [{ name: 'Baldor', status: 'not_started' }] };
   ctx = app(template, next);
@@ -140,6 +149,9 @@ async function problems(template) {
 }
 
 const CONTROLS = [
+  { name: "Sign out ignores the other side's counts",
+    find: ' + (otherKey ? readSaveQueue_(otherKey).length : 0);',
+    replace: ';' },
   { name: 'Sign out deletes the save queue again',
     find: "      if (k && k.indexOf(prefix) === 0 && k !== queue) localStorage.removeItem(k);",
     replace: "      if (k && k.indexOf(prefix) === 0) localStorage.removeItem(k);" },

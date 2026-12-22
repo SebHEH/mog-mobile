@@ -2716,23 +2716,24 @@
   // ---------- Save queue ----------
   // Persists failed `saveOnHand` calls and replays them when the
   // device reconnects. Coalesces multiple saves for the same vendor
-  // (later writes win per item ID).
+  // (later writes win per item ID). key: the other side's queue
+  // (otherQueueKey_); left out, this store's own.
 
-  function readSaveQueue_() {
+  function readSaveQueue_(key) {
     try {
-      const raw = localStorage.getItem(nsKey_(OFFLINE_SLOTS.QUEUE));
+      const raw = localStorage.getItem(key || nsKey_(OFFLINE_SLOTS.QUEUE));
       if (!raw) return [];
       const arr = JSON.parse(raw);
       return Array.isArray(arr) ? arr : [];
     } catch (e) { return []; }
   }
 
-  function writeSaveQueue_(queue) {
+  function writeSaveQueue_(queue, key) {
     try {
       if (!queue.length) {
-        localStorage.removeItem(nsKey_(OFFLINE_SLOTS.QUEUE));
+        localStorage.removeItem(key || nsKey_(OFFLINE_SLOTS.QUEUE));
       } else {
-        localStorage.setItem(nsKey_(OFFLINE_SLOTS.QUEUE), JSON.stringify(queue));
+        localStorage.setItem(key || nsKey_(OFFLINE_SLOTS.QUEUE), JSON.stringify(queue));
       }
     } catch (e) {
       console.warn('[offline] queue write failed', e);
@@ -2783,8 +2784,8 @@
     return drainPromise_;
   }
   // The queue's entries still to send: a refused one waits aside (audit #46).
-  function pendingSaves_() {
-    return readSaveQueue_().filter(e => !e.failed);
+  function pendingSaves_(key) {
+    return readSaveQueue_(key).filter(e => !e.failed);
   }
 
   // The server's own refusals of a save's content (mog_save_counts2): sending
@@ -2824,9 +2825,13 @@
 
   // One pass over the queue, oldest first. Answers { drained, stopped,
   // error }: stopped 'network' (no signal), 'error' (another failure; the
-  // entry is kept) or null (everything sendable was sent).
-  async function drainSaveQueueRun_() {
-    if (!pendingSaves_().length) return { drained: 0, stopped: null, error: null };
+  // entry is kept) or null (everything sendable was sent). other: the
+  // location's other side, { key, side, send } (drainOtherSide_); left out,
+  // this store's own queue.
+  async function drainSaveQueueRun_(other) {
+    const key = other ? other.key : undefined;
+    const tag = other ? other.side + ' ' : '';   // "BOH Sysco" in the notices
+    if (!pendingSaves_(key).length) return { drained: 0, stopped: null, error: null };
     let drained = 0;
     let stopped = null, stopErr = null;
     let toastShown = false;
@@ -2836,32 +2841,33 @@
       // Entries we successfully flush are removed from the on-disk queue one
       // at a time, so a mid-drain failure leaves a consistent persisted state.
       while (true) {
-        const entry = pendingSaves_()[0];
+        const entry = pendingSaves_(key)[0];
         if (!entry) break;
         if (!toastShown) {
           showToast(t('syncing'), 'success');
           toastShown = true;
         }
         try {
-          const res = await api('saveOnHand', { vendor: entry.vendor, items: entry.items, cycleDate: entry.cycleDate || undefined });
+          const save = { vendor: entry.vendor, items: entry.items, cycleDate: entry.cycleDate || undefined };
+          const res = await (other ? other.send(save) : api('saveOnHand', save));
           if (res && res.late) {
             const day = String(entry.cycleDate || '');
-            late.push(entry.vendor + (day.length === 10 ? ' (' + day.slice(5).replace('-', '/') + ')' : ''));
+            late.push(tag + entry.vendor + (day.length === 10 ? ' (' + day.slice(5).replace('-', '/') + ')' : ''));
           }
           // Sent: remove it, unless counts were merged into it while it was
           // on its way (its rev moved). Then it stays and goes again, so the
           // newer counts land last (audit #45).
-          const after = readSaveQueue_().filter(e => !(e.id === entry.id && (e.rev || 0) === (entry.rev || 0)));
-          writeSaveQueue_(after);
+          const after = readSaveQueue_(key).filter(e => !(e.id === entry.id && (e.rev || 0) === (entry.rev || 0)));
+          writeSaveQueue_(after, key);
           drained++;
         } catch (err) {
           const msg = String((err && err.message) || err || '');
           if (!isNetworkError_(err) && isSaveRefusal_(msg)) {
             // Set aside, keep going with the rest (audit #46).
-            const q = readSaveQueue_();
+            const q = readSaveQueue_(key);
             const mine = q.find(e => e.id === entry.id);
-            if (mine) { mine.failed = { error: msg.slice(0, 200), at: Date.now() }; writeSaveQueue_(q); }
-            if (refused.indexOf(entry.vendor) < 0) refused.push(entry.vendor);
+            if (mine) { mine.failed = { error: msg.slice(0, 200), at: Date.now() }; writeSaveQueue_(q, key); }
+            if (refused.indexOf(tag + entry.vendor) < 0) refused.push(tag + entry.vendor);
             continue;
           }
           // No signal, or a failure that isn't this entry's: stop and keep
@@ -2880,9 +2886,9 @@
         // Counts that missed their order: say so instead of "synced".
         showToast(t('syncedLate') + late.join(', '), 'error', 9000);
       } else if (drained > 0) {
-        showToast(t('synced'), 'success');
+        showToast(other ? t('syncedOther').replace('{side}', other.side) : t('synced'), 'success');
       }
-      if (drained > 0) {
+      if (drained > 0 && !other) {
         // Drained saves may have changed dashboard / vendor item /
         // recap state on the server. Drop those caches so the next
         // open reads fresh — same invalidation pattern as a normal
@@ -3311,6 +3317,7 @@
       savedOffline:     { en: 'Saved offline — will sync when back online', es: 'Guardado sin conexión — se sincronizará al volver' },
       syncing:          { en: 'Syncing offline changes…', es: 'Sincronizando cambios…' },
       synced:           { en: 'Offline changes synced', es: 'Cambios sincronizados' },
+      syncedOther:      { en: 'Offline counts from {side} synced', es: 'Conteos sin conexión de {side} sincronizados' },
       syncedLate:       { en: 'These offline counts arrived after their day’s order closed, so they weren’t ordered: ', es: 'Estos conteos sin conexión llegaron después del cierre de su pedido, así que no se pidieron: ' },
       syncRefused:      { en: 'The server refused these saved counts; they stay on this phone and are tried again when the app opens: ', es: 'El servidor rechazó estos conteos guardados; se quedan en este teléfono y se vuelven a intentar al abrir la app: ' },
       refusedBanner:    { en: ' saved count list(s) refused: ', es: ' lista(s) de conteo rechazada(s): ' }
@@ -3604,6 +3611,54 @@
   function siblingSide_() {
     const s = direct.sibling;
     return (s && /^[a-z0-9]{2,20}$/.test(String(s.slug || '')) && (s.side === 'BOH' || s.side === 'FOH')) ? s : null;
+  }
+
+  // Counts saved offline at the location's other side (audit #111,
+  // 2026-12-22): a phone that counted BOH with no signal and switched to FOH
+  // sends BOH's queue from here too, so nobody has to open BOH again before
+  // midnight. Each store's page leaves its storage key under mog_ns_<slug> at
+  // start (BOOT). null: no other side, or it was never opened on this phone.
+  function otherQueueKey_() {
+    const sib = siblingSide_();
+    let ns = null;
+    try { ns = sib ? localStorage.getItem('mog_ns_' + sib.slug) : null; } catch (e) { ns = null; }
+    return ns ? 'mog_' + ns + '_' + OFFLINE_SLOTS.QUEUE : null;
+  }
+
+  // Runs after any answer from the server (directOnce_), as this store's own
+  // drain does, and by the same rules (drainSaveQueueRun_). It signs in at the
+  // other side with the PIN this page holds, which the server takes at both
+  // (schema v41). A refused PIN is never tried again: it counts toward that
+  // store's lockout. Any other failure waits a minute: each try is a sign-in.
+  const otherDrain = { busy: false, notBefore: 0 };
+  async function drainOtherSide_() {
+    const sib = siblingSide_(), key = otherQueueKey_();
+    if (!key || !state.pin || otherDrain.busy || Date.now() < otherDrain.notBefore || !pendingSaves_(key).length) return;
+    otherDrain.busy = true;
+    const call = async (fn, params) => {
+      const body = await directFetch_(fn, params);
+      if (!body.ok) throw envelopeError_(body);
+      return body.data;
+    };
+    let login = null;
+    const send = async payload => {
+      if (!login) login = await call('mog_login', { p_slug: sib.slug, p_pin: state.pin });
+      const save = countRowsFromSave_(payload);
+      if (!save.rows.length) return {};
+      const res = await call('mog_save_counts2', {
+        p_token: login.token, p_by: localStorage.getItem('mog_name_' + sib.slug) || null,
+        p_cycle_date: payload.cycleDate || login.state.cycleDate, p_vendor: save.vendor,
+        p_items: save.rows.map(r => ({ id: r.id, onHand: r.onHand })) });
+      return { late: !!res.stale };
+    };
+    try {
+      const res = await drainSaveQueueRun_({ key: key, side: sib.side, send: send });
+      if (res.stopped === 'error') {
+        otherDrain.notBefore = /^Invalid PIN/.test(String(res.error && res.error.message)) ? Infinity : Date.now() + 60000;
+      }
+    } finally {
+      otherDrain.busy = false;
+    }
   }
 
   // The BOH | FOH switch (Sebastian, 2026-12-21, mockup option A): this side
@@ -4107,6 +4162,7 @@
     // Any answer means we're online; drain queued saves.
     if (offlineState) setOnline_();
     else if (pendingSaves_().length) drainSaveQueue_();
+    drainOtherSide_();   // and the other side's (audit #111)
     // Through JSON, exactly as /exec delivers it: a NaN par arrives as null,
     // and the screens' edits to the answer can't reach the snapshot.
     return JSON.parse(JSON.stringify(data));
@@ -4596,7 +4652,8 @@
   // Settings' Sign out. Counts still waiting to reach Supabase stay on this
   // phone for the next sign-in, and the KM is told first (audit #43).
   async function onSignOutClick_() {
-    const waiting = readSaveQueue_().length;
+    const otherKey = otherQueueKey_();   // the other side's too (audit #111)
+    const waiting = readSaveQueue_().length + (otherKey ? readSaveQueue_(otherKey).length : 0);
     if (waiting && !(await showConfirm({ title: t('signOutQueuedTitle'),
                                          msg: t('signOutQueuedMsg').replace('{n}', String(waiting)),
                                          confirmLabel: t('signOut'), kind: 'warn', icon: 'cloud-off' }))) return;
@@ -9046,7 +9103,7 @@
   function renderSettings() {
     const view = $('view-settings');
     const initials = (state.location || 'L').split(' ').map(s => s[0]).join('').slice(0, 2).toUpperCase();
-    const versionStr = '0.46.0';
+    const versionStr = '0.47.0';
     const langLabel = state.lang === 'en' ? 'English' : 'Español';
 
     view.innerHTML =
@@ -10059,6 +10116,8 @@
   // If there's already a queue from a previous session, show the
   // stale-queue variant of the banner regardless of online state.
   refreshBanner_();
+  // Where this store's queue is, for the location's other side (otherQueueKey_).
+  try { localStorage.setItem('mog_ns_' + storeSlug_(), storeNs_()); } catch (e) { /* the other side leaves this queue to this page */ }
   // And if we're online and have queued saves on boot, drain (a refused
   // save gets another try at each app start, audit #46).
   retryRefusedSaves_();

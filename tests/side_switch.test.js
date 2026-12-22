@@ -14,6 +14,11 @@
 //     a PIN kept at the other side is tried here, one kept at any other
 //     store is not; the switch opens the other side on the same Manage page,
 //     Order history or Settings, never with anything else in the address
+//   - counts saved offline at BOH go from FOH's page too (audit #111; the
+//     app's own queue and DIRECT CLIENT against the fake server): under
+//     BOH's name for this phone, on their own day, once; FOH's counts stay
+//     FOH's; no signal keeps them and the next answer sends them; a refused
+//     PIN is tried once, never again; a day that closed is said, with "BOH"
 // (The hub's side of it is gate hub_side.) Each has a planted-defect control.
 //
 // Run bare: node tests/side_switch.test.js. A passing run ends with "side_switch: ALL PASS".
@@ -23,6 +28,7 @@ const fs = require('fs');
 const path = require('path');
 const F = require('./fake_apps_script.js');
 const { slices } = require('./slice_js.js');
+const { phoneScript, makePhone } = require('./phone_harness.js');
 
 const REPO = F.REPO;
 const FAKE_SRC = fs.readFileSync(path.join(REPO, 'tests/fake_supabase.js'), 'utf8');
@@ -168,10 +174,96 @@ async function appProblems(template) {
   return out;
 }
 
+// FOH's page on a phone that counted BOH with no signal.
+const BOH_KEY = 'mog_bohkey_save_queue';
+async function queueProblems(template, fakeSrc) {
+  const out = [];
+  const bad = s => { if (out.length < 8) out.push('queue: ' + s); };
+  const Fk = loadFake(fakeSrc);
+  const script = phoneScript(f => (f === 'template/index.html' ? template : F.source(null, f)));
+  const settle = async () => { for (let i = 0; i < 40; i++) await new Promise(r => setImmediate(r)); };
+  const entry = (vendor, items, cycleDate) => ({ id: 'q_' + vendor, vendor, items, cycleDate, queuedAt: 1 });
+  const start = (queue, noKey) => {
+    const sb = world(Fk);
+    for (const slug of ['rpr', 'rprfo']) sb.stores.get(slug).tables.items = [{ id: 'A' }, { id: 'B' }];
+    const storage = new Map([[BOH_KEY, JSON.stringify(queue)], ['mog_name_rpr', 'Ana'], ['mog_name_rprfo', 'Bo']]);
+    if (!noKey) storage.set('mog_ns_rpr', 'bohkey');
+    const p = makePhone(script, sb, () => '{}', { slug: 'rprfo', pin: '2222', storage });
+    p.toasts = p.ctx.toasts = [];
+    p.run('showToast = function (m) { toasts.push(m); }; console = { log() {}, warn() {}, error() {} };');
+    // Each call to BOH's side, and what to answer instead of the server.
+    p.boh = { logins: 0, answer: null };
+    const real = p.ctx.fetch;
+    p.ctx.fetch = (url, o) => {
+      if (/mog_login$/.test(url) && JSON.parse(o.body).p_slug === 'rpr') {
+        p.boh.logins++;
+        if (p.boh.answer) return p.boh.answer();
+      }
+      return real(url, o);
+    };
+    p.sb = sb;
+    p.left = () => JSON.parse(storage.get(BOH_KEY) || '[]').length;
+    p.at = (slug, day) => Array.from(sb.countsIn(sb.stores.get(slug), day).values()).map(c => c.vendor + ' ' + c.id + '=' + c.onHand + ' ' + c.countedBy).join(', ');
+    return p;
+  };
+
+  // Signing in at FOH sends BOH's counts to BOH, once.
+  let p = start([entry('Webstaurant', [{ id: 'A', onHand: 3 }], '2026-12-24'), entry('Baldor', [{ id: 'B', onHand: 2 }], null)]);
+  let r = await p.answer('ping');
+  await settle();
+  if (!r.ok) bad('FOH did not sign in: ' + r.error);
+  if (p.at('rpr', '2026-12-24') !== 'Webstaurant A=3 Ana, Baldor B=2 Ana') bad('BOH has "' + p.at('rpr', '2026-12-24') + '", not the counts made there (#111)');
+  if (p.at('rprfo', '2026-12-24')) bad('BOH\'s counts landed at FOH: ' + p.at('rprfo', '2026-12-24'));
+  if (p.left()) bad(p.left() + ' of BOH\'s counts still queued after they were sent');
+  if (p.toasts.indexOf('syncedOther') < 0 || p.toasts.indexOf('synced') >= 0) bad('the notice does not name the other side: ' + p.toasts.join('|'));
+  await p.answer('getDashboard');
+  await settle();
+  if (p.boh.logins !== 1) bad('BOH was signed in to ' + p.boh.logins + ' times for one queue');
+
+  // Nothing waiting, or BOH never opened on this phone: no call to BOH.
+  p = start([]);
+  await p.answer('ping'); await settle();
+  if (p.boh.logins) bad('BOH is signed in to with nothing waiting');
+  p = start([entry('Baldor', [{ id: 'B', onHand: 2 }], '2026-12-24')], true);
+  await p.answer('ping'); await settle();
+  if (p.boh.logins || p.left() !== 1) bad('a queue with no key kept for it was touched');
+
+  // No signal: kept, and sent with the next answer from the server.
+  p = start([entry('Baldor', [{ id: 'B', onHand: 2 }], '2026-12-24')]);
+  p.boh.answer = () => Promise.reject(new TypeError('Failed to fetch'));
+  await p.answer('ping'); await settle();
+  if (p.left() !== 1) bad('no signal dropped BOH\'s counts');
+  p.boh.answer = null;
+  await p.answer('getDashboard'); await settle();
+  if (p.left() || p.at('rpr', '2026-12-24') !== 'Baldor B=2 Ana') bad('the counts were not sent once the signal was back');
+
+  // A refused PIN: one try, never a second (it counts toward BOH's lockout); another failure waits a minute.
+  for (const [error, again] of [['Invalid PIN', false], ['STORE_NOT_SYNCED', true]]) {
+    p = start([entry('Baldor', [{ id: 'B', onHand: 2 }], '2026-12-24')]);
+    p.boh.answer = () => Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ ok: false, error })) });
+    for (let i = 0; i < 4; i++) { await p.answer('getDashboard'); await settle(); }
+    if (p.boh.logins !== 1) bad(error + ' at BOH was tried ' + p.boh.logins + ' times in a row');
+    p.run('otherDrain.notBefore -= 60001');
+    await p.answer('getDashboard'); await settle();
+    if (p.boh.logins !== (again ? 2 : 1)) bad(error + ' at BOH a minute later: ' + p.boh.logins + ' tries');
+    if (p.left() !== 1) bad(error + ' at BOH dropped its counts');
+  }
+
+  // A day that already closed at BOH: kept on that day, and said.
+  p = start([entry('Baldor', [{ id: 'B', onHand: 2 }], '2026-12-23')]);
+  await p.answer('ping'); await settle();
+  if (p.at('rpr', '2026-12-23') !== 'Baldor B=2 Ana' || p.toasts.indexOf('syncedLateBOH Baldor (12/23)') < 0) bad('a late count: ' + p.at('rpr', '2026-12-23') + ', notices ' + p.toasts.join('|'));
+
+  // The page leaves its own key for the other side at start.
+  if (template.indexOf("localStorage.setItem('mog_ns_' + storeSlug_(), storeNs_())") < 0) bad('the page does not leave its storage key for the other side');
+  return out;
+}
+
 async function problems(template, fakeSrc) {
   let out = [];
   try { out = out.concat(serverProblems(fakeSrc)); } catch (e) { out.push('server: did not run: ' + e.message); }
   try { out = out.concat(await appProblems(template)); } catch (e) { out.push('app: did not run: ' + e.message); }
+  try { out = out.concat(await queueProblems(template, fakeSrc)); } catch (e) { out.push('queue: did not run: ' + e.message); }
   return out;
 }
 
@@ -199,7 +291,19 @@ const CONTROLS = [
     replace: "      window.location.href = '../' + encodeURIComponent(slug) + '/';" },
   { name: 'the switch carries anything in the address', where: 'app',
     find: "      const keep = (MANAGE_PAGES_[page] || page === 'history' || page === 'settings') ? '#' + page : '';",
-    replace: "      const keep = window.location.hash || '';" }
+    replace: "      const keep = window.location.hash || '';" },
+  { name: 'the other side\'s counts wait for its page (#111)', where: 'app',
+    find: "    drainOtherSide_();   // and the other side's (audit #111)\n", replace: '' },
+  { name: 'the other side\'s counts go to this store (#111)', where: 'app',
+    find: "await call('mog_login', { p_slug: sib.slug, p_pin: state.pin })", replace: "await call('mog_login', { p_slug: storeSlug_(), p_pin: state.pin })" },
+  { name: 'the other side\'s counts under this side\'s name (#111)', where: 'app',
+    find: "p_by: localStorage.getItem('mog_name_' + sib.slug) || null,", replace: 'p_by: liveName_() || null,' },
+  { name: 'a refused PIN is tried again (#111)', where: 'app',
+    find: "? Infinity : Date.now() + 60000;", replace: '? 0 : Date.now() + 60000;' },
+  { name: 'another failure signs in on every answer (#111)', where: 'app',
+    find: "? Infinity : Date.now() + 60000;", replace: '? Infinity : 0;' },
+  { name: 'the late notice does not name the side (#111)', where: 'app',
+    find: '            late.push(tag + entry.vendor', replace: '            late.push(entry.vendor' }
 ];
 
 (async () => {
@@ -212,7 +316,7 @@ const CONTROLS = [
       process.exitCode = 1;
       return;
     }
-    console.log('PASS  either side\'s PIN signs in at both; the answer names the other side; the switch and the kept PIN');
+    console.log('PASS  either side\'s PIN signs in at both; the answer names the other side; the switch and the kept PIN; BOH\'s offline counts go from FOH too');
     let missed = 0;
     for (const c of CONTROLS) {
       const t = c.where === 'app' ? F.plant(template, c.find, c.replace) : template;
