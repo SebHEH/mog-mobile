@@ -198,18 +198,25 @@
   // meantime (CONFLICT): reload the tables and work the call out again, once,
   // merged with what they changed (CE.mergeReplay, audit #66): the pages send
   // whole rows, and a plain replay put their change back. When both changed
-  // the same thing nothing is sent, and the tables the page drew from are put
-  // back, so saving the same draft again can't overwrite theirs either.
+  // the same thing nothing is sent. Whatever a save fails on, the tables the
+  // page drew from are put back, so saving the same draft again meets the
+  // conflict too and can't overwrite theirs.
   async function callTool(fn, args) {
+    const drawn = { tables: H.tables, version: H.version };
+    try { return await saveOrReplay(fn, args); } catch (e) {
+      H.tables = drawn.tables; H.version = drawn.version;
+      throw e;
+    }
+  }
+  async function saveOrReplay(fn, args) {
     let first = null, held = null;
     for (let pass = 0; pass < 2; pass++) {
       const out = CE.call(H.tables, fn, args);
       if (!out.ops || !out.ops.length) return out.result;
       if (pass === 0) first = out;
       else {
-        const ops = CE.mergeReplay(held.tables, H.tables, first.ops, out.ops);
+        const ops = CE.mergeReplay(held, H.tables, first.ops, out.ops);
         if (!ops) {
-          H.tables = held.tables; H.version = held.version;
           throw new Error(tr('Someone else changed this just now, so your change wasn\'t saved. Reload the page and make it again.',
                              'Alguien más acaba de cambiar esto, así que tu cambio no se guardó. Recarga la página y hazlo de nuevo.'));
         }
@@ -228,9 +235,8 @@
         return out.result;
       }
       if (r.error === 'SESSION_EXPIRED' || r.error === 'EDITOR_NOT_DIRECT') throw new Error('SESSION_EXPIRED');
-      if (r.error === 'CONFLICT' && pass === 0) { held = { tables: H.tables, version: H.version }; await refresh(); continue; }
+      if (r.error === 'CONFLICT' && pass === 0) { held = H.tables; await refresh(); continue; }
       if (r.error === 'CONFLICT') {
-        H.tables = held.tables; H.version = held.version;   // as above: the same draft saved again must meet the conflict too
         throw new Error(tr('Someone else changed this just now. Reload the page and try again.',
                            'Alguien más acaba de cambiar esto. Recarga la página e inténtalo de nuevo.'));
       }
@@ -743,7 +749,9 @@
     const onList = H.tables.pickRows.filter(p => p.vendor === r.vendor).map(p => p.id);
     if (onList.indexOf(r.itemId) >= 0) return { ops: [], label: '' };
     const out = CE.call(H.tables, 'commitSetVendorItems', [r.vendor, onList.concat([r.itemId])]);
-    return { ops: out.ops, label: 'Applied a phone change: added "' + itemName(r.itemId) + '" to ' + r.vendor };
+    // That save's list is the vendor's whole list, so it would take the vendor
+    // off every item with no row there yet (no storage area): only this one changes.
+    return { ops: out.ops.filter(op => (op.after || op.before).id === r.itemId), label: 'Applied a phone change: added "' + itemName(r.itemId) + '" to ' + r.vendor };
   }
 
   function askReview(id, status) {
