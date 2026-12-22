@@ -24,6 +24,9 @@
 //   - an item's new storage area is compared with the Sheet's move run again
 //     for each backup's row elsewhere: it moves on every list it's on
 //     (AREA_ALL_LISTS, 2026-11-04)
+//   - an item's card and its lists stay in step (LISTS_IN_STEP, 2026-12-22): a
+//     backup taken off a vendor's list loses that vendor on its card, and an
+//     item's first area, or a deleted one, is followed on all its lists
 // Planted-defect controls in catalogEdit.js must each be caught.
 //
 // Run bare: node tests/catalog_edit.test.js [stores]   (default 100)
@@ -117,6 +120,7 @@ function makeSide(spec) {
   SHEET.runInContext(side.ctx);
   vm.runInContext(D23_REMOVE, side.ctx);
   vm.runInContext(AREA_ALL_LISTS, side.ctx);
+  vm.runInContext(LISTS_IN_STEP, side.ctx);
   return side;
 }
 const run = (side, fn) => { NEW_EXECUTION.runInContext(side.ctx); return fn(side.ctx); };
@@ -290,6 +294,55 @@ commitPickPathAreaAssignment_ = function (itemId, vendor, areaName, opts) {
   return out;
 };`;
 
+// The two saves that change lists without the item panel, with what the owner
+// added on 2026-12-22 (the Sheet left the card as it was, and the item's next
+// save rebuilt its lists from it). Shelf to Sheet: a backup taken off the list
+// loses that vendor on its card, unless it's the only one; an item getting its
+// first area goes on its other vendors' lists too, by the Sheet's own
+// syncItemEligiblePickRows_. Storage areas: an item that loses a row with a
+// deleted area is synced the same way.
+const LISTS_IN_STEP = `
+function __itemsForStep() {
+  var m = getSheet_(SHEET_MASTER), n = m.getLastRow() - 1, t = function (x) { return String(x || '').trim(); };
+  return (n > 0 ? m.getRange(2, 1, n, COL.ELIGIBLE_VENDORS).getValues() : []).map(function (r) {
+    return { id: t(r[COL.ID - 1]), name: t(r[COL.NAME - 1]), main: t(r[COL.VENDOR - 1]).toLowerCase(), active: r[COL.ACTIVE - 1] === true,
+             eligible: t(r[COL.ELIGIBLE_VENDORS - 1]).split('|').map(t).filter(Boolean) };
+  });
+}
+function __pickRowsNow() {
+  return readPickDb_(getSheet_(SHEET_SETUP)).map(function (r) {
+    return { vendor: String(r[0] || '').trim().toLowerCase(), id: String(r[1] || '').trim(), area: String(r[3] || '').trim() };
+  });
+}
+function __syncActive(items, ids) {
+  items.forEach(function (it) { if (it.active && ids[it.id]) syncItemEligiblePickRows_(it.id); });
+}
+function __reorderInStep(vendor, payload) {
+  var low = String(vendor || '').toLowerCase(), items = __itemsForStep(), before = __pickRowsNow();
+  var out = commitReorderPickPath_(vendor, payload);
+  var on = {}, first = {}, was = {}, off = [];
+  payload.forEach(function (x) { if (x.id && x.area) { on[x.id] = 1; first[x.id] = 1; } });
+  before.forEach(function (r) { if (r.area) { delete first[r.id]; if (r.vendor === low) was[r.id] = 1; } });
+  items.forEach(function (it, i) {
+    var left = it.eligible.filter(function (v) { return v.toLowerCase() !== low; });
+    if (!was[it.id] || on[it.id] || it.main === low || left.length === it.eligible.length || (!it.main && !left.length)) return;
+    getSheet_(SHEET_MASTER).getRange(i + 2, COL.ELIGIBLE_VENDORS, 1, 1).setValues([[left.join('|')]]);
+    off.push(it.name);
+  });
+  if (off.length) out.backupOff = off;
+  __syncActive(items, first);
+  return out;
+}
+function __areasInStep(finalList) {
+  var before = __pickRowsNow();
+  var out = commitStorageAreasDraft_(finalList);
+  var still = {}, lost = {};
+  __pickRowsNow().forEach(function (r) { still[r.vendor + '|' + r.id] = 1; });
+  before.forEach(function (r) { if (!still[r.vendor + '|' + r.id]) lost[r.id] = 1; });
+  __syncActive(__itemsForStep(), lost);
+  return out;
+}`;
+
 // The Sheet's vendor removal with D23's differences applied: the vendor's pick
 // rows go, it leaves every item's vendors, and items it supplied keep their
 // active flag with no primary vendor (the Sheet deactivates them).
@@ -331,14 +384,14 @@ const SHEET_FN = { commitUpsertItem: 'commitUpsertItem_', commitSwitchActiveVend
   getUnassignedActiveItems: 'getUnassignedActiveItems_', getManageItemsBootstrap: 'getManageItemsBootstrap_',
   commitAddVendor: 'commitAddVendor_',
   commitUpdateVendorMultsAndCutoff: 'commitUpdateVendorMultsAndCutoff_', commitRemoveVendor: '__removeVendorD23',
-  commitStorageAreasDraft: 'commitStorageAreasDraft_', commitReorderPickPath: 'commitReorderPickPath_',
+  commitStorageAreasDraft: '__areasInStep', commitReorderPickPath: '__reorderInStep',
   getVendorTableData: 'getVendorTableData_compute_', getStorageAreaList: 'getStorageAreaList_compute_',
   getPickPathForSidebar: 'getPickPathForSidebar_compute_' };
 
 function runSuite(ceText, stores) {
   const CE = loadCatalogEdit(ceText);
   const failures = [];
-  const stats = { stores: 0, steps: 0, writes: 0, errors: 0, undos: 0, conflicts: 0, adds: 0, shifts: 0, renames: 0, tools: {} };
+  const stats = { stores: 0, steps: 0, writes: 0, errors: 0, undos: 0, conflicts: 0, adds: 0, shifts: 0, renames: 0, offCard: 0, tools: {} };
   const fail = (seed, what) => failures.push('seed ' + seed + ': ' + what);
 
   for (let seed = 1; seed <= stores && failures.length < 20; seed++) {
@@ -380,6 +433,7 @@ function runSuite(ceText, stores) {
         if (out.ops.some(op => op.rename)) stats.renames++;
         if (out.ops.length) stats.tools[fn] = (stats.tools[fn] || 0) + 1;
         if (fn === 'commitUpsertItem' && args[0].mode === 'add') stats.adds++;
+        if (got.backupOff) stats.offCard++;
         const before = tables;
         tables = CE.applyOps(tables, out.ops);
         const sheetCat = phoneCatalog(run(side, c => c.buildCatalogPayload_()));
@@ -445,6 +499,14 @@ const CONTROLS = [
     find: '      if (a) a.ord = (i + 1) * 10;', replace: '      if (a) a.ord = a.ord;' },
   { name: 'shelf numbers run on across areas',
     find: '      const count = (counters.get(x.area) || 0) + 1;', replace: '      const count = payload.indexOf(x) + 1;' },
+  { name: 'a backup taken off a list keeps the vendor on its card',
+    find: '    for (const it of backupOff) it.eligible = it.eligible.filter(v => s_(v).toLowerCase() !== canon.toLowerCase());\n', replace: '' },
+  { name: 'an item loses its only vendor off that vendor\'s list',
+    find: '=== low) && (!!main || eligible.length > 1);', replace: '=== low);' },
+  { name: 'an item\'s first area stays on one list',
+    find: '    syncRowsOf(w, placed);\n', replace: '' },
+  { name: 'a deleted area takes the item off that vendor\'s list for good',
+    find: '    syncRowsOf(w, lost);\n', replace: '' },
   { name: 'an updated cutoff is stored as typed',
     find: '    v.cutoff = cutoffNorm;', replace: '    v.cutoff = cutoffTime || null;' },
   { name: 'a swap renames without a temporary name',
@@ -467,7 +529,7 @@ if (live.failures.length) {
   failed++;
   console.log(`FAIL  ${live.failures.length} difference(s) from the Sheet:`);
   for (const f of live.failures.slice(0, 10)) console.log('      ' + f);
-} else if (!s.adds || !s.shifts || !s.undos || !s.conflicts || !s.errors || !s.renames || WRITE_CALLS.some(k => !s.tools[k])) {
+} else if (!s.adds || !s.shifts || !s.undos || !s.conflicts || !s.errors || !s.renames || !s.offCard || WRITE_CALLS.some(k => !s.tools[k])) {
   failed++;
   console.log('FAIL  a case was never exercised');
 } else {

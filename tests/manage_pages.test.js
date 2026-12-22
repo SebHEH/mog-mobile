@@ -260,6 +260,27 @@ function problems(srcOf) {
     const off = CE.applyOps(saved, CE.call(saved, 'commitReorderPickPath', ['Organic Butcher', S.shPayload(again)]).ops);
     const back = read(off, 'getShelfPage', 'Organic Butcher').path;
     if (back.unassigned.map(x => x.name).join() !== 'Brisket') fail('drafts', 'an item taken off is not back in not yet: ' + JSON.stringify(back.unassigned));
+    const cardOf = (tt, name) => tt.items.find(x => x.name === name).eligible.join();
+    if (cardOf(off, 'Brisket') !== 'Organic Butcher') fail('drafts', 'off its main vendor\'s list, Brisket\'s card reads ' + cardOf(off, 'Brisket'));
+    // Rosslyn FOH, 2026-12-16: a backup taken off the list came back with the
+    // item's next edit. It loses the vendor on its card too, in one change.
+    const am = S.shDraft(read(t, 'getShelfPage', 'Amazon').path);
+    const dry = am.groups.findIndex(g => g.area === 'Dry Storage');
+    S.shMove(am, { g: dry, i: 0 }, { g: -1, i: null });                                                    // Lime (Sysco's, Amazon a backup)
+    const note = pageFns(srcOf(SHELF), ['offNote'], "var S = { vendor: 'Amazon' };").offNote;
+    if (note(am.notYet[0]) !== 'Saving takes Amazon off this item. Pick an area to keep it.' || note(am.groups[dry].items[0])) {
+      fail('drafts', 'before Save the page says "' + note(am.notYet[0]) + '" of Lime, "' + note(am.groups[dry].items[0]) + '" of Tape');
+    }
+    const save = CE.call(t, 'commitReorderPickPath', ['Amazon', S.shPayload(am)]);
+    const lists = tt => tt.pickRows.filter(r => r.id === 'ITEM-0001').map(r => r.vendor).join();
+    const without = CE.applyOps(t, save.ops);
+    if (lists(without) !== 'Sysco' || cardOf(without, 'Lime') !== 'Sysco') fail('drafts', 'a backup off the list: lists ' + lists(without) + ', card ' + cardOf(without, 'Lime'));
+    if (!same(save.result.backupOff, ['Lime']) || save.label !== 'Saved the Amazon list (1 item); took Amazon off Lime') fail('drafts', 'the save says ' + JSON.stringify(save.result) + ' ' + save.label);
+    const lime = read(without, 'getItemForEdit', 'ITEM-0001');
+    const edited = CE.applyOps(without, CE.call(without, 'commitUpsertItem', [Object.assign({ mode: 'edit', lookup: 'ITEM-0001' }, lime, { pack: 'Case' })]).ops);
+    if (lists(edited) !== 'Sysco') fail('drafts', 'the next edit put it back on ' + lists(edited));
+    const undone = CE.applyOps(without, CE.inverseOps(save.ops));
+    if (lists(undone) !== lists(t) || cardOf(undone, 'Lime') !== 'Sysco,Amazon') fail('drafts', 'one Undo gives back lists ' + lists(undone) + ', card ' + cardOf(undone, 'Lime'));
   }
 
   // ---- wiring ----
@@ -371,6 +392,12 @@ const CONTROLS = [
   { name: 'Shelf to Sheet sends areas out of order', scenario: 'drafts', file: SHELF,
     find: '      var groups = (path.groups || []).slice().sort(function (a, b) { return a.areaOrder - b.areaOrder; });',
     replace: '      var groups = (path.groups || []).slice();' },
+  { name: 'an item off its main vendor\'s list loses that vendor', scenario: 'drafts', file: CE_FILE,
+    find: '    return main !== low && eligible.some(', replace: '    return eligible.some(' },
+  { name: 'the page doesn\'t say Save takes the vendor off a backup', scenario: 'drafts', file: CE_FILE,
+    find: 'offListDropsVendor(byId.get(x.id) || {}, v) ? { offDrops: true } : {}', replace: '{}' },
+  { name: 'a backup off the list stays on the card', scenario: 'drafts', file: CE_FILE,
+    find: '    for (const it of backupOff) it.eligible = it.eligible.filter(', replace: '    for (const it of []) it.eligible = it.eligible.filter(' },
   { name: 'build.py still publishes the old Storage Areas page', scenario: 'wiring', file: BUILD,
     find: "                 'areas.html':    ('editor:Areas', 'Storage areas', 'areas'),",
     replace: "                 'areas.html':    ('StorageAreas', 'Storage Areas', 'areas')," },

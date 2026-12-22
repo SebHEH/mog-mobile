@@ -24,6 +24,10 @@
 //     Check tile opens the Overview (2026-11-11), and tools not in the app
 //     show as coming soon (Storage areas and Shelf to Sheet read their data
 //     themselves since then: tests/manage_pages.test.js)
+//   - count lists and cards stay in step (2026-12-22): a save that fails while
+//     it's worked out again, a replay that would change another item's card, a
+//     deleted area with an item kept elsewhere, and a phone's one-day add
+//     applied for good, which changes that item alone
 //   - a token in the URL goes to the gate's validate-first path
 // Planted-defect controls in host.js (and catalogEdit.js's save order) must
 // each be caught.
@@ -270,6 +274,69 @@ async function runSuite(srcOf) {
     if (t3.par !== 15 || t3.pack !== 'BOX') fail('expired', 'the draft saved again after a second conflict: ' + JSON.stringify(t3));
   } catch (e) { fail('expired', 'threw: ' + (e.stack || e)); }
 
+  // ---- Count lists and cards stay in step (2026-12-22) ----
+  try {
+    // A store of its own: Sysco's list has Lime and Rice (its own) and Tape (a
+    // backup), Chef Center's has Lime (a backup, in another area) and Tofu.
+    const shop = async () => {
+      const own = makeServer(), st = own.stores.get('zzedit'), tb = baseTables();
+      tb.items[1].eligible = ['Amazon', 'Sysco'];
+      Object.assign(tb.items[4], { primaryVendor: 'Sysco', eligible: ['Sysco'] });
+      tb.pickRows[1].area = 'Freezer';
+      tb.pickRows.push({ vendor: 'Sysco', id: 'ITEM-0002', area: 'Dry Storage', shelfOrder: 10, seq: 6 },
+                       { vendor: 'Sysco', id: 'ITEM-0005', area: 'Walk-in', shelfOrder: 20, seq: 7 });
+      st.tables = checkCatalogTables(tb);
+      const open = async () => { const t = makeTab(own, 'zzedit', srcOf); return { t, tok: (await t.run('editorAuth', '4321')).token }; };
+      return { own, st, a: await open(), b: await open(),
+               card: id => st.tables.items.find(i => i.id === id).eligible.join(),
+               lists: id => st.tables.pickRows.filter(r => r.id === id).map(r => r.vendor + '@' + r.area).sort().join() };
+    };
+    const saveAs = async (who, fn, ...args) => { try { await who.t.tool(who.tok, fn, ...args); return ''; } catch (e) { return e.message; } };
+
+    // They delete Tofu and put Tape on Chef Center's list; this page's save of
+    // that list fails on Tofu. Saved again without it, the old draft must not
+    // take Chef Center off Tape.
+    let x = await shop();
+    await x.b.t.tool(x.b.tok, 'commitDeleteItem', 'ITEM-0003');
+    await x.b.t.tool(x.b.tok, 'commitSetItemsVendor', ['ITEM-0002'], 'Chef Center', true);
+    const lime = { id: 'ITEM-0001', area: 'Freezer' };
+    const first = await saveAs(x.a, 'commitReorderPickPath', 'Chef Center', [lime, { id: 'ITEM-0003', area: 'Freezer' }]);
+    if (!/Item not found/.test(first)) fail('lists', 'the save on a deleted item answered ' + (first || 'saved'));
+    const second = await saveAs(x.a, 'commitReorderPickPath', 'Chef Center', [lime]);
+    if (!/Someone else changed this/.test(second)) fail('lists', 'the draft saved again after a failed save answered ' + (second || 'saved'));
+    if (x.card('ITEM-0002') !== 'Amazon,Sysco,Chef Center' || !/Chef Center@/.test(x.lists('ITEM-0002'))) fail('lists', 'Tape lost Chef Center: ' + x.card('ITEM-0002') + ' ' + x.lists('ITEM-0002'));
+
+    // Only Rice stays on Sysco's list: Lime's card keeps Sysco (its main
+    // vendor), Tape's loses it. Meanwhile Lime's main vendor becomes Chef
+    // Center, and Tape's pack changes: worked out again, the save would take
+    // Sysco off Lime too, which nobody asked for.
+    x = await shop();
+    await x.b.t.tool(x.b.tok, 'commitSwitchActiveVendor', 'ITEM-0001', 'Chef Center');
+    await x.b.t.tool(x.b.tok, 'commitUpsertItem', { mode: 'edit', lookup: 'ITEM-0002', name: 'Tape', vendor: 'Amazon', pack: 'BOX', par: 1,
+      active: 'true', useMult: 'false', eligibleVendors: ['Amazon', 'Sysco'], areaName: '' });
+    const replay = await saveAs(x.a, 'commitReorderPickPath', 'Sysco', [{ id: 'ITEM-0005', area: 'Walk-in' }]);
+    if (!/Someone else changed this/.test(replay) || x.card('ITEM-0001') !== 'Sysco,Chef Center') fail('lists', 'a replay took a vendor off another card: ' + (replay || 'saved') + ', Lime ' + x.card('ITEM-0001'));
+
+    // The Freezer goes: Lime, still in the Walk-in on Sysco's list, moves there
+    // on Chef Center's too. Undo puts it back in the Freezer.
+    x = await shop();
+    const was = x.lists('ITEM-0001');
+    const gone = await saveAs(x.a, 'commitStorageAreasDraft', [{ name: 'Walk-in', origName: 'Walk-in' }, { name: 'Dry Storage', origName: 'Dry Storage' }]);
+    if (gone || x.lists('ITEM-0001') !== 'Chef Center@Walk-in,Sysco@Walk-in') fail('lists', 'after the Freezer was deleted: ' + (gone || 'saved') + ' ' + x.lists('ITEM-0001'));
+    const back = x.own.handle('mog_editor_undo', { p_token: x.a.tok, p_change_id: (x.st.changeLog || []).slice(-1)[0].id, p_by: 'x' });
+    if (!back.ok || x.lists('ITEM-0001') !== was) fail('lists', 'Undo of the area delete: ' + JSON.stringify(back) + ' ' + x.lists('ITEM-0001'));
+
+    // A phone's one-day add applied for good: Nori, on Sysco's card with no
+    // storage area yet, keeps Sysco.
+    x = await shop();
+    Object.assign(x.st.tables.items[3], { active: true, primaryVendor: 'Amazon', eligible: ['Amazon', 'Sysco'] });
+    x.st.quickEdits = [{ qid: 911, at: 'fake', cycle: '2026-10-18', by: 'Luis', active: true, review: 'open', kind: 'add_today', vendor: 'Sysco', id: 'ITEM-0003', parBefore: null, parAfter: null }];
+    await x.a.t.run('editorPing', x.a.tok);
+    await x.a.t.ctx.__MOG_EDITOR_HOST__.doReview(x.a.t.H().reviews[0], 'applied');
+    if (!/Sysco@/.test(x.lists('ITEM-0003'))) fail('lists', 'Apply did not put Tofu on Sysco\'s list: ' + x.lists('ITEM-0003'));
+    if (x.card('ITEM-0004') !== 'Amazon,Sysco') fail('lists', 'Apply took Sysco off Nori\'s card: ' + x.card('ITEM-0004'));
+  } catch (e) { fail('lists', 'threw: ' + (e.stack || e)); }
+
   // ---- Needs review: phones' one-day edits, applied or dismissed (schema v7) ----
   s.quickEdits = [
     { qid: 901, at: 'fake', cycle: '2026-10-18', by: 'Maria', active: true, review: 'open', kind: 'par_today', vendor: 'Amazon', id: 'ITEM-0002', parBefore: 1, parAfter: 4 },
@@ -507,7 +574,7 @@ const CONTROLS = [
   { name: 'a token from another store is accepted', scenario: 'stores',
     find: '    if (!data || !data.store || data.store.slug !== cfg.slug) return false;', replace: '    if (!data) return false;' },
   { name: 'a save someone else beat to the row is not retried', scenario: 'conflict',
-    find: "      if (r.error === 'CONFLICT' && pass === 0) { held = { tables: H.tables, version: H.version }; await refresh(); continue; }", replace: '' },
+    find: "      if (r.error === 'CONFLICT' && pass === 0) { held = H.tables; await refresh(); continue; }", replace: '' },
   { name: 'the retry puts back the other editor\'s change (#66)', scenario: 'merge', file: CE_FILE,
     find: '      for (const f of theirs) after[f] = clone(now[f]);\n', replace: '' },
   { name: 'a field both changed is sent anyway (#66)', scenario: 'merge', file: CE_FILE,
@@ -515,11 +582,19 @@ const CONTROLS = [
   { name: 'a row the other editor added is deleted (#66)', scenario: 'merge', file: CE_FILE,
     find: '      if (!was || !now) return null;                     // a row they added or removed\n', replace: '' },
   { name: 'the same draft saved again overwrites theirs (#66)', scenario: 'merge',
-    find: '          H.tables = held.tables; H.version = held.version;\n', replace: '' },
+    find: '      H.tables = drawn.tables; H.version = drawn.version;\n', replace: '' },
   { name: 'a save after the session ran out overwrites theirs (#105)', scenario: 'expired',
     find: '        if (!own) { H.tables = held.tables; H.version = held.version; }\n', replace: '' },
   { name: 'a draft saved again after a second conflict overwrites theirs (#105)', scenario: 'expired',
-    find: '        H.tables = held.tables; H.version = held.version;   // as above: the same draft saved again must meet the conflict too\n', replace: '' },
+    find: '      H.tables = drawn.tables; H.version = drawn.version;\n', replace: '' },
+  { name: 'a draft saved again after a failed save takes a vendor off someone else\'s item', scenario: 'lists',
+    find: '      H.tables = drawn.tables; H.version = drawn.version;\n', replace: '' },
+  { name: 'a replay changes a card this save never touched', scenario: 'lists', file: CE_FILE,
+    find: '      if (left.some(f => mineHere.indexOf(f) < 0)) return null;       // the fresh tables made this save do something new\n', replace: '' },
+  { name: 'a row that moves out of a deleted area is sent as a change', scenario: 'lists', file: CE_FILE,
+    find: "        if (old && t === 'pickRows' && goneAreas.has(old.area)) { dels.push({ t: t, key: k, before: old, after: null }); old = null; }\n", replace: '' },
+  { name: 'Apply takes the vendor off items with no storage area', scenario: 'lists',
+    find: 'out.ops.filter(op => (op.after || op.before).id === r.itemId)', replace: 'out.ops' },
   { name: 'a saved change is not kept in the editor\'s copy', scenario: 'tools',
     find: '        H.tables = CE.applyOps(H.tables, out.ops);', replace: '' },
   { name: 'saves do not say who made them', scenario: 'tools',

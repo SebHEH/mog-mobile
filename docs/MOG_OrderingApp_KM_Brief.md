@@ -51,6 +51,7 @@ Open the same store link on a computer (a mouse and a wide window). The sidebar 
 - **Overview** → **Set up <store>**, a 5-step checklist: Add your items · Set each vendor's delivery days · Create storage areas · Give each item a storage area and a par · Put each area in shelf order. Under it, **Needs attention**: par review flags, the phones' one-day edits (**Apply** / **Dismiss**), Health check problems.
 - **Items** → click an item → set **Par**, **Storage area**, **Vendors** (the **Main** vendor plus backups) → **Save changes**. Saving needs a name, a main vendor and a par. An item reaches a count list only once it has a storage area.
 - **Vendors** → **Delivery days** and **Order due by**. A vendor with no delivery days never shows on Today.
+- **Shelf to Sheet** → pick a vendor → drag its items into shelf order → **Save**. **Move to… → Off the list** also takes that vendor off the item (2026-12-22). To stop ordering an item from its main vendor, change its main vendor in **Items** instead: off the main vendor's list it only waits in the box at the top, and its next edit can put it back.
 - **Changes** → every change, newest first, with who made it → **Undo**.
 
 ## 6. THE WEEKLY / DAILY RHYTHM

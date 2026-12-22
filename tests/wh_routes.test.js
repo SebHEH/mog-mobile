@@ -86,6 +86,16 @@ function problems(ceText, whText) {
   let rm;
   try { rm = CE.applyOps(zr, CE.call(zr, 'commitRemoveVendor', ['Transfer (Tysons)']).ops); } catch (e) { bad('client: removing the vendor threw', e.message); }
   if (rm && ('whVendor' in itemOf(rm, 'ITEM-0091') || itemOf(rm, 'ITEM-0091').whPlace !== 9)) bad('client: a removed vendor stays the route\'s vendor (the place stays)', JSON.stringify(itemOf(rm, 'ITEM-0091')));
+  // With its main vendor removed, a backup's row still holds the item's area:
+  // the route's vendor becomes the main one and goes on its list there too.
+  if (rm) {
+    try {
+      const rt = CE.applyOps(rm, CE.call(rm, 'commitHqRoutes', [{ product: { id: 18, name: 'SHRIMP', pack: 'CASE (10LBs)' },
+        routes: [{ itemId: 'ITEM-0091', place: null, placeName: 'Happy Supply', vendor: 'Happy Supply', newVendor: { name: 'Happy Supply', mults: [0, 0, 1, 0, 1, 0, 1], cutoff: '', contact: {} } }] }]).ops);
+      const on = rt.pickRows.filter(r => r.id === 'ITEM-0091').map(r => r.vendor + '@' + r.area).sort().join();
+      if (on !== 'Happy Supply@Walk-in Freezer,SamuelSon@Walk-in Freezer') bad('client: a route\'s vendor is not on its list', on);
+    } catch (e) { bad('client: a route for an item with no main vendor was refused', e.message); }
+  }
   // Moving a route to another of the store's items unlinks the old one.
   try {
     const mv = CE.call(zr, 'commitHqRoutes', [{ product: { id: 18, name: 'SHRIMP', pack: 'CASE (10LBs)' }, end: ['ITEM-0091'],
@@ -254,6 +264,8 @@ const CONTROLS = [
     find: "      if (it.whVendor === from) it.whVendor = to;   // v21: the route's vendor follows (on update cascade)\n", replace: '' },
   { file: 'ce', name: 'a removed vendor stays the route\'s vendor',
     find: "      if (s_(it.whVendor).toLowerCase() === low) delete it.whVendor;   // v21: a route's vendor goes with it (on delete set null)\n", replace: '' },
+  { file: 'ce', name: 'a route\'s vendor is on the card but not on its list',
+    find: "        syncRowsOf(w, new Set([s_(it.id)]));   // a backup's row may still hold its area\n", replace: '' },
   { file: 'ce', name: 'a route moved to another item leaves the old one linked',
     find: "      delete it.whProduct; delete it.whPlace; delete it.whVendor;\n      out.ended.push", replace: "      out.ended.push" },
   { file: 'ce', name: 'a new vendor in the row isn\'t added',

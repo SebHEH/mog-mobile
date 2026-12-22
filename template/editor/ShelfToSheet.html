@@ -178,7 +178,7 @@
 
     // ---- State ----
     // D, the draft: { notYet: [item], groups: [{ area, items: [item] }] },
-    // every area in the store's order; item = { id, name, pack, lto }.
+    // every area in the store's order; item = { id, name, pack, lto, offDrops }.
     var S = { vendors: [], vendor: '', D: null, base: '', busy: false, drag: null };
 
     // ---- The draft's rules (tests/manage_pages.test.js runs these) ----
@@ -261,9 +261,14 @@
         return gi === skip ? '' : '<option value="' + gi + '">' + esc(g.area) + '</option>';
       }).join('');
     }
-    function nameHtml(it) {
+    function nameHtml(it, note) {
       return '<div class="sh-name"><b>' + esc(it.name) + '</b>' + (it.pack ? '<span class="sh-sub"> · ' + esc(it.pack) + '</span>' : '') +
-        (it.lto ? '<span class="sh-lto">LTO · ' + esc(it.lto) + '</span>' : '') + '</div>';
+        (it.lto ? '<span class="sh-lto">LTO · ' + esc(it.lto) + '</span>' : '') + (note ? '<div class="sh-sub">' + esc(note) + '</div>' : '') + '</div>';
+    }
+    // A backup taken off the list loses this vendor on its card with the save (reorderPickPath).
+    function offNote(it) {
+      return it.offDrops ? T('Saving takes ' + S.vendor + ' off this item. Pick an area to keep it.',
+                             'Al guardar, ' + S.vendor + ' deja de ser proveedor de este artículo. Elige un área para conservarlo.') : '';
     }
     function rowHtml(it, g, i, len) {
       return '<li class="sh-row" data-g="' + g + '" data-i="' + i + '">' +
@@ -299,7 +304,7 @@
           D.notYet.map(function (it, i) {
             return '<li class="sh-row" data-g="-1" data-i="' + i + '">' +
               '<span class="sh-handle" draggable="true" aria-hidden="true" title="' + esc(T('Drag to move', 'Arrastra para mover')) + '">' + GRIP + '</span>' +
-              nameHtml(it) +
+              nameHtml(it, offNote(it)) +
               '<label class="sh-pick">' + esc(T('Area', 'Área')) + '<select class="sh-sel" data-move><option value="">' + esc(T('Pick an area', 'Elige un área')) + '</option>' +
                 areaOptions(-1) + '</select></label></li>';
           }).join('') + '</ul></section>';
@@ -437,8 +442,11 @@
       return call('commitReorderPickPath', vendor, payload).then(function (res) {
         S.busy = false;
         return load(vendor).then(function () {
-          toast(T('Saved ' + listName(vendor) + ' (' + plural(res.count, 'item', 'items', '', '') + ').',
-                  'Se guardó ' + listName(vendor) + ' (' + res.count + (res.count === 1 ? ' artículo' : ' artículos') + ').'));
+          var off = res.backupOff || [], names = off.length <= 3 ? off.join(', ') : plural(off.length, 'item', 'items', 'artículo', 'artículos');
+          toast(T('Saved ' + listName(vendor) + ' (' + plural(res.count, 'item', 'items', '', '') + ').' +
+                    (off.length ? ' ' + vendor + ' is no longer a backup for ' + names + '.' : ''),
+                  'Se guardó ' + listName(vendor) + ' (' + res.count + (res.count === 1 ? ' artículo' : ' artículos') + ').' +
+                    (off.length ? ' ' + vendor + ' ya no es proveedor de respaldo de ' + names + '.' : '')));
           return true;
         });
       }, function (err) {

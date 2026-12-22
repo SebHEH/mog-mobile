@@ -201,6 +201,14 @@ naive rebuild silently loses.*
 - **R7. An item can belong to multiple vendors; one is primary (default source), the rest are
   fully-orderable backups.** Placing an item on a vendor tab is what makes that vendor eligible.
   *(Confirmed: primary = col C, eligible list = col O; `syncItemEligiblePickRows_`.)*
+  - An item's vendors and their count lists stay in step. Taking a backup off a vendor's list
+    (Shelf to Sheet) takes that vendor off the item in the same change, unless it's the only one it
+    has. An item's first storage area puts it on all its vendors' lists; one that loses an area
+    another of its lists doesn't use moves there. *(Owner 2026-12-22: the vendor stayed on the item,
+    so its next edit put it back on the list; `reorderPickPath`, `storageAreasDraft`, gates
+    `catalog_edit`, `manage_pages` and `editor_host`.)*
+  - Off its main vendor's list, the item keeps its vendors and shows as "not on its count list yet".
+    While a backup's list still has it, its next edit puts it back. *(Owner 2026-12-22: left as it was.)*
 - **R8. Per-vendor on-hand routes multi-vendor ordering.** The same item counted on two vendor tabs
   is two independent on-hand counts, so the user orders from whichever vendor is right that day. The
   system does not pick the vendor; the user does. *(Confirmed: vendor-tab structure; owner-confirmed
