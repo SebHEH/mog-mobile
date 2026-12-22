@@ -213,6 +213,13 @@ file is run once, in order. Re-running any of them must stay harmless.
      A one-off data fix is a file the maintainer has seen (scratchpad if it holds personal data),
      run the same way. No hook guards this; the rule is the guard, and the free plan has no backup
      to restore a wrong data write from.
+   - **A fix to a store's items, vendors, areas or count lists goes through the app's own path**, so
+     the store sees it in Changes, with Undo: build the ops in SQL (each `before` from
+     `mog.editor_current` or `mog.pick_row_json`), then `mog.editor_apply_ops`, a `mog.change_log`
+     row and `mog.editor_publish`, the store's row locked first. It counts the rows it expects and
+     raises when they differ. Run it live once with a `raise exception` at the end that reports the
+     result: everything rolls back. Then run it for real and read the rows (2026-12-22: 2 cards and
+     3 rows at two stores).
 3. **Claude confirms with a read** through the same connector's `execute_sql`. For example,
    `select proname from pg_proc where proname = 'mog_x';`, or a store's flags in `mog.stores`.
    Sebastian's connector runs as `postgres` with read-only off (measured 2026-11-06), so a check is
