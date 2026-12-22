@@ -494,7 +494,7 @@ async function runAlertTest(db, mail) {
 // (RecapEmail.gs): one concept-coloured band, literal hexes, no stylesheet.
 
 const UNSCANNED_INTRO = 'These orders from the past week do not have a matching scanned invoice in MarginEdge yet. Please check for paper or emailed invoices and upload them to MarginEdge.';
-const UNSCANNED_FOOTER = 'Sent every Sunday at 8:00 AM ET to active GM recipients in Master Ordering Guide (using invoice data synced from MarginEdge at 6:00 PM ET). Orders placed within the last 48 hours are excluded so deliveries have time to be scanned. View full details in the Order History \u2192 Invoices tab.';
+const UNSCANNED_FOOTER = 'Sent every Sunday at 8:00 AM ET to active GM recipients in Master Ordering Guide (using invoice data synced from MarginEdge at 6:00 PM ET). Orders placed within the last 48 hours are excluded so deliveries have time to be scanned. View full details in the Order History → Invoices tab.';
 
 // Noon UTC, so the calendar day does not shift with the server's zone.
 function ymdParts(iso) {
@@ -505,7 +505,7 @@ function ymdParts(iso) {
 export function unscannedRange(from, to) {
   const a = ymdParts(from), b = ymdParts(to);
   const left = a.m + ' ' + a.d + (a.y === b.y ? '' : ', ' + a.y);
-  return left + ' \u2013 ' + b.m + ' ' + b.d + ', ' + b.y;
+  return left + ' – ' + b.m + ' ' + b.d + ', ' + b.y;
 }
 
 function unscannedWhen(iso) {

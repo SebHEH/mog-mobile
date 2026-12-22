@@ -1,6 +1,6 @@
 # MOG (Master Ordering Guide): Logic Blueprint
 
-`current_as_of: 8ac772e (2026-12-02) · covers: Layers 1 to 3, owner-verified via the blueprint questionnaire`
+`current_as_of: 4618576 (2026-12-22) · covers: Layers 1 to 3, owner-verified via the blueprint questionnaire`
 · maintained in `docs/MOG_LogicBlueprint.md`
 <!-- Regenerate the presentable HTML any time with:
      python C:/Users/sebcn/.claude/skills/project-logic-blueprint/scripts/render_blueprint_html.py docs/MOG_LogicBlueprint.md -->
@@ -320,7 +320,8 @@ naive rebuild silently loses.*
   Overview checklist. *(Confirmed: `mog_hq_stores('create')`, `mog.store_create`, `build.py` taking
   a store with no `/exec`, skill `mog-add-store`; owner-confirmed 2026-11-15.)*
 - **R15c. A test store can be deleted in HQ, for good; a real store can't** (since 2026-12-10, schema
-  v39). HQ → Stores → a test store's Delete first shows what the store holds, then takes its web
+  v39). A store in use (counts, orders, a link to MarginEdge or Store Reports) can't be made a test
+  store either, so Edit store is no way around it (2026-12-22, schema v42). HQ → Stores → a test store's Delete first shows what the store holds, then takes its web
   address typed to confirm, and removes the store and every record that names it at once: its
   items, vendors, counts, order log, night log, recipients, People, changes, Happy Supply orders,
   sign-ins and its links to MarginEdge and Store Reports. The warehouse's stock and move history,
