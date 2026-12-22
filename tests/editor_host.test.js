@@ -222,6 +222,54 @@ async function runSuite(srcOf) {
     if (!s.tables.areas.some(x => x.name === 'Bar')) fail('merge', 'the area the other editor added was deleted');
   } catch (e) { fail('merge', 'threw: ' + (e.stack || e)); }
 
+  // ---- #105: the same when the page's session ran out before the save ----
+  // Inside the app the session renews by itself, which loads fresh tables; the
+  // save must still meet what someone else changed since the page was drawn.
+  try {
+    const framedTab = async () => {
+      const shell = { lang: () => 'en', open() {}, token: async () => sb.handle('mog_editor_login', { p_slug: 'zzedit', p_pin: '4321' }).data.token };
+      const t = makeTab(sb, 'zzedit', srcOf, { search: '?embed=1', globals: { parent: { MOG_SHELL: shell } } });
+      return { t, tok: (await t.run('editorAuth', '4321')).token };
+    };
+    const expire = tok => {
+      let n = 0;
+      for (const holder of [sb, s]) for (const k of Object.keys(holder)) if (holder[k] instanceof Map && holder[k].delete(tok)) n++;
+      if (!n) fail('expired', 'the gate could not end the session');
+    };
+    const a = await framedTab(), b = await signedTab();
+    const t0 = clone(s.tables.items.find(i => i.id === 'ITEM-0003'));
+    await b.t.tool(b.tok, 'commitUpsertItem', pagePayload(t0, { par: 13 }));
+    expire(a.tok);
+    await a.t.tool(a.tok, 'commitUpsertItem', pagePayload(t0, { name: 'Tofu Extra Firm' }));
+    const t1 = s.tables.items.find(i => i.id === 'ITEM-0003');
+    if (t1.name !== 'Tofu Extra Firm' || t1.par !== 13) fail('expired', 'a rename after their par change: ' + JSON.stringify(t1));
+    // An older area list: the area they added stays.
+    const c = await framedTab(), d = await signedTab();
+    const names = s.tables.areas.slice().sort((x, y) => x.ord - y.ord).map(x => x.name);
+    await d.t.tool(d.tok, 'commitStorageAreasDraft', names.map(n => ({ name: n, origName: n })).concat([{ name: 'Patio', origName: null }]));
+    expire(c.tok);
+    try { await c.t.tool(c.tok, 'commitStorageAreasDraft', names.slice().reverse().map(n => ({ name: n, origName: n }))); } catch (x) { /* refused is fine too */ }
+    if (!s.tables.areas.some(x => x.name === 'Patio')) fail('expired', 'the area the other editor added was deleted');
+    // They change it again between this page's reload and its second try: the
+    // same draft saved once more still can't put their par back.
+    const e = await signedTab(), f = await signedTab();
+    const t2 = clone(s.tables.items.find(i => i.id === 'ITEM-0003'));
+    await f.t.tool(f.tok, 'commitUpsertItem', pagePayload(t2, { par: 15 }));
+    const fetch0 = e.t.ctx.fetch;
+    let gets = 0;
+    e.t.ctx.fetch = async (u, o) => {
+      const r = await fetch0(u, o);
+      if (/mog_editor_get$/.test(u) && ++gets === 1) await f.t.tool(f.tok, 'commitUpsertItem', pagePayload(t2, { par: 15, pack: 'BOX' }));
+      return r;
+    };
+    let err = '';
+    try { await e.t.tool(e.tok, 'commitUpsertItem', pagePayload(t2, { name: 'Tofu' })); } catch (x) { err = x.message; }
+    if (!/Someone else changed this/.test(err)) fail('expired', 'a second conflict: ' + (err || 'saved'));
+    try { await e.t.tool(e.tok, 'commitUpsertItem', pagePayload(t2, { name: 'Tofu' })); } catch (x) { /* refused is fine too */ }
+    const t3 = s.tables.items.find(i => i.id === 'ITEM-0003');
+    if (t3.par !== 15 || t3.pack !== 'BOX') fail('expired', 'the draft saved again after a second conflict: ' + JSON.stringify(t3));
+  } catch (e) { fail('expired', 'threw: ' + (e.stack || e)); }
+
   // ---- Needs review: phones' one-day edits, applied or dismissed (schema v7) ----
   s.quickEdits = [
     { qid: 901, at: 'fake', cycle: '2026-10-18', by: 'Maria', active: true, review: 'open', kind: 'par_today', vendor: 'Amazon', id: 'ITEM-0002', parBefore: 1, parAfter: 4 },
@@ -468,6 +516,10 @@ const CONTROLS = [
     find: '      if (!was || !now) return null;                     // a row they added or removed\n', replace: '' },
   { name: 'the same draft saved again overwrites theirs (#66)', scenario: 'merge',
     find: '          H.tables = held.tables; H.version = held.version;\n', replace: '' },
+  { name: 'a save after the session ran out overwrites theirs (#105)', scenario: 'expired',
+    find: '        if (!own) { H.tables = held.tables; H.version = held.version; }\n', replace: '' },
+  { name: 'a draft saved again after a second conflict overwrites theirs (#105)', scenario: 'expired',
+    find: '        H.tables = held.tables; H.version = held.version;   // as above: the same draft saved again must meet the conflict too\n', replace: '' },
   { name: 'a saved change is not kept in the editor\'s copy', scenario: 'tools',
     find: '        H.tables = CE.applyOps(H.tables, out.ops);', replace: '' },
   { name: 'saves do not say who made them', scenario: 'tools',
