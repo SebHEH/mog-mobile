@@ -61,6 +61,7 @@ For an app change (`build.py` regenerating every store folder), do the canary fi
 **Two maintainers (since 2026-10-29):**
 - Nobody is told before a deploy: whoever continues pulls the latest (CLAUDE.md, Two maintainers).
 - `deploy.py --relay` fetches `origin/main` first and refuses unless this copy is exactly it (missing commits, commits not on main, or a fetch or compare that fails: audit #84), or when `mail-relay/` has uncommitted changes, because clasp pushes the local folder as-is. `--skip-git-check` is for emergencies.
+- **Anything new that emails or messages people ships behind a per-store switch, off** (2026-12-22: schema v33's Sunday email to the GMs had none, so the next `close` deploy, for any reason, would have started it at 10 stores unasked; v42 added `mog.stores.unscanned_on`). The deploy then starts nothing by itself, a preview goes to the maintainer first, and turning a switch on is its own question.
 - A deploy that changes nothing a live store does (code behind a switch that's off, a canary of it) runs without a question: run it, then report. Turning on a store's `close_direct`, or any other cutover, runs without a question too since 2026-11-15, one store first and the rest after its nights are clean; report what ran, the gate line and the rollback (CLAUDE.md, Working conventions 2).
 - Rollback is fix forward plus the nightly backup (`SebHEH/mog-backup`): there is no Apps Script to switch back to.
 
