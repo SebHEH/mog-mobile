@@ -1,7 +1,7 @@
 # Session Handoff — full audit, and the two data-loss fixes
 
 **Session date:** 2026-12-22
-**There is a later session the same day: start at "Later session" at the bottom, its opening prompt replaces the one above it.**
+**Three sessions the same day: start at "Evening session" at the bottom, its opening prompt replaces the two above it.**
 **Session focus:** a full audit of the code, its logic and the live system, then the fixes Sebastian picked.
 **Outcome:** 22 new findings (#105 to #126); daily ordering is healthy (read live). Fixed: a Manage save after an expired session no longer overwrites someone else's change (#105), and HQ can't delete a live store (#106, schema v42 live). The Sunday invoices email is safe to turn on (#108, #109; `close` version 9); it's off at every store until Sebastian says yes, and a sample went to him.
 **Next session focus:** Sebastian's answer on the Sunday email, the first night on `close` version 9, then #110 and #111.
@@ -142,4 +142,99 @@ First: read mog.night_log for the first night on close version 9 (the 12-22 cycl
 If Sunday 12-27 has passed: read how Rosslyn FOH's email went (mog.unscanned_runs), then ask me about the other nine linked stores; never turn one on without my yes.
 Still waiting on me: the TnY Rockville pick sheet (https://claude.ai/artifact/TeScSgERAirnivhYne6jEE), and #111 tried once on a real phone.
 Then the audit's LOWs from #112. A canary you ran clean in a real browser fans out without asking; a change to how a screen looks waits for me.
+```
+
+---
+
+## Evening session — the vendor list sync bug, and the audit's LOWs re-probed
+
+**Session focus:** Sebastian's report "MOG Vendor List Sync Bug" (a PDF, 12-22), then the audit's LOWs from #112.
+**Outcome:** the bug is fixed at every store (`3c70776`, `60532d9`; editor pages only, no app version) and its 5 bad records are corrected live. Every LOW from #112 was re-probed: all still happen except half of #126. Their fixes are written and tested as drafts, not shipped.
+**Next session focus:** the first night on `close` version 9, then the drafts in the order below.
+
+**STILL OUTSTANDING (since 2026-12-21):** TnY Rockville's pick sheet has no answers (read 12-22, 2 PM): 68 items on both sides, to settle before Rockville FOH's first count.
+
+### What shipped
+
+- **The cause:** Shelf to Sheet's save (`reorderPickPath` in `template/editor/catalogEdit.js`) changed the vendor's count list and left the item's card, and the item's next edit rebuilt the list from the card. Rosslyn FOH, 12-16: Chopsticks taken off Webstaurant's list at 2:24 PM, back at 2:41 PM when its pack text changed. The 3 extra rows at Founders BOH came with the May import.
+- **Live data, on Sebastian's yes** (through `mog.editor_apply_ops`, logged, rehearsed with a rollback first): change 1334, Webstaurant off both Ramekin cards at Rosslyn FOH; change 1335, Scanned Stamp and Creamer off IGF's list and Windex off Chef Center's at Founders BOH. Read after: no item on the wrong list and none missing from one, at all 11 stores.
+- **The fix** (canary rprfo and HQ `3c70776`, every store `60532d9`):
+  - Off a backup's list, the vendor comes off the item too, in the same change (one Undo), unless it's the item's only vendor. The page says so before Save and after.
+  - An item's first storage area, and a deleted area another of its lists doesn't use, are followed on all its vendors' lists (`syncRowsOf`).
+  - A route set in HQ on an item with no main vendor puts the item on that vendor's list (`hqRoutes`).
+  - Needs review → Apply changes only that item; it used to take the vendor off every card with no row on that list. Never used live (0 in the log).
+  - `host.js`: whatever a save fails on, the page goes back to the tables its draft came from, so saving again can't take a vendor off someone else's item. `mergeReplay` refuses a replay that would change something this save never did.
+- **Verified:** `run_all: ALL PASS (61 gates)` before each push; CI green on the canary; `live_manage: OK` on the live pages of rprfo, tnyrf and rpfr (the 12-16 case: off, a pack edit, both Undos). A fuzz over every write function (41,485 saves) breaks the rule in one case only, the next bullet's.
+- **Left as it is, Sebastian's pick:** off its *main* vendor's list, the item keeps its vendors; while a backup's list still has it, its next edit puts it back (Blueprint R7, the KM brief).
+- **Not closed yet:** an Undo, or two people editing at once, can still leave an item on the wrong list. Only the database can refuse that: the check is in the v44 draft.
+
+### Decided on cards (don't ask again)
+
+- PIN screen, on a phone still holding an old PIN: "The store PIN was changed. Enter the new one." / "El PIN de la tienda cambió. Escribe el nuevo."
+- #114: HQ says it on the saved card (`No longer paired with …` / `Now paired with …`); no renaming of both sides.
+- #116: the three sentences after a lost answer (edit, new store, delete), as in `hq_fixes.py`.
+
+### The drafts, in this order
+
+Branch `drafts/audit-lows-2026-12-22`, folder `drafts/`: written and run by helper agents against `bb9ae01`, not reviewed line by line. `findings.txt` has every repro, fix and gate. Each file asserts its anchors, so one that moved stops it. Delete the branch once ported.
+
+1. **App v0.48.0 / store cache v95 / hub cache v15** (canary rpr and rprfo):
+   - `app_fixes.js` (#118, #120 to #123) with `app_gates.js`; `app_other_store_page.js` replaces #121's line and also keeps the other side's offline page;
+   - `patch44.py`, part `app`, then `adj.py`: a PIN changed in HQ is tried once, not at every tick; a count over 100000 keeps the last number;
+   - Manage's own PIN card sends twice on a double Enter (`apps-script/EditorShell.html`; `editor-pin-enter-twice` in `findings.txt`).
+   - For #122 don't use the audit's fix: `crossorigin` on the link leaves every phone without icons on the first load. The hub's `sw.js` is live on push, with no canary.
+2. **Schema v44, only once 1 is at every store** (before that, #112's SQL would let phones holding an old PIN lock out the other side too). Sebastian's go for the file; `delete` is in two bodies, so he watches for the connector's question.
+   - `v44_guard_and_undo.sql`: refuses a save or an Undo that leaves an item on the list of a vendor it doesn't have, an inactive item on any list, or a deleted area or vendor with items still on it (today that Undo wipes their rows for good). Undo then names the change to undo first.
+   - `gen44.py` (#112, #114, #119, #125) and `v44_store_edit.sql` (#113's lines; the same function as #114's, so join them).
+   - The fake: `fake_guard_check.mjs`, `fake_guard_deletes.mjs` (its host.js part is shipped), `patch44.py` part `fake`, `hq_fixes.py`'s fake part. `smokefix.py`: the rows of smoke_v32 and v38 that pin the old behaviour.
+   - Still to write: the header, `smoke_v44.sql`, `plants_v44.json`, the `check_api.sh` lines, the fake's later-change lookup, the docs.
+   - Once live, Undo of change 1335 is refused on purpose: it would put the 3 rows back.
+3. **The HQ page, only once v44 is live** (on the old SQL it refuses most Edit store saves, and HQ has no canary): `hq_fixes.py`, `hq_gates.py`, `patch44.py` part `page` (#113, #114, #116).
+4. **Gates and docs:** `build_output.test.js` (#81: CI fails when a page isn't what `build.py` writes); `lib.js` and `lists_fuzz_*.js` as a gate; `ui_pass` on a CRLF clone (one `.replace`); the rest of #126 and #88's one line.
+5. **#124** (a second Sunday test email within 6 hours isn't sent): the edit is in `hq_fixes.py`. Ship it with the next deploy of `close`, after the first nights on version 9 are read.
+
+### Outstanding (carry forward)
+
+1. **The first night on `close` version 9** (the 12-22 cycle, just after midnight on 12-23): `select * from mog.night_log order by id desc limit 30;` should show a `close` ok at all 11 stores and every owed recap ok. The 12-21 cycle, the last on version 8, was clean.
+2. **After Sunday 12-27, 8 AM:** read `mog.unscanned_runs` and `mog.night_log` (step `unscanned`) for `rprfo`, then ask Sebastian about the other nine linked stores. Never on without his yes.
+3. **#115 is his to decide:** BOH and FOH share one MarginEdge unit, so an invoice goes to the older order of either side. At Rosslyn it can touch Webstaurant and Amazon orders, so Rosslyn FOH's Sunday email can name the wrong side's order.
+4. **#111 on a real phone, once:** count at BOH in airplane mode, tap FOH, signal back on: "Offline counts from BOH synced".
+5. **TnY Rockville's pick sheet** (https://claude.ai/artifact/TeScSgERAirnivhYne6jEE), and **the items on no count list** (the audit's table), as above.
+6. **Noticed, not changed:** Shelf to Sheet's boxes touch each other (no gap), and its bar counts an item that only slid up a place as moved.
+
+### Files touched
+
+- **App:** `template/editor/catalogEdit.js`, `host.js`, `ShelfToSheet.html`; every store's `editor/` copies and `hq/catalogEdit.js` (generated).
+- **Gates:** `tests/catalog_edit.test.js`, `editor_host.test.js`, `manage_pages.test.js`, `wh_routes.test.js`.
+- **Docs:** the audit, CurrentState and its archive, `MOG_LogicBlueprint.md` and `.html` (R7), the KM brief, `MOG_ProjectNotes.md`, this handoff.
+- **Skills:** `mog-supabase-schema`, `mog-pwa-audit`, `mog-deploy-workflow` (`scripts/live_manage.js`).
+- **Outside the repo:** the live database (changes 1334 and 1335).
+
+### Process lessons
+
+- **A one-off data fix goes through the app's own save path**, logged with Undo, after a live rehearsal that raises at the end and rolls back. [→ mog-supabase-schema]
+- **One fact kept in two places:** write the rule down and run every write function against it. Reading found one cause; the run found three more, and a helper told to break the fix found six holes in it, one of which would have dropped a counted item from that night's order. [→ mog-pwa-audit]
+- **A Manage page can be tested live on a computer screen** with no PIN and no live data. [→ .claude/skills/mog-deploy-workflow/scripts/live_manage.js]
+- A hook refuses a Workflow until Sebastian says yes, ultracode or not: ask on the first card. [→ C:/Users/RAD-SEB/.claude/projects/C--Users-RAD-SEB/memory/subagent-budget-three.md]
+- An audit's suggested fix is a guess until it's run: #122's would have taken the icons off every phone for one load. The audit already says to re-probe its LOWs. [→ one-off]
+
+**Skill gate:** three questions. "Make the app's own path the rule for one-off data fixes?" → Apply. "Add the audit lens for one fact in two places?" → Apply. "Keep the computer-size browser test as a script?" → Apply. All in `898a220`. Checked: the lessons above; Sebastian's answers (the list rule, both data fixes, the 6 helpers, the new wording, the three texts above, all as recommended); no rejected tool uses.
+
+### Commits landed
+
+```
+898a220 Skills: a one-off fix to a store's items or lists goes through the app's own path, logged and undoable (mog-supabase-schema); an audit lens for one fact kept in two places (mog-pwa-audit); live_manage.js tests a live Manage page on a computer screen, on the fake server (mog-deploy-workflow)
+60532d9 Fan-out: count lists and item cards stay in step at every store (the vendor list sync bug of 2026-12-22; editor pages only, no app version)
+3c70776 Canary rprfo and HQ: count lists and item cards stay in step -- off a backup's list the vendor comes off the item too, an item's first area and a deleted area are followed on all its lists, a phone's one-day add applied for good changes that item alone, and a failed save can't take a vendor off someone else's item
+```
+
+### Opening prompt for next session
+
+```
+Read docs/MOG_CurrentState.md and docs/MOG_SessionHandoff_2026_12_22.md (its "Evening session" block) first, and run git pull.
+Done 12-22 evening: the vendor list sync bug fixed at every store and its 5 records corrected; the audit's LOWs re-probed, their fixes drafted on the branch drafts/audit-lows-2026-12-22.
+First: read mog.night_log for the first night on close version 9 (the 12-22 cycle): a close ok at all 11 stores, every owed recap ok.
+If Sunday 12-27 has passed: read how Rosslyn FOH's email went (mog.unscanned_runs), then ask me about the other nine linked stores; never turn one on without my yes.
+Then port the drafts in the block's order: app v0.48.0 (canary rpr and rprfo), then schema v44 on my go, then the HQ page, then the gates. Never v44 before the app is at every store, never the HQ page before v44 is live. The wording is decided in the block.
+Still waiting on me: the TnY Rockville pick sheet (https://claude.ai/artifact/TeScSgERAirnivhYne6jEE), #111 tried once on a real phone, and #115 (one MarginEdge unit for BOH and FOH).
 ```
