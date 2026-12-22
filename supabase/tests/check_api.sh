@@ -327,6 +327,9 @@ check "v41 helper: sibling_pin_ok not exposed"      404 ''   -X POST "${J[@]}" -
 check "v41 helper: sibling_json not exposed"        404 ''   -X POST "${J[@]}" -d '{"p_slug":"rpr"}' "$(rpc sibling_json)"
 check "v41 helper: vendors_today not exposed"       404 ''   -X POST "${J[@]}" -d '{"p_slug":"rpr"}' "$(rpc vendors_today)"
 
+# schema v42 (no new entry point: Edit store's rule, the Sunday email's switch and its alerts)
+check "v42 helper: unscanned_feed_stale not exposed" 404 ''  -X POST "${J[@]}" -d '{"p_slug":"rpr"}' "$(rpc unscanned_feed_stale)"
+
 echo "---"
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

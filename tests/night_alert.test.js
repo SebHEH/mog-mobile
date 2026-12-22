@@ -194,6 +194,24 @@ async function suite(core) {
     if (!e3 || e3.subject !== 'MOG night: close not run at Tysons BOH; recap not sent for Founders BOH & <FOH>') bad('B', 'both kinds in one email', e3 && e3.subject);
   }
 
+  // ---- B2. The Sunday email's two problems (schema v42; smoke_v42.sql pins when) ----
+  {
+    const e = core.nightAlertEmail({ problems: [
+      { slug: 'zzb', kind: 'unscanned', cycle: '2026-12-06', location: 'Founders BOH & <FOH>', tries: 3, sent: 1, failed: 1,
+        lastTry: { at: '2026-12-06T13:30:00Z', ok: false, error: 'relay: QUOTA' } },
+      { slug: 'zzc', kind: 'unscanned', cycle: '2026-12-06', location: 'Tysons BOH', tries: 3, sent: 0, failed: 0, lastTry: null },
+      { slug: 'zza', kind: 'feed', cycle: '2026-12-06', location: 'Rosslyn BOH', newestAt: '2026-12-04T23:15:00Z' }] }, false);
+    const has = (what, text) => { if (e.text.indexOf(text) < 0) bad('B2', what, e.text); };
+    if (e.subject !== 'MOG night: Sunday invoices email not sent for Founders BOH & <FOH>, Tysons BOH; MarginEdge invoices behind at Rosslyn BOH') bad('B2', 'the subject names both', e.subject);
+    has('who was missed', '(zzb): the unscanned-invoices email of Sun Dec 6 stopped after 3 tries; 1 of its GMs got it, not all.');
+    has('the last try\'s error', 'The last try, Sun Dec 6, 8:30 AM: relay: QUOTA.');
+    has('runs that died say so', 'Tysons BOH (zzc): the unscanned-invoices email of Sun Dec 6 stopped after 3 tries; none of its GMs got it.\n\nNo try is logged');
+    has('the SQL that tries it again', "update mog.unscanned_runs set state = null, tries = 0, next_at = null where slug = 'zzb' and sunday = '2026-12-06';");
+    has('the feed\'s newest invoice', 'Rosslyn BOH (zza): its unscanned-invoices email of Sun Dec 6 is waiting, because its newest MarginEdge invoice came in Fri Dec 4, 6:15 PM, over 36 hours ago.');
+    has('what to do about the feed', 'check that the evening MarginEdge run still works');
+    if (e.html.indexOf('<FOH>') >= 0) bad('B2', 'names escaped in the HTML', e.html);
+  }
+
   // ---- C. The test email ----
   {
     const sb = fresh();
@@ -240,8 +258,10 @@ const CONTROLS = [
     replace: "    res = await mail.send({ name: RECAP_NAME, to: 'x@example.com', subject: email.subject, text: email.text, html: email.html,\n                            idempotencyKey: String(claim.key" },
   { name: 'a failed send is recorded as sent', find: '  await db.alertDone(claim.claimedAt, ok,', replace: '  await db.alertDone(claim.claimedAt, true,' },
   { name: 'the alert has no relay key', find: "idempotencyKey: String(claim.key || '') });", replace: "idempotencyKey: '' });" },
-  { name: 'the close\'s last error dropped', find: "+ nyTime(t.at) + ': ' + (t.error || 'no error kept') + '.'", replace: "+ nyTime(t.at) + '.'" },
+  { name: 'the close\'s last error dropped', find: "'. The last, ' + nyTime(t.at) + ': ' + (t.error || 'no error kept') + '.'", replace: "'. The last, ' + nyTime(t.at) + '.'" },
   { name: 'the recap\'s retry SQL dropped', find: "      lines.push(\"update mog.store_state set recap_tries = 0, recap_next_at = null where slug = '\" + p.slug +\n                 \"' and recap_due = '\" + p.cycle + \"';\");\n", replace: '' },
+  { name: 'a Sunday email that gave up reads as nothing wrong', find: "  if (sundays.length) parts.push('Sunday invoices email not sent for ' + where(sundays));", replace: '' },
+  { name: 'a feed that is behind reads as nothing wrong', find: "  if (feeds.length) parts.push('MarginEdge invoices behind at ' + where(feeds));", replace: '' },
   { name: 'the test claims the alert', find: '  const data = await db.alertTest();', replace: '  const data = await db.alertTest(); await db.alertClaim();' },
   { name: 'the subject drops the store', find: "  if (closes.length) parts.push('close not run at ' + where(closes));", replace: "  if (closes.length) parts.push('close not run');" },
   { name: 'the first report never named', find: "the night run may not be reaching this store.');\n    if (p.firstAlertAt) lines.push(", replace: "the night run may not be reaching this store.');\n    if (false) lines.push(" },

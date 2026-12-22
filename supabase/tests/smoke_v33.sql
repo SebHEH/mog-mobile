@@ -152,6 +152,11 @@ begin
       (9000033, 'zztest33'), (9000033, 'zztest33f'),
       (9000034, 'zztest33q'), (9000035, 'zztest33t'),
       (9000036, 'zztest33g'), (9000037, 'zztest33n');
+    -- Since v42 the email has a switch per store and waits for the feed, so each
+    -- store's is on here and each unit has an invoice (smoke_v42 checks both rules).
+    update mog.stores set unscanned_on = true where slug like 'zztest33%';
+    perform pg_temp.inv33('zz33-g', 9000036, 'ZZ33 Other', date '2026-11-20', 'G-0', 5);
+    perform pg_temp.inv33('zz33-n', 9000037, 'ZZ33 Other', date '2026-11-20', 'N-0', 5);
     -- A throwaway alias, not the live B&T row. The invoice spelling adds a comma;
     -- mog.vendor_key still makes it the same vendor as the alias.
     insert into mog.me_vendor_aliases (me_vendor, vendor) values ('ZZ33 Alias Distributors LLC', 'ZZ33 Alias');

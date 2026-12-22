@@ -1371,6 +1371,11 @@ FakeSupabase.prototype.hqStores = function (by, p) {
     const abbr = str('abbr').trim().toUpperCase();
     const address = Object.prototype.hasOwnProperty.call(row, 'address') ? (str('address').trim() || null) : (s.address || null);
     const isTest = Object.prototype.hasOwnProperty.call(row, 'isTest') && row.isTest != null ? (row.isTest === true || row.isTest === 'true') : !!s.isTest;
+    // v42 (audit #106): a store in use never becomes a test store.
+    const held = this.storeRows(slug);
+    if (isTest && !s.isTest && (held.orderLines || held.counts || held.meUnits || held.srMap)) {
+      return rej(was + ' is in use (it has counts, orders or a link to MarginEdge or Store Reports), so it can\'t become a test store: a test store can be deleted');
+    }
     if (site.length < 2 || site.length > 40) return rej('the site is 2 to 40 letters (the place, like Ballston)');
     if (/\b(BOH|FOH)\b/i.test(site)) return rej('leave BOH or FOH out of the site: the side stays ' + side);
     if (site.toLowerCase().indexOf(cname.toLowerCase()) === 0) return rej('the site is the place only (like Ballston), without the concept');

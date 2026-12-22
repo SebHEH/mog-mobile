@@ -1,0 +1,109 @@
+{
+  "smoke": "smoke_v42.sql",
+  "plants": [
+    {
+      "name": "a store with orders can become a test store",
+      "file": "schema_v42.sql",
+      "old": "       exists (select 1 from mog.order_log o where o.slug = v_slug)\n",
+      "new": "       false\n",
+      "count": 1,
+      "row": "edit: a store with an order can't become a test store, and nothing is written"
+    },
+    {
+      "name": "a store with counts can become a test store",
+      "file": "schema_v42.sql",
+      "old": "       or exists (select 1 from mog.counts c where c.slug = v_slug)\n",
+      "new": "",
+      "count": 1,
+      "row": "edit: nor one with a count"
+    },
+    {
+      "name": "a store linked to MarginEdge can become a test store",
+      "file": "schema_v42.sql",
+      "old": "       or exists (select 1 from mog.me_units u where u.slug = v_slug)\n",
+      "new": "",
+      "count": 1,
+      "row": "edit: nor one linked to MarginEdge"
+    },
+    {
+      "name": "a store linked to Store Reports can become a test store",
+      "file": "schema_v42.sql",
+      "old": "       or exists (select 1 from mog.sr_stores r where r.slug = v_slug)) then\n",
+      "new": "       ) then\n",
+      "count": 1,
+      "row": "edit: nor one linked to Store Reports"
+    },
+    {
+      "name": "a test store with counts can't be edited any more",
+      "file": "schema_v42.sql",
+      "old": "  if v_test and not v_st.is_test and (\n",
+      "new": "  if v_test and (\n",
+      "count": 1,
+      "row": "edit: a test store with counts of its own stays editable"
+    },
+    {
+      "name": "the night ignores the switch",
+      "file": "schema_v42.sql",
+      "old": "       where mog.unscanned_open(p_at)\n         and s.unscanned_on\n         and not s.is_test\n",
+      "new": "       where mog.unscanned_open(p_at)\n         and not s.is_test\n",
+      "count": 1,
+      "row": "switch: off for a new store, so the night names it nowhere and the claim refuses, with no row"
+    },
+    {
+      "name": "the claim ignores the switch",
+      "file": "schema_v42.sql",
+      "old": "  if not s.unscanned_on then\n",
+      "new": "  if false then\n",
+      "count": 1,
+      "row": "switch: off for a new store, so the night names it nowhere and the claim refuses, with no row"
+    },
+    {
+      "name": "the claim sends on a feed that is behind",
+      "file": "schema_v42.sql",
+      "old": "  if mog.unscanned_feed_stale(p_slug, p_at) then\n",
+      "new": "  if false then\n",
+      "count": 1,
+      "row": "feed: older than that, nothing is owed or claimed, and no row is written"
+    },
+    {
+      "name": "the night names a store whose feed is behind",
+      "file": "schema_v42.sql",
+      "old": "         and not mog.unscanned_feed_stale(s.slug, p_at)\n",
+      "new": "",
+      "count": 1,
+      "row": "feed: older than that, nothing is owed or claimed, and no row is written"
+    },
+    {
+      "name": "the limit is 48 hours",
+      "file": "schema_v42.sql",
+      "old": "< p_at - interval '36 hours');",
+      "new": "< p_at - interval '48 hours');",
+      "count": 1,
+      "row": "feed: older than that, nothing is owed or claimed, and no row is written"
+    },
+    {
+      "name": "the alert names a store whose email is off",
+      "file": "schema_v42.sql",
+      "old": "       where mog.unscanned_open(p_at) and s.unscanned_on and not s.is_test\n         and exists (select 1 from mog.recipients r\n",
+      "new": "       where mog.unscanned_open(p_at) and not s.is_test\n         and exists (select 1 from mog.recipients r\n",
+      "count": 1,
+      "row": "alert: a store whose email is off is never named"
+    },
+    {
+      "name": "an email that gave up is never named",
+      "file": "schema_v42.sql",
+      "old": "         and (g.state = 'gave_up'\n              or (g.state is null",
+      "new": "         and (false\n              or (g.state is null",
+      "count": 1,
+      "row": "alert: three failed tries are named, with the count that failed"
+    },
+    {
+      "name": "runs that died are never named",
+      "file": "schema_v42.sql",
+      "old": "              or (g.state is null and g.tries >= 3 and (g.next_at is null or g.next_at <= p_at)))\n",
+      "new": "              )\n",
+      "count": 1,
+      "row": "alert: three runs that died are named once the last one's 15 minutes are up"
+    }
+  ]
+}

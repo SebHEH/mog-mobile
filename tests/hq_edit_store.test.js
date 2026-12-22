@@ -229,6 +229,17 @@ async function checks(HQS, Fk) {
   if (sb.stores.get('rpr').address !== '1 Rosslyn Way' || sb.stores.get('rpr').profile.location !== 'Roll Play Rosslyn BOH'
       || !/Delivery address: 1 Rosslyn Way/.test(a) || /Name: /.test(a) || !/"Update rpr"/.test(a)) fail('save', 'an address alone: ' + a.slice(0, 160));
 
+  // A store in use can't become a test store (schema v42, audit #106): the
+  // page shows why, keeps the form, and the store stays as it was.
+  sb.stores.get('rpr').counts.set('2026-12-09', new Map([['Sysco|ITEM-0001', { onHand: 1 }]]));
+  await P.click({ 'data-st-edit': 'rpr' });
+  P.ST.change({ id: 'es-test', checked: true });
+  await P.click({ 'data-st-edit-save': '1' });
+  if (sb.stores.get('rpr').isTest || sb.stores.get('rpr').profile.location !== 'Roll Play Rosslyn BOH' || P.S.view !== 'editstore'
+      || !/is in use .* can't become a test store/.test(P.els['st-es-status'].textContent)) {
+    fail('refuse', 'a store in use to test: ' + P.S.view + ' ' + P.els['st-es-status'].textContent);
+  }
+
   // The code alone: nothing for stores.json.
   await P.click({ 'data-st-edit': 'tnyt' });
   P.type('abbr', 'tnytb');

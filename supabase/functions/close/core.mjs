@@ -338,7 +338,8 @@ async function runBackupTest(db, mail) {
 
 // ---- The maintainer's alert (schema v31; audit #38) -----------------------
 // A store whose close is still due an hour after its midnight, or whose
-// recap gave up after 3 tries: mog.night_due names { step: 'alert' }, and
+// recap gave up after 3 tries, and on a Sunday an unscanned-invoices email
+// that gave up or waits on MarginEdge (schema v42): mog.night_due names { step: 'alert' }, and
 // this claims every such problem at once and sends one email to the backup
 // watch's address (mog.backup_watch.alert_to). Again once a day while a
 // problem lasts, an hour after a send that failed.
@@ -367,10 +368,14 @@ export function nightAlertEmail(claim, test) {
   const problems = (claim && Array.isArray(claim.problems)) ? claim.problems : [];
   const closes = problems.filter(p => p.kind === 'close');
   const recaps = problems.filter(p => p.kind === 'recap');
+  const sundays = problems.filter(p => p.kind === 'unscanned');   // schema v42
+  const feeds = problems.filter(p => p.kind === 'feed');
   const where = list => list.map(p => p.location || p.slug).join(', ');
   const parts = [];
   if (closes.length) parts.push('close not run at ' + where(closes));
   if (recaps.length) parts.push('recap not sent for ' + where(recaps));
+  if (sundays.length) parts.push('Sunday invoices email not sent for ' + where(sundays));
+  if (feeds.length) parts.push('MarginEdge invoices behind at ' + where(feeds));
   const subject = (test ? '[TEST] ' : '') + 'MOG night: ' + (parts.join('; ') || 'nothing wrong');
   const lines = [];
   if (test) lines.push('This is a test of the MOG night alert. Nothing is wrong because of this email.');
@@ -389,6 +394,27 @@ export function nightAlertEmail(claim, test) {
     if (t) lines.push('The last try, ' + nyTime(t.at) + ': ' + (t.error || 'no error kept') +
                       (t.failed != null ? ' (' + t.failed + ' failed, ' + (t.sent || 0) + ' sent).' : '.'));
     if (p.firstAlertAt) lines.push('First reported ' + nyTime(p.firstAlertAt) + '.');
+  }
+  for (const p of sundays) {
+    const t = p.lastTry;
+    lines.push(storeName(p) + ': the unscanned-invoices email of ' + dayLabel(p.cycle) + ' stopped after ' + (p.tries || 3) + ' tries; ' +
+               (Number(p.sent) > 0 ? p.sent + ' of its GMs got it, not all.' : 'none of its GMs got it.'));
+    lines.push(t ? 'The last try, ' + nyTime(t.at) + ': ' + (t.error || 'no error kept') + '.'
+                 : 'No try is logged: each run ended before it could say how it went.');
+  }
+  for (const p of feeds) {
+    lines.push(storeName(p) + ': its unscanned-invoices email of ' + dayLabel(p.cycle) + ' is waiting, because its newest MarginEdge invoice came in ' +
+               (p.newestAt ? nyTime(p.newestAt) : 'never') + ', over 36 hours ago.');
+  }
+  if (sundays.length) {
+    lines.push('To try an email 3 more times today (a GM who got it isn\'t sent it again), in the SQL Editor, ' + SQL_EDITOR_URL + ':');
+    for (const p of sundays) {
+      lines.push("update mog.unscanned_runs set state = null, tries = 0, next_at = null where slug = '" + p.slug +
+                 "' and sunday = '" + p.cycle + "';");
+    }
+  }
+  if (feeds.length) {
+    lines.push('What to do: check that the evening MarginEdge run still works. If the invoices arrive before midnight, the waiting emails go out by themselves; after that, this week\'s are skipped.');
   }
   if (closes.length) {
     lines.push('A stuck close is tried again every 15 minutes. Why it fails: the close function\'s logs, ' + CLOSE_LOGS_URL +
