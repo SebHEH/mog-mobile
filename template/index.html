@@ -3220,7 +3220,7 @@
       pinNetworkError:  { en: "Couldn't reach the server. Check your connection.", es: 'Sin conexión. Revisa tu internet.' },
       pinConfigError:   { en: 'App not configured. Contact your GM.', es: 'App no configurada. Contacta tu gerente.' },
       pinLockedError:   { en: 'Too many attempts. Try again in {minutes} minute(s).', es: 'Demasiados intentos. Espera {minutes} minuto(s).' },
-      pinServerHiccup:  { en: 'The server hiccupped. Tap Sign in again.', es: 'El servidor falló. Toca Iniciar sesión otra vez.' },
+      pinServerHiccup:  { en: 'The server hiccupped. Tap Sign in again.', es: 'El servidor falló. Toca Entrar otra vez.' },
       pinChanged:       { en: 'The store PIN was changed. Enter the new one.', es: 'El PIN de la tienda cambió. Escribe el nuevo.' },
       // Store Reports' sign-in (schema v38): its link expired, or the session it gave ended.
       srLinkExpired:    { en: 'This Store Reports link has expired. Enter the store PIN, or open it from Store Reports again.',
@@ -4226,7 +4226,8 @@
     // Master mode is excluded: it has its own sessionStorage restore path, the
     // code the hub kept. A code kept with no signal is still there under the
     // PIN screen (BOOT, audit #135), so the last sign-in wins over it too: a
-    // store PIN lets it go, and a manager PIN typed by hand replaces it.
+    // store PIN lets it go, and a manager PIN typed by hand replaces it (also
+    // when another PIN typed first had emptied it, handlePinSubmit).
     if (!state.isManagerMode) {
       localStorage.setItem('mog_location', state.location);
       localStorage.setItem('mog_loc_abbr', state.locAbbr);
@@ -4244,8 +4245,12 @@
       }
       catch (e) { /* non-fatal — reload just falls back to the PIN screen */ }
     } else {
-      try { if (sessionStorage.getItem('mog_master_pin')) sessionStorage.setItem('mog_master_pin', pin); }
-      catch (e) { /* non-fatal */ }
+      try {
+        if (sessionStorage.getItem('mog_master_pin') !== null) {
+          sessionStorage.setItem('mog_master_pin', pin);
+          sessionStorage.setItem('mog_master_active', '1');
+        }
+      } catch (e) { /* non-fatal */ }
     }
     refreshManagerBanner_();
     return data;
@@ -4635,10 +4640,25 @@
     const pin = $('pin-input').value.trim();
     const errEl = $('pin-error');
     const btn = $('pin-submit');
+    // Nothing typed under "Tap Sign in again": a reload tries again what this tab
+    // kept (the hub's manager PIN, or Store Reports' session; audit #135).
+    try {
+      if (!pin && errEl.textContent && (sessionStorage.getItem('mog_master_pin') || srSessionHere_())) location.reload();
+    } catch (e) { /* nothing kept */ }
     if (!pin || btn.disabled) return;   // Enter again while a try is out (audit #123)
     btn.disabled = true;
     errEl.textContent = '';
     $('pin-input').classList.remove('error');
+    // Any other PIN typed here lets the hub's go at once: until it's answered, a
+    // reload would open manager mode (audit #135). Emptied, not removed, so
+    // tryPin still keeps a manager PIN typed here.
+    try {
+      const kept = sessionStorage.getItem('mog_master_pin');
+      if (kept && kept !== pin) {
+        sessionStorage.setItem('mog_master_pin', '');
+        sessionStorage.removeItem('mog_master_active');
+      }
+    } catch (e) { /* non-fatal */ }
 
     // Step 1: authenticate first (no overlay yet). We don't know the store
     // name until the ping comes back, and a wrong PIN shouldn't flash a

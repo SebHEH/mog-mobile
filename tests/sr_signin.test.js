@@ -29,8 +29,9 @@
 //       (audit #128): the PIN screen says so, the phone keeps its drafts, and
 //       the new PIN signs in; a manager PIN from the hub is forgotten only when
 //       it's refused (audit #135): with no signal, a garbled answer or a lockout
-//       it stays kept, the PIN screen says which, a reload signs in with it, and
-//       a PIN typed there wins over it.
+//       it stays kept, the PIN screen says which, a reload signs in with it (so
+//       does Sign in with nothing typed, as the line asks), and a PIN typed there
+//       wins over it, answered or not.
 // Each part has planted-defect controls.
 //
 // Run bare: node tests/sr_signin.test.js. A passing run ends with "sr_signin: ALL PASS".
@@ -432,6 +433,8 @@ async function appProblems(srcOf) {
     if (!s3.has('mog_sr_session') || n.el('pin-error').textContent !== 'pinNetworkError' || n.note() !== null || n.direct().mode !== null) {
       bad('no signal at a reload keeps the session and says there is no signal', { kept: s3.has('mog_sr_session'), err: n.el('pin-error').textContent });
     }
+    await n.run('handlePinSubmit()');
+    if (n.calls.reloads !== 1) bad('Sign in with nothing typed tries the kept Store Reports session again (a reload)', n.calls.reloads);
 
     // ---- A code that doesn't sign in: the PIN screen with the line ----
     for (const [what, prep] of [
@@ -442,13 +445,15 @@ async function appProblems(srcOf) {
       ['no signal', (sbx, k) => { sbx.down = true; return mint(sbx, k); }]
     ]) {
       const fresh = makeStore(Fk);
-      const sx = new Map([['mog_pin_session', '4444'], ['mog_pin_session_slug', SLUG]]);
+      const sx = new Map([['mog_pin_session', '4444'], ['mog_pin_session_slug', SLUG], ['mog_master_pin', '9999']]);
       const p = makePhone(script, fresh.sb, { session: sx });
       const cx = prep(fresh.sb, fresh.key);
       await p.run('srSignIn_')(cx);
       fresh.sb.down = false;
       if (!noteOk(p.note()) || p.direct().mode !== null || p.direct().sr || p.calls.after) bad(what + ': the PIN screen with the line, nothing signed in', p.note());
       if (sx.has('mog_sr_session') || sx.get('mog_pin_session') !== '4444') bad(what + ': nothing the tab kept is touched, nothing new kept');
+      await p.run('handlePinSubmit()');
+      if (p.calls.reloads) bad(what + ': Sign in with nothing typed signs in with what the tab kept, under a line that asks for the PIN');
       if (p.calls.pins.length) bad(what + ': a PIN was sent');
       if (what === 'a code that isn\'t 64 hex' && p.calls.sb.length) bad('a code that isn\'t 64 hex is sent', p.calls.sb);
     }
@@ -558,22 +563,49 @@ async function appProblems(srcOf) {
           off(sbx);
           const r = await open(sbx, sess, lang);
           if (r.is() !== 'app, manager, kept: 9999 1 -') bad('#135 after ' + what + ' a reload signs the manager in, nothing typed', r.is());
+          await p.type('');
+          if (p.calls.reloads !== 1) bad('#135 ' + what + ': Sign in with nothing typed tries the kept PIN again (a reload)', p.calls.reloads);
+          // A store PIN typed there that gets the same answer: the reload after it asks for a PIN.
+          on(sbx);
+          const sess2 = new Map(KEPT), q = await open(sbx, sess2, lang);
+          await q.type(PIN);
+          const now = q.is() + ' | ' + q.el('pin-error').textContent;
+          off(sbx);
+          const later = await open(sbx, sess2, lang);
+          if (now !== 'PIN screen, store, kept: - - - | ' + line || later.is() !== 'PIN screen, store, kept: - - -' || later.calls.pins.length) {
+            bad('#135 a store PIN typed over the kept manager PIN with ' + what + ': a reload doesn\'t open manager mode', { now, later: later.is(), sent: later.calls.pins });
+          }
         }
       }
       // Refused: back to the hub, as before.
       let sbx = shop(), sess = new Map([['mog_master_pin', '5555'], ['mog_master_active', '1']]);
       let p = await open(sbx, sess);
       if (p.loc.href !== '../?master_failed=1' || p.is() !== 'hub, store, kept: - - -') bad('#135 a refused manager PIN is forgotten and the hub says so', p.is());
+      // A store's own PIN typed in the hub's manager box: a store sign-in, and the hub's manager mode is over.
+      sbx = shop(); sess = new Map([['mog_master_pin', PIN], ['mog_master_active', '1']]);
+      p = await open(sbx, sess);
+      if (p.is() !== 'app, store, kept: - - ' + PIN) bad('#135 a store PIN from the hub\'s manager box stays kept as the manager\'s', p.is());
       // Kept with no signal, then a PIN typed on that screen: the last sign-in is what a reload comes back as.
-      for (const [kept, typed, want] of [[MGR, PIN, 'app, store, kept: - - ' + PIN], ['5555', MGR, 'app, manager, kept: 9999 1 -']]) {
+      for (const [kept, slip, typed, want] of [[MGR, '', PIN, 'app, store, kept: - - ' + PIN], ['5555', '', MGR, 'app, manager, kept: 9999 1 -'],
+                                               [MGR, '7777', MGR, 'app, manager, kept: 9999 1 -']]) {
         sbx = shop(); sess = new Map([['mog_master_pin', kept], ['mog_master_active', '1']]);
         sbx.down = true;
         p = await open(sbx, sess);
+        if (slip) await p.type(slip);
         sbx.down = false;
         await p.type(typed);
         const now = p.is(), later = (await open(sbx, sess)).is();
-        if (now !== want || later !== want) bad('#135 ' + typed + ' typed over a kept ' + kept + ': that sign-in, after a reload too', { now, later });
+        if (now !== want || later !== want) bad('#135 ' + typed + ' typed over a kept ' + kept + (slip ? ' after ' + slip + ' got no answer' : '') + ': that sign-in, after a reload too', { now, later });
       }
+      // A store PIN's own try still out (a network that hangs) when the page is loaded again.
+      sbx = shop(); sess = new Map(KEPT);
+      sbx.down = true;
+      p = await open(sbx, sess);
+      sbx.down = false;
+      p.ctx.fetch = () => new Promise(() => {});
+      p.type(PIN);
+      p = await open(sbx, sess);
+      if (p.is() !== 'PIN screen, store, kept: - - -') bad('#135 a reload while a typed store PIN is still out opens manager mode', p.is());
       // The kept PIN's last try still out (a network that hangs) when a PIN typed meanwhile signs in.
       const hanging = () => {
         let n = 0;
@@ -589,13 +621,21 @@ async function appProblems(srcOf) {
         if (now.indexOf('app') !== 0 || p.is() !== now || p.run('state.pin') !== typed) bad('#135 the kept PIN\'s last try ends the sign-in typed meanwhile', { now, after: p.is() });
       }
       // The same with half a PIN in the box, then with a wrong one just answered.
-      for (const [typed, tap, want] of [['99', false, '99 | ' + T.msg.pinNetworkError.en], ['7777', true, ' | ' + T.msg.pinError.en]]) {
+      for (const [typed, tap, want] of [['99', false, '9999 1 - | 99 | ' + T.msg.pinNetworkError.en], ['7777', true, '- - - |  | ' + T.msg.pinError.en]]) {
         p = await hanging();
         if (tap) await p.type(typed); else p.el('pin-input').value = typed;
         giveUp(new TypeError('Failed to fetch'));
         await settle();
         const now = p.is() + ' | ' + p.el('pin-input').value + ' | ' + p.el('pin-error').textContent;
-        if (now !== 'PIN screen, store, kept: 9999 1 - | ' + want) bad('#135 what was typed or answered stays when the kept PIN\'s last try ends', now);
+        if (now !== 'PIN screen, store, kept: ' + want) bad('#135 what was typed or answered stays when the kept PIN\'s last try ends', now);
+      }
+      // "Wrong PIN", the box emptied and in focus: Enter once more is no way into manager mode.
+      await p.type('');
+      if (p.calls.reloads) bad('#135 Enter in the emptied box after a wrong PIN loads the page again', p.calls.reloads);
+      // The line names the button as it reads.
+      const label = /id="pin-submit"[^>]*>\s*<span class="lang-en">([^<]+)<\/span><span class="lang-es">([^<]+)<\/span>/.exec(html) || [];
+      if (T.msg.pinServerHiccup.en.indexOf('Tap ' + label[1] + ' again') < 0 || T.msg.pinServerHiccup.es.indexOf('Toca ' + label[2] + ' otra vez') < 0) {
+        bad('#135 the hiccup line asks for a button that isn\'t there', { label: label.slice(1), line: T.msg.pinServerHiccup });
       }
     }
     const w = makePhone(script, sb, {});
@@ -717,11 +757,29 @@ const APP_CONTROLS = [
   { name: 'a manager with no signal is told the code was wrong (#135)', find: "        if (err.message !== 'Invalid PIN') {\n          state.pin = '';", replace: "        if (false) {\n          state.pin = '';" },
   { name: 'the PIN screen doesn\'t say why (#135)', find: "          $('pin-error').textContent = said || pinErrorText_(err);\n", replace: '' },
   { name: 'the kept manager PIN signs in behind the PIN screen (#135)', find: "          state.pin = '';   // nothing signs in behind the PIN screen\n", replace: '' },
-  { name: 'a store PIN typed over a kept manager PIN reloads as the manager (#135)',
+  { name: 'a store PIN from the hub\'s manager box stays kept as the manager\'s (#135)',
     find: "        sessionStorage.removeItem('mog_master_pin');\n        sessionStorage.removeItem('mog_master_active');\n        sessionStorage.setItem('mog_pin_session', pin);",
     replace: "        sessionStorage.setItem('mog_pin_session', pin);" },
   { name: 'a manager PIN typed over a wrong kept one is lost at a reload (#135)',
-    find: "if (sessionStorage.getItem('mog_master_pin')) sessionStorage.setItem('mog_master_pin', pin);", replace: '' },
+    find: "          sessionStorage.setItem('mog_master_pin', pin);\n", replace: '' },
+  { name: 'a manager PIN typed after a slip got no answer is lost at a reload (#135)',
+    find: "        sessionStorage.setItem('mog_master_pin', '');\n", replace: "        sessionStorage.removeItem('mog_master_pin');\n" },
+  { name: 'the hub doesn\'t know that manager is back (#135)', find: "          sessionStorage.setItem('mog_master_active', '1');\n", replace: '' },
+  { name: 'a store PIN with no answer yet reloads as the manager (#135)',
+    find: 'if (kept && kept !== pin) {', replace: 'if (false) {' },
+  { name: 'the manager PIN is let go only once another PIN is answered (#135)',
+    find: "      const kept = sessionStorage.getItem('mog_master_pin');\n",
+    replace: "      await tryPin(pin).catch(() => {});\n      const kept = sessionStorage.getItem('mog_master_pin');\n" },
+  { name: 'the hub still says manager mode after another PIN (#135)',
+    find: "        sessionStorage.setItem('mog_master_pin', '');\n        sessionStorage.removeItem('mog_master_active');\n", replace: "        sessionStorage.setItem('mog_master_pin', '');\n" },
+  { name: 'Sign in with nothing typed does nothing over a kept manager PIN (#135)',
+    find: "(sessionStorage.getItem('mog_master_pin') || srSessionHere_())", replace: '(srSessionHere_())' },
+  { name: 'Sign in with nothing typed does nothing over a kept Store Reports session',
+    find: "(sessionStorage.getItem('mog_master_pin') || srSessionHere_())", replace: "(sessionStorage.getItem('mog_master_pin'))" },
+  { name: 'Enter after a wrong PIN loads the page again (#135)',
+    find: "(sessionStorage.getItem('mog_master_pin') || srSessionHere_())", replace: 'true' },
+  { name: 'nothing typed signs in under an expired link', find: '      if (!pin && errEl.textContent && (', replace: '      if (!pin && (' },
+  { name: 'the hiccup line in Spanish names another button', find: "Toca Entrar otra vez.' }", replace: "Toca Iniciar sesión otra vez.' }" },
   { name: 'the kept PIN\'s last try ends a sign-in typed meanwhile (#135)', find: "        if ($('pin-submit').disabled) return;\n", replace: '' },
   { name: 'the kept PIN\'s last try wipes half a PIN typed (#135)', find: "          $('pin-input').value = typed;\n", replace: '' },
   { name: 'the kept PIN\'s last try hides the answer a typed PIN got (#135)', find: 'said || pinErrorText_(err)', replace: 'pinErrorText_(err)' },
