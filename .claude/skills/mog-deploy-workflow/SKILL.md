@@ -62,6 +62,7 @@ For an app change (`build.py` regenerating every store folder), do the canary fi
 2. **Run the changed behaviour in a real browser on the live canary.** Clean, with CI green: fan out without a question, then report (Sebastian, 2026-12-22). A change to how a screen looks, or one that couldn't be run: ask him to open the canary first. "No errors in tooling output" is still not verification.
    A change that shows only after sign-in: `node .claude/skills/mog-deploy-workflow/scripts/live_signed_in.js` opens the live pages in Edge with every supabase.co call answered by `tests/fake_supabase.js`: no real PIN, no live data. Its scenario is audit #111's; swap in the change's own between SCENARIO and CHECK.
    A change to a Manage page: `scripts/live_manage.js`, the same on a computer screen, the page opened from the app's sidebar as a KM does. Its scenario is Shelf to Sheet's of 2026-12-22.
+   A change to the HQ page: `scripts/live_hq.js`, the same for HQ, right after the push (HQ has no canary). Its scenario is Edit store's and Change PIN's of 2026-12-22; a passing run ends `live_hq: OK`.
 3. **Fan out:** `python build.py` again with all store folders committed. Check it with `wait_live.py --marker "{store}/sw.js=CACHE_VERSION = 'vN'" --skip rprfo`: the canary's old file already has the marker, so without `--skip` the check refuses (2026-11-15).
 
 **Two maintainers (since 2026-10-29):**

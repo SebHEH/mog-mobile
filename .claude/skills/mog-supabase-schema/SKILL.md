@@ -204,6 +204,11 @@ file is run once, in order. Re-running any of them must stay harmless.
    file's text as it is in the repo, and reads the result itself. Without a connector that can write
    (Donny's is read-only), the maintainer pastes them in the SQL Editor instead (link each file in
    the final message, CLAUDE.md convention #9).
+   - **Before sending: the live body of every function the file replaces equals the repo's newest
+     one**, by `md5(replace(prosrc, chr(13), ''))` against the text between its `$$` in that file with
+     LF endings. A file pasted in the SQL Editor on Windows keeps CRLF, so a raw md5 differs with
+     nothing changed (4 of v44's 7, 2026-12-22). A real difference stops the send: someone changed it
+     live. After sending, the same hashes against the new file prove what ran.
    1. `supabase/schema_vN.sql`;
    2. `supabase/tests/smoke_vN.sql`: every row PASS. A FAIL stops here: report the rows, push nothing;
    3. `bash supabase/tests/check_api.sh <project_url> <publishable_key>`, both from
