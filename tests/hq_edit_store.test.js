@@ -3,7 +3,7 @@
 // page's real code against the fake Supabase (fake_supabase.js mirrors v40;
 // the SQL itself is pinned in Postgres by supabase/tests/smoke_v40.sql), with
 // the page's boxes as plain objects. Checks:
-//   - parity: every refusal the fake gives is one schema_v40.sql's
+//   - parity: every refusal the fake gives is one the newest schema file's
 //     mog.store_edit raises, word for word
 //   - the form starts as the store is: for every store its site comes back
 //     out of its name, the name shown is its name, nothing counts as changed
@@ -15,6 +15,9 @@
 //     row; the page says what changed and, when stores.json must follow,
 //     "Update <slug>" (and the hub for a live store); a refusal is shown in
 //     plain words and saves nothing; a warehouse-only sign-in can't edit
+//   - an old form sends only what it changed (audit #113); a save whose answer
+//     was lost says it may have saved, and the next one still says "Update
+//     <slug>" (#116); a BOH | FOH pair that ends or starts is on the card (#114)
 // Each has a planted-defect control.
 //
 // Run bare: node tests/hq_edit_store.test.js
@@ -28,7 +31,10 @@ const F = require('./fake_apps_script.js');
 const REPO = F.REPO;
 const SRC = fs.readFileSync(path.join(REPO, 'template/hq/stores.js'), 'utf8');
 const FAKE_SRC = fs.readFileSync(path.join(REPO, 'tests/fake_supabase.js'), 'utf8');
-const SQL = fs.readFileSync(path.join(REPO, 'supabase/schema_v40.sql'), 'utf8');
+// The newest schema file that defines mog.store_edit (v40, v42, v44...).
+const SQL = fs.readdirSync(path.join(REPO, 'supabase')).filter(f => /^schema_v\d+\.sql$/.test(f))
+  .sort((a, b) => b.replace(/\D/g, '') - a.replace(/\D/g, '')).map(f => fs.readFileSync(path.join(REPO, 'supabase', f), 'utf8'))
+  .find(t => t.indexOf('create or replace function mog.store_edit(') >= 0);
 const NOW = Date.parse('2026-12-10T15:00:00Z');
 const CONCEPTS = { 'roll-play': 'Roll Play', teasnyou: 'Teas’n You', an: 'ĂN', leid: 'Lei’d Poke' };
 const LEID_ADDRESS = '8032 Leesburg Pike Ste D, Vienna, VA 22182';
@@ -105,7 +111,12 @@ function page(HQS, sb, tok) {
   const plain = s => String(s || '').replace(/[’‘]/g, '\'');
   const hq = {
     S, $, esc, CHEV: '', plural: (n, w) => n + ' ' + w + (n === 1 ? '' : 's'),
-    rpc: async (fn, params) => JSON.parse(JSON.stringify(sb.handle(fn, JSON.parse(JSON.stringify(params))))),
+    // P.lose: the server takes the save, its answer never comes back.
+    rpc: async (fn, params) => {
+      const r = JSON.parse(JSON.stringify(sb.handle(fn, JSON.parse(JSON.stringify(params)))));
+      if (P.lose && fn === 'mog_hq_stores') { P.lose = false; throw new Error('The server did not answer.'); }
+      return r;
+    },
     storeBy: slug => S.data.stores.find(s => s.slug === slug),
     storeName: s => (s.location || s.slug) + (s.isTest && !/\(TEST\)\s*$/.test(s.location || '') ? ' (TEST)' : ''),
     shortName: s => { let n = String(s.location || s.slug); const cn = plain(conceptName(s.concept)); if (plain(n).toLowerCase().indexOf(cn.toLowerCase() + ' ') === 0) n = n.slice(cn.length + 1); return n; },
@@ -168,7 +179,8 @@ async function checks(HQS, Fk) {
   if (HQS.editMissing(Object.assign({}, f0, { site: ' T ' })) !== 'Type the site.' || HQS.editMissing(Object.assign({}, f0, { abbr: '  ' })) !== 'Type the store code.'
       || HQS.editMissing(f0) !== '') fail('form', 'the empty boxes');
   const row = HQS.editRow(Object.assign({}, f0, { site: '  Tysons   Corner ', abbr: ' leidtysb ', address: '  1 Main St ' }));
-  if (JSON.stringify(row) !== JSON.stringify({ slug: 'leidtyson', site: 'Tysons Corner', abbr: 'LEIDTYSB', address: '1 Main St', isTest: true })) fail('form', 'editRow: ' + JSON.stringify(row));
+  if (JSON.stringify(row) !== JSON.stringify({ slug: 'leidtyson', site: 'Tysons Corner', address: '1 Main St' })) fail('form', 'editRow: ' + JSON.stringify(row));
+  if (JSON.stringify(HQS.editRow(f0)) !== '{"slug":"leidtyson"}') fail('form', 'an untouched form sends ' + JSON.stringify(HQS.editRow(f0)));
   const ch = g => HQS.editChanges(Object.assign({}, f0, g)).join(',');
   if (ch({ site: 'Tysons' }) !== 'name' || ch({ abbr: 'LTB' }) !== 'code' || ch({ address: '' }) !== 'address' || ch({ isTest: false }) !== 'name,test') {
     fail('form', 'editChanges: ' + [ch({ site: 'Tysons' }), ch({ abbr: 'LTB' }), ch({ address: '' }), ch({ isTest: false })].join(' | '));
@@ -248,6 +260,40 @@ async function checks(HQS, Fk) {
   if (sb.stores.get('tnyt').profile.abbr !== 'TNYTB' || !/Store code: TNYTB/.test(c) || /Update tnyt/.test(c) || sb.stores.get('tnyt').catalog.abbr !== 'TNYTB') {
     fail('save', 'a code alone: ' + c.slice(0, 160));
   }
+
+  // An old form (audit #113): someone renamed the store, changed its code and
+  // took it back to test since this one opened; only the address goes.
+  await P.click({ 'data-st-edit': 'leidtyson' });
+  if (!edit({ slug: 'leidtyson', site: 'Vienna', abbr: 'LVB', isTest: true }).ok) fail('fake', 'the other save');
+  P.type('address', '9 Pike');
+  await P.click({ 'data-st-edit-save': '1' });
+  if (s.profile.location !== 'Lei\'d Poke Vienna BOH (TEST)' || s.profile.abbr !== 'LVB' || !s.isTest || s.address !== '9 Pike') {
+    fail('old form', JSON.stringify({ loc: s.profile.location, abbr: s.profile.abbr, test: s.isTest, addr: s.address }));
+  }
+
+  // A lost answer (audit #116): it says it may have saved, Save stays open
+  // (typed back too), and the next save still says "Update <slug>".
+  await P.click({ 'data-st-edit': 'tnytf' });
+  P.type('site', 'Tysons Galleria');
+  P.lose = true;
+  await P.click({ 'data-st-edit-save': '1' });
+  if (!/may have saved: press Save changes again/.test(P.els['st-es-status'].textContent) || P.els['es-save'].disabled) fail('lost', 'the status: ' + P.els['st-es-status'].textContent);
+  P.type('site', 'Tysons');
+  if (P.els['es-save'].disabled) fail('lost', 'typed back, Save is closed though the new name may be saved');
+  P.type('site', 'Tysons Galleria');
+  await P.click({ 'data-st-edit-save': '1' });
+  const l = P.stores();
+  if (!/"Update tnytf"/.test(l) || l.indexOf('Name: Teas\'n You Tysons FOH → Teas\'n You Tysons Galleria FOH') < 0) fail('lost', 'the page after: ' + l.slice(0, 160));
+
+  // A pair that starts, then ends (audit #114): the card says so, and a save
+  // that leaves the pair alone doesn't.
+  const save = async (id, v) => { await P.click({ 'data-st-edit': 'tnytf' }); P.type(id, v); await P.click({ 'data-st-edit-save': '1' }); return P.stores(); };
+  let q = await save('site', 'Tysons');
+  if (q.indexOf('Now paired with Teas\'n You Tysons BOH: the app has a BOH | FOH switch') < 0 || /No longer paired/.test(q)) fail('pair', 'a pair made: ' + q.slice(0, 300));
+  q = await save('address', '2 Main St');
+  if (/paired with/i.test(q)) fail('pair', 'a pair left alone: ' + q.slice(0, 300));
+  q = await save('site', 'Vienna');
+  if (q.indexOf('No longer paired with Teas\'n You Tysons BOH: no BOH | FOH switch, and each PIN opens its own side only.') < 0 || /Now paired/.test(q)) fail('pair', 'a pair ended: ' + q.slice(0, 300));
   return fails;
 }
 
@@ -257,7 +303,16 @@ const PLANTS = [
   { name: 'the save drops the test tick', where: 'page', bites: 'save',
     old: "address: String(f.address || '').trim(), isTest: !!f.isTest };", neu: "address: String(f.address || '').trim(), isTest: true };" },
   { name: 'the test tick isn\'t a change', where: 'page', bites: 'form',
-    old: "    if (r.isTest !== !!w.isTest) out.push('test');", neu: '' },
+    old: "    if ('isTest' in r) out.push('test');", neu: '' },
+  { name: 'the save sends the whole form', where: 'page', bites: 'old form',
+    old: "if (v[k] !== f.was[k] || (f.sent && k in f.sent)) r[k] = v[k];", neu: 'r[k] = v[k];' },
+  { name: 'a lost answer isn\'t remembered', where: 'page', bites: 'lost',
+    old: "        if (K.lost) f.sent = Object.assign({}, f.sent, row);\n", neu: '' },
+  { name: 'the card doesn\'t say a pair ended', where: 'page', bites: 'pair', old: "(e.pairWas ? '", neu: "(false ? '" },
+  { name: 'the card doesn\'t say a pair started', where: 'page', bites: 'pair', old: '      if (e.pair) rows.push(', neu: '      if (false) rows.push(' },
+  { name: 'the fake names the pair every time', where: 'fake', bites: 'pair', old: 'pair !== pairWas ? { pairWas, pair } : {}', neu: '{ pairWas, pair }' },
+  { name: 'the fake refuses a site left out', where: 'fake', bites: 'old form',
+    old: "(sent('site') ? str('site') : bare)", neu: "str('site')" },
   { name: 'Save opens with nothing changed', where: 'page', bites: 'page',
     old: 'const can = !editMissing(f) && editChanges(f).length > 0 && !K.busy;', neu: 'const can = !editMissing(f) && !K.busy;' },
   { name: 'no Edit button on the rows', where: 'page', bites: 'page',
@@ -290,7 +345,7 @@ const PLANTS = [
     console.log('FAIL  ' + label);
     for (const k of keys) for (const m of fails[k].slice(0, 4)) console.log('      [' + k + '] ' + m);
   };
-  report('Edit store: parity with schema_v40.sql, the form, Save changes, a save and what the page says, refusals',
+  report('Edit store: parity with mog.store_edit, the form, Save changes, a save and what the page says, refusals',
          await checks(loadModule(SRC), loadFake(FAKE_SRC)));
   for (const p of PLANTS) {
     const text = p.where === 'page' ? SRC : FAKE_SRC;

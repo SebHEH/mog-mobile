@@ -102,12 +102,18 @@
   function formFrom(st) {
     return { slug: st.slug, concept: st.concept, side: st.side, site: siteOf(st), abbr: st.abbr || '',
              address: st.address || '', isTest: !!st.isTest,
-             was: { location: st.location || '', abbr: st.abbr || '', address: st.address || '', isTest: !!st.isTest } };
+             was: { location: st.location || '', site: siteOf(st), abbr: st.abbr || '', address: String(st.address || '').trim(), isTest: !!st.isTest } };
   }
-  // What the save sends (mog_hq_stores 'edit').
+  // What the save sends (mog_hq_stores 'edit'): only what this form changed.
+  // A key left out keeps what the store has now, so an old form never puts
+  // back someone's newer change (audit #113, schema v44). f.sent: a try whose
+  // answer was lost, so what it sent may be saved: those keys go again (#116).
   function editRow(f) {
-    return { slug: f.slug, site: site(f.site), abbr: String(f.abbr || '').trim().toUpperCase(),
-             address: String(f.address || '').trim(), isTest: !!f.isTest };
+    const v = { site: site(f.site), abbr: String(f.abbr || '').trim().toUpperCase(),
+                address: String(f.address || '').trim(), isTest: !!f.isTest };
+    const r = { slug: f.slug };
+    for (const k of Object.keys(v)) if (v[k] !== f.was[k] || (f.sent && k in f.sent)) r[k] = v[k];
+    return r;
   }
   // What stops Save changes: an empty box.
   function editMissing(f) {
@@ -117,11 +123,11 @@
   }
   // What the save would change, in mog.store_edit's words: name, code, address, test.
   function editChanges(f) {
-    const r = editRow(f), w = f.was || {}, out = [];
-    if (locationOf(f) !== w.location) out.push('name');
-    if (r.abbr !== w.abbr) out.push('code');
-    if (r.address !== String(w.address || '').trim()) out.push('address');
-    if (r.isTest !== !!w.isTest) out.push('test');
+    const r = editRow(f), out = [];
+    if ('site' in r || locationOf(f) !== f.was.location) out.push('name');
+    if ('abbr' in r) out.push('code');
+    if ('address' in r) out.push('address');
+    if ('isTest' in r) out.push('test');
     return out;
   }
 
@@ -265,6 +271,7 @@
       if (has('test')) rows.push(e.isTest ? 'Now a test store: off the hub; LTOs and libraries leave it out'
                                           : 'Now a live store: LTOs and libraries include it');
       if (has('name') || has('code')) rows.push('Phones and Manage show it from their next refresh');
+      if (e.pair) rows.push('Now paired with ' + e.pair + ': the app has a BOH | FOH switch, and each side\'s PIN opens both');
       const web = e.web
         ? '<div class="next"><div class="nrow"><b>1</b><span class="t"><b>Put it on the web.</b> Tell Claude <b>"Update ' + esc(e.slug) +
           '"</b>. ' + (e.isTest ? 'Its page changes' : 'Its page and the hub change') + ' in about 2 minutes' +
@@ -274,7 +281,9 @@
         '<div class="okhead"><span class="okdot"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5l10 -10"/></svg></span>' +
         '<h2 id="st-ed-h">' + esc(e.location) + (e.changed.length ? ' is saved' : ': nothing to change') + '</h2>' +
         '<button type="button" class="linkbtn" data-st-edited-close="1" style="margin-left:auto">Close</button></div>' +
-        (rows.length ? '<ul class="clist">' + rows.map(li).join('') + '</ul>' : '') + web + '</section>';
+        (rows.length ? '<ul class="clist">' + rows.map(li).join('') + '</ul>' : '') +
+        (e.pairWas ? '<div class="warnbox">No longer paired with ' + esc(e.pairWas) + ': no BOH | FOH switch, and each PIN opens its own side only. ' +
+          'Give both the same site and the same Test tick to pair them.</div>' : '') + web + '</section>';
     }
     function deletedCard() {
       const d = K.deleted;
@@ -444,14 +453,21 @@
     }
 
     // ---- Saves ----
+    // No answer isn't "not saved": what to do, so the "Tell Claude" card isn't
+    // lost with it (audit #116).
+    const LOST = {
+      edit: () => ' It may have saved: press Save changes again to be sure.',
+      create: slug => ' The store may have been made: reload the page first. If it\'s listed, tell Claude "Publish ' + slug + '".',
+      retire: slug => ' The store may be gone: reload the page first. If it is, tell Claude "Remove ' + slug + '".'
+    };
     async function send(action, row, key) {
-      K.busy = true;
+      K.busy = true; K.lost = false;
       try {
         const r = await hq.rpc('mog_hq_stores', { p_token: hq.S.token, p_action: action, p_row: row });
         if (!r.ok && r.error === 'SESSION_EXPIRED') { hq.signedOut('Your sign-in ran out. Sign in again.'); return null; }
         if (!r.ok) { say(key, String(r.error || 'Not saved.').replace(/^REJECTED: /, '').replace(/^./, c => c.toUpperCase()) + '.', true); return null; }
         return r.data;
-      } catch (err) { say(key, err.message, true); return null; }
+      } catch (err) { K.lost = true; say(key, err.message + (LOST[action] ? LOST[action](row.slug) : ''), true); return null; }
       finally { K.busy = false; }
     }
     async function saveNew() {
@@ -484,12 +500,19 @@
       if (!f || editMissing(f) || !editChanges(f).length || K.busy) return;
       const btn = $('es-save'); if (btn) btn.disabled = true;
       say('es', 'Saving…', false);
-      const d = await send('edit', editRow(f), 'es');
+      const row = editRow(f), d = await send('edit', row, 'es');
       if (!d) {
+        if (K.lost) f.sent = Object.assign({}, f.sent, row);
         let m = K.msg.es;
         // Before schema v40, the server knows no edit action (v26's or v39's refusal).
         if (m && /HQ can create a store,/.test(m.text)) m = { text: 'Edit store needs schema v40 in Supabase. Until it runs, a store can\'t be edited here.', bad: true };
         editDerived(); if (m) say('es', m.text, m.bad); return;
+      }
+      // After a lost answer the server may say "nothing to change": the card
+      // tells what changed since the form opened.
+      if (f.sent) {
+        d.changed = editChanges(Object.assign(formFrom(Object.assign({}, d, { concept: f.concept, side: f.side })), { was: f.was }));
+        d.was = f.was.location; d.web = d.changed.some(k => k !== 'code');
       }
       K.edited = d; K.edit = null; K.created = null; K.msg = {}; K.pinFor = null;
       hq.S.view = 'stores';
