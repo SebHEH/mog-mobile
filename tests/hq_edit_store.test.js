@@ -307,7 +307,7 @@ const PLANTS = [
   { name: 'the save sends the whole form', where: 'page', bites: 'old form',
     old: "if (v[k] !== f.was[k] || (f.sent && k in f.sent)) r[k] = v[k];", neu: 'r[k] = v[k];' },
   { name: 'a lost answer isn\'t remembered', where: 'page', bites: 'lost',
-    old: "        if (K.lost) f.sent = Object.assign({}, f.sent, row);\n", neu: '' },
+    old: '        if (K.lost) f.sent = Object.assign({}, f.sent, row);', neu: '' },
   { name: 'the card doesn\'t say a pair ended', where: 'page', bites: 'pair', old: "(e.pairWas ? '", neu: "(false ? '" },
   { name: 'the card doesn\'t say a pair started', where: 'page', bites: 'pair', old: '      if (e.pair) rows.push(', neu: '      if (false) rows.push(' },
   { name: 'the fake names the pair every time', where: 'fake', bites: 'pair', old: 'pair !== pairWas ? { pairWas, pair } : {}', neu: '{ pairWas, pair }' },

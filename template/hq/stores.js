@@ -205,7 +205,7 @@
         '<div class="grid2"><label class="field">New store PIN<input id="st-pin1" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label>' +
         '<label class="field">New store PIN again<input id="st-pin2" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label></div>' +
         '<p class="help" style="margin:0">The manager PIN isn\'t changed here: it\'s one code for every store, set on this page\'s Manager PIN card.</p>' +
-        '<div class="warnbox">Saving signs out every phone and computer at this store. KMs sign in again with the new PIN.</div>' +
+        '<div class="warnbox">Saving signs out every phone and computer at this store, and at its other side (BOH or FOH) if it has one. KMs sign in again with the new PIN.</div>' +
         status('pin', m.text, m.bad) +
         '<div class="actions" style="justify-content:flex-end"><button type="button" class="btn" data-st-pin-cancel="1">Cancel</button>' +
         '<button type="button" class="btn primary" data-st-pin-save="1"' + (K.busy ? ' disabled' : '') + '>Save PIN</button></div></div>';
