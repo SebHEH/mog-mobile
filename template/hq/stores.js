@@ -453,6 +453,8 @@
     // lost with it (audit #116).
     const LOST = {
       edit: () => ' It may have saved: press Save changes again to be sure.',
+      pin: () => ' The PIN may have changed: save it again to be sure.',
+      managerPin: () => ' The PIN may have changed: save it again to be sure.',
       create: slug => ' The store may have been made: reload the page first. If it\'s listed, tell Claude "Publish ' + slug + '".',
       retire: slug => ' The store may be gone: reload the page first. If it is, tell Claude "Remove ' + slug + '".'
     };
@@ -463,7 +465,7 @@
         if (!r.ok && r.error === 'SESSION_EXPIRED') { K.msg[key] = null; hq.signedOut('Your sign-in ran out. Sign in again.'); return null; }
         if (!r.ok) { say(key, String(r.error || 'Not saved.').replace(/^REJECTED: /, '').replace(/^./, c => c.toUpperCase()) + '.', true); return null; }
         return r.data;
-      } catch (err) { K.lost = true; say(key, err.message + (LOST[action] ? LOST[action](row.slug) : ''), true); return null; }
+      } catch (err) { K.lost = true; say(key, err.message.replace(/\.?$/, '.') + (LOST[action] ? LOST[action](row.slug) : ''), true); return null; }
       finally { K.busy = false; }
     }
     async function saveNew() {

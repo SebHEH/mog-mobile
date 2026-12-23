@@ -44,6 +44,8 @@ async function itemSave(src, countAnswer) {
     storeBy: () => null, shortName: s => s.slug, save: async () => true,
     rpc: async (fn) => {
       calls.push(fn);
+      if (countAnswer.lost && fn === 'mog_wh_count') throw new Error('Failed to fetch');
+      if (countAnswer.lost && fn === 'mog_wh_data') return { ok: true, data: data(5) };
       if (fn === 'mog_wh_save') return { ok: true, data: Object.assign({ done: { id: 7, name: 'Shrimp' } }, data(2)) };
       if (fn === 'mog_wh_count') return (countAnswer.ok || countAnswer.again) ? { ok: true, data: Object.assign({ done: {} }, data(5)) } : { ok: false, error: countAnswer.error };
       return { ok: false, error: 'x' };
@@ -86,7 +88,28 @@ async function whPage(src, rpc) {
   wh.take(data);
   const box = (attrs, value) => ({ disabled: false, value: value || '', getAttribute: a => (a in attrs ? attrs[a] : null) });
   const fire = (type, t) => { t.closest = s => (s === 'button' ? t : /v-wh-/.test(s) ? {} : null); return Promise.all((handlers[type] || []).map(f => f({ target: t }))); };
-  return { els, view, wh, box, fire };
+  return { els, view, wh, box, fire, data };
+}
+// #80: the answer to Receive, or to Ship, is lost. The page stays on that
+// order, done or still to do, so a second press can't take the next one.
+async function orderLost(src, ship, landed) {
+  const p = await whPage(src, async (fn, q, data) => {
+    if (fn === 'mog_wh_data') return { ok: true, data };
+    if (landed) (ship ? data.orders : data.pos).find(x => x.id === (q.p_ship || q.p_receipt).id).status = ship ? 'shipped' : 'received';
+    throw new Error('Failed to fetch');
+  });
+  for (const id of [2, 4]) {
+    const o = { id, number: 'NO-' + id, version: 1, note: '', createdAt: '2026-12-0' + id + 'T12:00:00Z', sentAt: '2026-12-0' + id + 'T12:00:00Z', createdBy: 'x', sentBy: 'x',
+      supplier: 'Berg', location: 'Berliner', locationId: 1, slug: 'rpr', store: 'RPR', status: ship ? 'sent' : 'ordered',
+      lines: [{ ord: 1, productId: 7, product: 'Shrimp', name: 'Shrimp', pack: '10 LB', cases: 1, cost: 10 }] };
+    (ship ? p.data.orders : p.data.pos).push(o);
+  }
+  p.view.v = ship ? 'wh-orders' : 'wh-incoming';
+  p.wh.render(p.view.v);
+  await p.fire('click', p.box(ship ? { 'data-whosel': '2' } : { 'data-whsel': 'po:2' }));
+  await p.fire('click', p.box({ 'data-wh': ship ? 'ord-ship' : 'po-receive' })); await tick();
+  const body = p.els[ship ? 'who-body' : 'whn-body'].innerHTML, panel = body.slice(body.indexOf('<h2>'), body.indexOf('<table>'));
+  return [/NO-2 |NO-2</.test(panel), /data-wh="(po-receive|ord-ship)"/.test(body)].join();
 }
 async function takenLate(src) {
   const go = {};
@@ -123,7 +146,7 @@ async function transferLost(src) {
 }
 
 // ---- #75 ----
-async function pinSave(src, loadFails) {
+async function pinSave(src, loadFails, lost) {
   const ctx = { console, Date, Intl, setImmediate }; ctx.globalThis = ctx; vm.createContext(ctx);
   vm.runInContext(src, ctx);
   const els = {};
@@ -135,7 +158,7 @@ async function pinSave(src, loadFails) {
     storeBy: slug => hq.S.data.stores.find(s => s.slug === slug), go: v => { hq.S.view = v; },
     S: { token: 't', view: 'stores', data: { managerPin: { everyStore: true, setAt: '2026-01-01', setBy: 'x' },
          stores: [{ slug: 'rpr', concept: 'roll-play', isTest: false, tables: { items: [] } }] } },
-    rpc: async () => ({ ok: true, data: { signedOut: 3, stores: 11 } }),
+    rpc: async () => { if (lost) throw new Error('Failed to fetch'); return { ok: true, data: { signedOut: 3, stores: 11 } }; },
     load: async () => { if (loadFails) throw new Error('Supabase answered 503'); },
     signedOut: () => {}
   };
@@ -182,6 +205,8 @@ async function suite(src) {
     if (refused.again.indexOf('mog_wh_count') < 0) bad('#74 the refused count is kept to save again', refused.again);
     const landed = await itemSave(src[WH], { ok: true });
     if (!/good/.test(landed.status.className) || !/its count/.test(landed.status.textContent)) bad('#74 a count that lands says both saved', [landed.status.className, landed.status.textContent]);
+    const noAnswer = (await itemSave(src[WH], { lost: true })).status.textContent;
+    if (noAnswer !== 'The item saved. Its count: Failed to fetch. It may have saved: check the list before you send it again.') bad('#80 a count with no answer', noAnswer);
   } catch (e) { bad('#74 threw: ' + (e.stack || e)); }
   try {
     const p = await pinSave(src[STS], true);
@@ -190,6 +215,8 @@ async function suite(src) {
     if (!/New PIN saved/.test(msg.text || '') || !/couldn't reload/.test(msg.text || '') || msg.bad !== true) bad('#75 the PIN save keeps its saved text, with what to do', msg);
     const ok = await pinSave(src[STS], false);
     if (ok.unhandled || /couldn't reload/.test(((ok.K.msg || {}).list || {}).text || '')) bad('#75 a good reload says nothing extra', ok.K.msg);
+    const gone = ((await pinSave(src[STS], false, true)).K.msg.pin || {}).text;
+    if (gone !== 'Failed to fetch. The PIN may have changed: save it again to be sure.') bad('#80 a PIN with no answer', gone);
   } catch (e) { bad('#75 stores threw: ' + (e.stack || e)); }
   try {
     const s1 = await hqSave(src[IDX], true);
@@ -210,6 +237,10 @@ async function suite(src) {
     if (!/<b>P8<\/b>/.test(h.body) || /<b>P7<\/b>/.test(h.body)) bad('#78 Stock history shows another filter\'s answer', h.body.slice(-200));
     const l = await transferLost(src[WH]);
     if (l.calls.join('>') !== 'mog_wh_transfer_send>mog_wh_data' || l.status.textContent !== 'Failed to fetch. It may have saved: check the list before you send it again.') bad('#80 a transfer with no answer', [l.calls, l.status.textContent]);
+    for (const ship of [false, true]) {
+      const done = await orderLost(src[WH], ship, true), not = await orderLost(src[WH], ship, false);
+      if (done !== 'true,false' || not !== 'true,true') bad('#80 ' + (ship ? 'Ship' : 'Receive') + ' with no answer: that order stays on screen', [done, not]);
+    }
   } catch (e) { bad('#78, #80 threw: ' + (e.stack || e)); }
   return fails;
 }
@@ -224,6 +255,10 @@ const CONTROLS = [
   { name: '#78 a month\'s answer filed under the one picked since', file: WH, find: '        if (t.month !== key) return;', replace: '' },
   { name: '#78 a filter\'s answer filed under the one picked since', file: WH, find: '      if (late()) return false;', replace: '' },
   { name: '#80 no answer read as not saved', file: WH, find: 'It may have saved: ', replace: 'Not saved: ' },
+  { name: '#80 no answer to Receive: the next order takes its place', file: WH, find: "      if (x) W.inc.filter = x.status === 'ordered' || x.status === 'in_transit' ? 'open' : x.status;\n", replace: '' },
+  { name: '#80 no answer to Ship: the next order takes its place', file: WH, find: '      if (o) W.ord.filter = o.status;\n', replace: '' },
+  { name: '#80 a count with no answer reads as not saved', file: WH, find: "(lost ? '. Its count: ' : saved.length", replace: '(saved.length' },
+  { name: '#80 a PIN with no answer says nothing', file: STS, find: "      pin: () => ' The PIN may have changed: save it again to be sure.',\n", replace: '' },
   { name: '#80 HQ\'s save() with no answer reads as not saved', file: IDX, find: 'It may have saved: ', replace: 'Not saved: ' }
 ];
 

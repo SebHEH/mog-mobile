@@ -161,17 +161,21 @@ function checkInProblems(template, bad) {
 
 // ---- 3. Exit manager ----
 async function exitProblems(template, bad) {
-  for (const answer of [false, true]) {
+  // leaves: what the page says to unsaved work (a Manage edit, recipients).
+  for (const [answer, leaves] of [[false, true], [true, true], [true, false]]) {
     const asked = [], exits = [];
+    let page = 0;
     const c = Object.assign(base(template, answer ? 'es' : 'en'), {
-      showConfirm: async o => { asked.push(o); return answer; }, exitManagerMode: () => exits.push(1) });
+      showConfirm: async o => { asked.push(o); return answer; }, exitManagerMode: () => exits.push(1),
+      leaveManage_: go => { page++; go(); }, leaveAppScreen_: async () => leaves });
     run(template, c, ['onManagerExitClick_']);
-    await c.onManagerExitClick_();
+    await c.onManagerExitClick_(); await new Promise(r => setImmediate(r));
     const o = asked[0] || {};
     const want = answer ? ['¿Salir del modo gerente?', 'Vuelves a la lista de tiendas. Al abrir una tienda de nuevo te pide un PIN.', 'Salir de gerente', 'Quedarme']
                         : ['Exit manager mode?', 'You go back to the store list. Opening a store again asks for a PIN.', 'Exit manager', 'Stay'];
     if (JSON.stringify([o.title, o.msg, o.confirmLabel, o.cancelLabel]) !== JSON.stringify(want)) bad('exit: the question reads ' + JSON.stringify(o));
-    if (exits.length !== (answer ? 1 : 0)) bad('exit: ' + (answer ? 'Exit manager did not leave' : 'Stay left manager mode anyway'));
+    if (exits.length !== (answer && leaves ? 1 : 0)) bad('exit: ' + (!answer ? 'Stay left manager mode anyway' : leaves ? 'Exit manager did not leave' : 'it left over unsaved recipients'));
+    if (page !== (answer ? 1 : 0)) bad('exit: a Manage page\'s unsaved edits are not asked about');
   }
   if (template.indexOf("mgrExitBtn.addEventListener('click', onManagerExitClick_)") < 0 || /addEventListener\('click', exitManagerMode\)/.test(template))
     bad('exit: the button leaves without asking');
@@ -320,7 +324,9 @@ const CONTROLS = [
   { name: 'the newest counts as the oldest', find: '.filter(Boolean).sort()[0];', replace: '.filter(Boolean).sort().reverse()[0];' },
   { name: 'two vendors read as one', find: 'const oneVendor = vendors.every(v => v === vendors[0]);', replace: 'const oneVendor = true;' },
   { name: 'Show does not open the list', find: '    if (list) list.hidden = !state.hsCheckInOpen;\n', replace: '' },
-  { name: 'Exit leaves without the answer', find: '    if (ok) exitManagerMode();', replace: '    exitManagerMode();' },
+  { name: 'Exit leaves without the answer', find: '    if (ok) leaveManage_(async () => {', replace: '    leaveManage_(async () => {' },
+  { name: 'Exit drops a Manage page\'s unsaved edits', find: '    if (ok) leaveManage_(async () => { if (await leaveAppScreen_()) exitManagerMode(); });', replace: '    if (ok && await leaveAppScreen_()) exitManagerMode();' },
+  { name: 'Exit drops recipients not saved', find: '{ if (await leaveAppScreen_()) exitManagerMode(); }', replace: '{ exitManagerMode(); }' },
   { name: 'the Exit button leaves at once', find: "mgrExitBtn.addEventListener('click', onManagerExitClick_)", replace: "mgrExitBtn.addEventListener('click', exitManagerMode)" },
   { name: 'a skipped name shows no button', find: "'\">' + (liveName_()\n                ? escapeHtml(liveName_())", replace: "'\">' + (liveName_() !== null\n                ? escapeHtml(liveName_())" },
   { name: 'no Pick your name button', find: "'<button type=\"button\" class=\"name-pick-btn\" id=\"settings-pick-name\">' + escapeHtml(t('pickYourName')) + '</button>')", replace: "'')" },

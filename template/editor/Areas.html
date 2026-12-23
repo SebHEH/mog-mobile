@@ -465,6 +465,7 @@
     }
 
     function startAreas_() {
+      S.busy = false;   // a save the PIN card stopped never answers
       mgeMountWebChrome_();
       document.documentElement.classList.add('mge-web');
       setBreadcrumb_(

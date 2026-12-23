@@ -43,6 +43,7 @@ const AREAS = 'template/editor/Areas.html';
 const SHELF = 'template/editor/ShelfToSheet.html';
 const OVERVIEW = 'template/editor/Overview.html';
 const ITEMS = 'template/editor/Items.html';
+const VENDORS = 'template/editor/Vendors.html';
 const HOST = 'template/editor/host.js';
 const APP = 'template/index.html';
 const BUILD = 'build.py';
@@ -335,6 +336,15 @@ function problems(srcOf) {
     if (vm.runInContext('S.view', I) !== 'setup') fail('wiring', 'Items took a view it doesn\'t have');
     if (!/filterFromLink\(location\.search\)/.test(items)) fail('wiring', 'Items never reads the link');
 
+    // Opened again from its own question, a page starts from its whole address
+    // (#142); and Save works after the PIN card stopped a save (#139).
+    if (!/frame\.contentWindow\.location\.replace\(frame\.src\);/.test(app)) fail('wiring', 'a Manage page opened again starts from /editor/');
+    for (const [file, fn] of [[ITEMS, 'startItems_'], [VENDORS, 'startVendors_'], [AREAS, 'startAreas_'], [SHELF, 'startShelf_']]) {
+      if (slices(srcOf(file), [fn]).indexOf('S.busy = false;') < 0) fail('wiring', file + ': Save stays off after the PIN card');
+      if (file === VENDORS && slices(srcOf(file), [fn]).indexOf('if (S.panel) renderPanelKeep();') < 0) fail('wiring', file + ': the open vendor\'s Save stays drawn off after the PIN card');
+      if (file === VENDORS && !/#vd-panel \{ position: fixed; inset: 0; align-self: stretch;/.test(srcOf(file))) fail('wiring', file + ': Save below a narrow window');
+    }
+
     const ov = srcOf(OVERVIEW);
     if (/ovPage\('healthcheck'\)/.test(ov)) fail('wiring', 'the Overview still links the Health check page');
     if (!/CatalogEdit\.healthRows\(OV\.health, setupShowing\)/.test(ov)) fail('wiring', 'the Overview does not build its rows with healthRows');
@@ -411,6 +421,14 @@ const CONTROLS = [
     find: '      if (MANAGE_PAGES_[want]) return openManage_(want, link[1]);', replace: '      if (MANAGE_PAGES_[want]) return openManage_(want);' },
   { name: 'host.js drops the link\'s filter', scenario: 'wiring', file: HOST,
     find: "      SHELL.open(want === 'editor' ? 'overview' : want, linkQuery(params));", replace: "      SHELL.open(want === 'editor' ? 'overview' : want);" },
+  { name: 'a Manage page opened again starts from /editor/ (#142)', scenario: 'wiring', file: APP,
+    find: 'frame.contentWindow.location.replace(frame.src);', replace: 'frame.contentWindow.location.replace(src);' },
+  { name: 'Save stays off after the PIN card (#139)', scenario: 'wiring', file: VENDORS,
+    find: '      S.busy = false;   // a save the PIN card stopped never answers\n', replace: '' },
+  { name: 'the open vendor is not redrawn after the PIN card (#139)', scenario: 'wiring', file: VENDORS,
+    find: '      if (S.panel) renderPanelKeep();   // its Save was drawn off\n', replace: '' },
+  { name: 'the vendor panel outgrows a narrow window (#143)', scenario: 'wiring', file: VENDORS,
+    find: 'inset: 0; align-self: stretch; z-index: 40;', replace: 'inset: 0; z-index: 40;' },
   { name: 'Items takes any view', scenario: 'wiring', file: ITEMS,
     find: '      if (view && VIEWS.indexOf(view) >= 0) S.view = view;', replace: '      if (view) S.view = view;' }
 ];

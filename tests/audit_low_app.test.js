@@ -151,6 +151,17 @@ async function guardCase(template, unsaved, recipients) {
   if (calls.go) { calls.go(); await tick(); }
   return [busy, before, calls.reloads, calls.asked].join();
 }
+// Today tapped over recipients not saved: it asks, and a yes drops them for
+// good, so the browser doesn't ask about them later on.
+async function tabCase(template, yes) {
+  const went = [];
+  const ctx = { isSwitchingTab: false, state: { currentView: 'recipients', recipientsDirty: true, countContext: null },
+    countsAreDirty_: () => false, showConfirm: async () => yes, t: k => k, switchTab: tab => { went.push(tab); } };
+  vm.createContext(ctx);
+  vm.runInContext(slices(template, ['requestSwitchTab', 'leaveAppScreen_']), ctx);
+  await ctx.requestSwitchTab('today');
+  return [went.join(), ctx.state.recipientsDirty].join();
+}
 // The browser's own question: does this file's beforeunload ask?
 function unloadCase(html, unsaved) {
   const line = /window\.addEventListener\('beforeunload', .*\);/.exec(html);
@@ -341,6 +352,8 @@ async function suite(src) {
     if (open !== 'true,0,1,0') bad('#73 an unsaved Manage edit: busy, and the pill reloads only after the page\'s question', open);
     if (clean !== 'false,1,1,0') bad('#73 nothing unsaved: not busy, and the pill reloads', clean);
     if (rec !== 'true,0,0,1') bad('#73 recipients not saved: the pill asks', rec);
+    const drop = await tabCase(template, true), stay = await tabCase(template, false);
+    if (drop !== 'today,false' || stay !== ',true') bad('#73 Today over recipients not saved: it asks, and a yes drops them', [drop, stay]);
     if (!unloadCase(src[ES], true) || unloadCase(src[ES], false)) bad('#73 the browser asks while a Manage edit is unsaved, and only then');
     if (!unloadCase(template, true) || unloadCase(template, false)) bad('#73 the browser asks while recipients are not saved, and only then');
   } catch (e) { bad('#73 threw: ' + e.message); }
@@ -408,6 +421,7 @@ const CONTROLS = [
   { name: '#73 the worker isn\'t told of an unsaved Manage edit', file: T, find: ' || !!manageGuard_();', replace: ';' },
   { name: '#73 the update pill reloads over it', file: T, find: 'leaveManage_(async function () { if (await leaveAppScreen_()) location.reload(); });', replace: 'location.reload();' },
   { name: '#73 the pill reloads over recipients not saved', file: T, find: 'if (await leaveAppScreen_()) location.reload();', replace: 'location.reload();' },
+  { name: '#73 Today drops recipients not saved without a word', file: T, find: '      if (await leaveAppScreen_()) switchTab(tab);', replace: '      switchTab(tab);' },
   { name: '#73 F5 drops an unsaved Manage edit', file: ES, find: 'if (MGE_LEAVE_GUARD) e.preventDefault();', replace: '' },
   { name: '#73 F5 drops recipients not saved', file: T, find: 'if (state.recipientsDirty) e.preventDefault();', replace: '' },
   { name: '#73 the browser asks with nothing unsaved', file: ES, find: 'if (MGE_LEAVE_GUARD) e.preventDefault();', replace: 'e.preventDefault();' },

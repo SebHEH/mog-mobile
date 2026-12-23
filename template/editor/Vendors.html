@@ -110,9 +110,10 @@
     .pn-btn.primary { border: 0; background: var(--web-accent, #2d8c6b); color: var(--web-accent-text, #fff); font-weight: 700; }
     .pn-btn:disabled { opacity: 0.5; cursor: default; }
 
-    /* A narrow window: the panel covers the list. */
+    /* A narrow window: the panel covers the list. align-self, or the panel
+       is as tall as its fields and Save sits below the window (audit #143). */
     @media (max-width: 899px) {
-      #vd-panel { position: fixed; inset: 0; z-index: 40; height: auto; flex-basis: auto; border-left: 0; }
+      #vd-panel { position: fixed; inset: 0; align-self: stretch; z-index: 40; height: auto; flex-basis: auto; border-left: 0; }
       #vd-main { padding: 6px 12px 24px; }
       .pn-grid { grid-template-columns: minmax(0, 1fr); }
       .pn-field.wide { grid-column: auto; }
@@ -602,6 +603,8 @@
     }
 
     function startVendors_() {
+      S.busy = false;   // a save the PIN card stopped never answers
+      if (S.panel) renderPanelKeep();   // its Save was drawn off
       mgeMountWebChrome_();
       document.documentElement.classList.add('mge-web');
       setBreadcrumb_(

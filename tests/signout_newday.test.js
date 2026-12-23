@@ -109,10 +109,10 @@ async function problems(template) {
   // keeps the unsent counts.
   ctx = app(template, null);
   seed(ctx);
-  ctx.window.location = { href: '' };
+  ctx.window.location = { href: 'https://x.test/mog-mobile/rpr/' }; ctx.URL = URL;
   ctx.exitManagerMode();
   if (ctx.localStorage.getItem('mog_edit_token') || ctx.localStorage.getItem('mog_edit_lang')) bad('Exit manager kept the Manage session (#120)');
-  if (ctx.sessionStorage.getItem('mog_master_pin') || ctx.window.location.href !== '../?force_picker=1' || !ctx.localStorage.getItem('mog_abc123_save_queue'))
+  if (ctx.sessionStorage.getItem('mog_master_pin') || ctx.window.location.href !== 'https://x.test/mog-mobile/?force_picker=1' || !ctx.localStorage.getItem('mog_abc123_save_queue'))
     bad('Exit manager kept the manager PIN, did not go to the store list, or dropped the unsent counts');
 
   // Cancel: nothing signed out.

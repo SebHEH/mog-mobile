@@ -3451,7 +3451,7 @@
       confirmLabel: t('mgrExit'),
       cancelLabel:  t('mgrExitStay')
     });
-    if (ok) exitManagerMode();
+    if (ok) leaveManage_(async () => { if (await leaveAppScreen_()) exitManagerMode(); });
   }
 
   function exitManagerMode() {
@@ -3476,7 +3476,7 @@
       localStorage.removeItem('mog_edit_lang');
     }
     catch (e) { /* non-fatal */ }
-    window.location.href = '../?force_picker=1';
+    window.location.href = new URL('../?force_picker=1', window.location.href).href;   // whole, as in goSide_
   }
 
   // Bounce back to the hub picker. Wired to the 'Switch' link on both the
@@ -3708,7 +3708,9 @@
       const page = managePageFor_(String(window.location.hash || '').replace('#', ''));
       const keep = (MANAGE_PAGES_[page] || page === 'history' || page === 'settings') ? '#' + page : '';
       document.querySelectorAll('.side-switch').forEach(s => s.classList.add('going'));   // the pill slides while it opens
-      window.location.href = '../' + encodeURIComponent(slug) + '/' + keep;
+      // The whole address: after a Manage page's own "Save your changes?" the click
+      // is the frame's, and "../" would start from /<slug>/editor/ (audit #142).
+      window.location.href = new URL('../' + encodeURIComponent(slug) + '/' + keep, window.location.href).href;
     });
   }
   function liveName_() {
@@ -9070,7 +9072,7 @@
     const extra = manageQuery_(query);
     const src = 'editor/' + MANAGE_PAGES_[page] + '?embed=1' + extra;
     if (state.managePage !== page || extra) {
-      if (frame.getAttribute('src') === src && frame.contentWindow) frame.contentWindow.location.replace(src);
+      if (frame.getAttribute('src') === src && frame.contentWindow) frame.contentWindow.location.replace(frame.src);   // whole, as in goSide_
       else frame.setAttribute('src', src);
     }
     state.managePage = page;
@@ -9773,7 +9775,7 @@
     const dirtyMidCount = (v === 'count') && ctx && Object.keys(ctx.dirty || {}).length > 0;
 
     if (!dirtyMidCount) {
-      switchTab(tab);
+      if (await leaveAppScreen_()) switchTab(tab);   // recipients not saved ask first
       return;
     }
 

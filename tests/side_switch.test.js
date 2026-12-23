@@ -142,11 +142,13 @@ async function appProblems(template) {
   // The switch opens the other side on the same Manage page, Order history or
   // Settings; anything else in the address stays behind. The name and the
   // side used last go along.
+  // A whole address: from a Manage page's own question, "../" would start in its folder (#142).
+  const HERE = 'https://x.test/mog-mobile/';
   const go = hash => {
     const ls = new Map([['mog_name_rpr', 'Ana']]);
     const ctx = {
-      String, encodeURIComponent,
-      window: { MOG_SUPABASE: { slug: 'rpr' }, location: { hash, href: '' } },
+      String, encodeURIComponent, URL,
+      window: { MOG_SUPABASE: { slug: 'rpr' }, location: { hash, href: HERE + 'rpr/' + hash } },
       document: { querySelectorAll: () => [] },   // the pill's slide (gate ui_pass)
       localStorage: { getItem: k => (ls.has(k) ? ls.get(k) : null), setItem: (k, v) => ls.set(k, String(v)) },
       state: { currentView: 'manage', isManagerMode: false },
@@ -164,13 +166,13 @@ async function appProblems(template) {
     return new Promise(r => setImmediate(() => r({ href: ctx.window.location.href, ls })));
   };
   let g = await go('#items');
-  if (g.href !== '../rprfo/#items') bad('from Items, the switch opens ' + g.href + ', not ../rprfo/#items');
+  if (g.href !== HERE + 'rprfo/#items') bad('from Items, the switch opens ' + g.href + ', not ' + HERE + 'rprfo/#items');
   if (g.ls.get('mog_name_rprfo') !== 'Ana' || g.ls.get('mog_last_side') !== 'FOH' || g.ls.get('mog_hub_last_slug') !== 'rprfo')
     bad('the name or the side used last did not go along: ' + JSON.stringify(Array.from(g.ls)));
-  if ((g = await go('#history')).href !== '../rprfo/#history') bad('from Order history, the switch opens ' + g.href);
-  if ((g = await go('#healthcheck')).href !== '../rprfo/#overview') bad('the old Health check address opens ' + g.href);
-  if ((g = await go('#sr=' + 'a'.repeat(64))).href !== '../rprfo/') bad('a Store Reports code went along: ' + g.href);
-  if ((g = await go('')).href !== '../rprfo/') bad('from Today, the switch opens ' + g.href);
+  if ((g = await go('#history')).href !== HERE + 'rprfo/#history') bad('from Order history, the switch opens ' + g.href);
+  if ((g = await go('#healthcheck')).href !== HERE + 'rprfo/#overview') bad('the old Health check address opens ' + g.href);
+  if ((g = await go('#sr=' + 'a'.repeat(64))).href !== HERE + 'rprfo/') bad('a Store Reports code went along: ' + g.href);
+  if ((g = await go('')).href !== HERE + 'rprfo/') bad('from Today, the switch opens ' + g.href);
   return out;
 }
 
@@ -287,8 +289,11 @@ const CONTROLS = [
     find: "      return (!slug || slug === storeSlug_() || (!!sib && sib === storeSlug_())) ? pin : '';",
     replace: "      return pin;" },
   { name: 'the switch always opens Today', where: 'app',
-    find: "      window.location.href = '../' + encodeURIComponent(slug) + '/' + keep;",
-    replace: "      window.location.href = '../' + encodeURIComponent(slug) + '/';" },
+    find: "new URL('../' + encodeURIComponent(slug) + '/' + keep, window.location.href).href;",
+    replace: "new URL('../' + encodeURIComponent(slug) + '/', window.location.href).href;" },
+  { name: 'the switch starts from the Manage page\'s folder (#142)', where: 'app',
+    find: "new URL('../' + encodeURIComponent(slug) + '/' + keep, window.location.href).href;",
+    replace: "'../' + encodeURIComponent(slug) + '/' + keep;" },
   { name: 'the switch carries anything in the address', where: 'app',
     find: "      const keep = (MANAGE_PAGES_[page] || page === 'history' || page === 'settings') ? '#' + page : '';",
     replace: "      const keep = window.location.hash || '';" },

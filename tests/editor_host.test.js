@@ -356,8 +356,8 @@ async function runSuite(srcOf) {
   // ---- What went wrong, in the person's language (audit #70) ----
   try {
     for (const es of [false, true]) {
-      const own = makeServer(), raw = [];
-      const t = makeTab(own, 'zzedit', srcOf, { storage: [['mog_edit_lang', es ? 'es' : 'en']], globals: { console: Object.assign({}, console, { error: (...a) => raw.push(a.map(x => (x && x.message) || String(x)).join(' ')) }) } });
+      const own = makeServer(), raw = [], said = [];
+      const t = makeTab(own, 'zzedit', srcOf, { storage: [['mog_edit_lang', es ? 'es' : 'en']], globals: { mgeConfirm_: o => { said.push(es ? o.msg.es : o.msg.en); if (o.onConfirm) o.onConfirm(); }, console: Object.assign({}, console, { error: (...a) => raw.push(a.map(x => (x && x.message) || String(x)).join(' ')) }) } });
       const tok = (await t.run('editorAuth', '4321')).token;
       const says = async (fn, ...a) => { raw.length = 0; try { await t.tool(tok, fn, ...a); return 'saved'; } catch (e) { return e.message; } };
       const check = (what, got, want, logged) => {
@@ -369,6 +369,17 @@ async function runSuite(srcOf) {
       own.handle = (fn, b) => (/editor_(apply|undo)$/.test(fn) ? { ok: false, error: 'REJECTED: new row for relation "items" violates check constraint' } : handle(fn, b));
       const refused = es ? 'No se pudo completar. Revisa lo que escribiste, o recarga la página e inténtalo de nuevo.' : 'That didn’t go through. Check what you typed, or reload the page and try again.';
       check('a refused save', await says('commitUpsertItem', edit), refused, /violates check constraint/);
+      // A vendor gone since the page was opened: named on a save, and why an Undo can't go.
+      own.handle = handle;
+      await t.tool(tok, 'commitUpsertItem', Object.assign({}, edit, { par: 3 }));
+      own.handle = (fn, b) => (/editor_(apply|undo)$/.test(fn) ? { ok: false, error: 'REJECTED: Vendor "Amazon" is not listed' } : handle(fn, b));
+      check('a vendor gone since', await says('commitUpsertItem', edit),
+            es ? 'El proveedor "Amazon" ya no está en esta tienda. Elige otro, o recarga la página.' : 'The vendor "Amazon" isn’t at this store any more. Choose another one, or reload the page.', /is not listed/);
+      raw.length = said.length = 0;
+      t.ctx.__MOG_EDITOR_HOST__.overview.undo(t.H().changes[0].id); await new Promise(r => setTimeout(r, 20));
+      check('an Undo that needs it', said.pop(),
+            es ? 'Todavía no se puede deshacer: un proveedor o un área que necesita se quitó o cambió de nombre después. Deshaz ese cambio primero.'
+               : 'This can’t be undone yet: a vendor or storage area it needs was removed or renamed after it. Undo that change first.', /is not listed/);
       own.handle = handle;
       own.httpFor.mog_editor_apply = 503;
       check('HTTP 503', await says('commitUpsertItem', Object.assign({}, edit, { par: 2 })),
@@ -688,6 +699,10 @@ const CONTROLS = [
     find: "if (!was && !now && op.t === 'items' && ", replace: "if (false && op.t === 'items' && " },
   { name: 'the server\'s own words reach the person (#70)', scenario: 'words',
     find: '      throw refused(r);\n    }\n  }\n', replace: '      throw new Error(r.error);\n    }\n  }\n' },
+  { name: 'a vendor gone since isn\'t named (#70)', scenario: 'words',
+    find: '    if (gone) return new Error(', replace: '    if (false) return new Error(' },
+  { name: 'an Undo that can\'t go says to check what was typed (#70)', scenario: 'words',
+    find: '    refused(r);   // the server\'s own words, to the console\n', replace: '    { const e = refused(r); say(e.message, e.message); return; }\n' },
   { name: 'the browser\'s own words reach the person (#70)', scenario: 'words',
     find: "if (!e || (e.name !== 'AbortError' && e.name !== 'TypeError')) throw e;", replace: "if (!e || e.name !== 'AbortError') throw e;" },
   { name: 'a draft saved again after a second conflict overwrites theirs (#105)', scenario: 'expired',

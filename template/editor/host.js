@@ -163,6 +163,9 @@
   function refused(r) {
     if (r.error === 'SESSION_EXPIRED') return new Error('SESSION_EXPIRED');
     console.error('Supabase refused: ' + r.error);
+    const gone = /Vendor "(.+)" is not listed/.exec(r.error);
+    if (gone) return new Error(tr('The vendor "' + gone[1] + '" isn’t at this store any more. Choose another one, or reload the page.',
+                                  'El proveedor "' + gone[1] + '" ya no está en esta tienda. Elige otro, o recarga la página.'));
     return new Error(tr('That didn’t go through. Check what you typed, or reload the page and try again.',
                         'No se pudo completar. Revisa lo que escribiste, o recarga la página e inténtalo de nuevo.'));
   }
@@ -820,8 +823,9 @@
     }
     if (r.error === 'ALREADY_UNDONE') { window.location.reload(); return; }
     if (r.error === 'SESSION_EXPIRED' && typeof window.mgeReshowGate_ === 'function') { window.mgeReshowGate_(); return; }
-    const e = refused(r);
-    say(e.message, e.message);
+    refused(r);   // the server's own words, to the console
+    say('This can’t be undone yet: a vendor or storage area it needs was removed or renamed after it. Undo that change first.',
+        'Todavía no se puede deshacer: un proveedor o un área que necesita se quitó o cambió de nombre después. Deshaz ese cambio primero.');
   }
 
   // What the Overview page (Overview.html, spec U4) reads and does: the same

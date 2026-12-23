@@ -299,8 +299,18 @@
     }
     async function refresh() {
       const r = await fetchData();
-      if (r.ok) take(r.data);
+      if (r.ok) { take(r.data); stayOn(); }
       return r.ok;
+    }
+    // The order on screen may have moved on (its answer was lost, or someone
+    // else did it): its list follows, or the page would show the next order,
+    // filled in, and a second press would receive or ship that one (audit #80).
+    function stayOn() {
+      const m = /^(po|tr):(\d+)$/.exec(W.inc.sel || '');
+      const x = m && (m[1] === 'po' ? D().pos : D().transfers).find(y => y.id === Number(m[2]));
+      if (x) W.inc.filter = x.status === 'ordered' || x.status === 'in_transit' ? 'open' : x.status;
+      const o = orders().find(y => y.id === W.ord.sel);
+      if (o) W.ord.filter = o.status;
     }
     function take(data) { W.data = data; W.hist.moves = null; W.taken.data = null; }
     // One write: the whole warehouse comes back. A refusal says why; a
@@ -308,7 +318,7 @@
     // drops its draft so the next save starts from it).
     async function write(fn, params, statusId, okText) {
       if (W.busy) return null;
-      W.busy = true; W.conflict = false;
+      W.busy = true; W.conflict = false; W.lost = false;
       say(statusId, '', 'Saving…');
       document.querySelectorAll('[id^="v-wh-"] button').forEach(b => { if (!b.disabled) { b.disabled = true; b.setAttribute('data-whbusy', '1'); } });
       try {
@@ -329,6 +339,7 @@
         return r.data.done;
       } catch (e) {
         // No answer isn't "not saved": show what is before it's sent again (audit #80).
+        W.lost = true;
         const fresh = await refresh();
         say(statusId, 'bad', e.message.replace(/\.?$/, '. ') + 'It may have saved: ' + (fresh ? 'check the list before you send it again.' : 'reload the page and check before you send it again.'));
         return null;
@@ -1421,7 +1432,7 @@
         if (fields) {
           const done = await write('mog_wh_save', { p_kind: 'product', p_row: itemRow(f) }, 'whit-status', x => 'Saved ' + x.name + '.');
           if (!done) {
-            if (saved.length) say('whit-status', 'bad', 'The stores saved, the item didn\'t: ' + ($('whit-status').textContent || '').replace(/^Not saved: /, ''));
+            if (saved.length) say('whit-status', 'bad', (W.lost ? 'The stores saved. The item: ' : 'The stores saved, the item didn\'t: ') + ($('whit-status').textContent || '').replace(/^Not saved: /, ''));
             if (W.conflict) W.items.draft = null;
             return rerender();
           }
@@ -1436,7 +1447,7 @@
           // typed counts on the item as it's saved now, to save again (a count
           // that landed now equals its stock, so only the rest go again).
           if (countRefused) {
-            const why = ($('whit-status').textContent || '').replace(/^Not saved: /, '');
+            const why = ($('whit-status').textContent || '').replace(/^Not saved: /, ''), lost = W.lost;
             const now = prodBy(done.id);
             const keep = now ? itemDraft(now) : f;
             if (now) {
@@ -1447,8 +1458,8 @@
             }
             W.items.sel = done.id; W.items.draft = keep;
             rerender();
-            say('whit-status', 'bad', (saved.length ? 'Saved ' + saved.join(', ') + ' and the item, but its count didn\'t: '
-                                                   : 'The item saved, its count didn\'t: ') + why);
+            say('whit-status', 'bad', (saved.length ? 'Saved ' + saved.join(', ') + ' and the item' : 'The item saved') +
+              (lost ? '. Its count: ' : saved.length ? ', but its count didn\'t: ' : ', its count didn\'t: ') + why);
             return;
           }
           if (counts.length) saved.push(counts.length === 1 ? 'its count (in Stock history with its reason)' : 'its counts (in Stock history with their reasons)');
@@ -1508,8 +1519,7 @@
         }
         if (a === 'po-cancel') {
           if (!window.confirm('Cancel ' + po.number + ' from ' + po.supplier + '? Nothing has come in on it, and it moves to Cancelled.')) return;
-          await write('mog_wh_po_cancel', { p_id: po.id, p_version: po.version }, 'whn-status', x => 'Cancelled ' + x.number + '.');
-          setSel(null);
+          if (await write('mog_wh_po_cancel', { p_id: po.id, p_version: po.version }, 'whn-status', x => 'Cancelled ' + x.number + '.')) setSel(null);
           return rerender();
         }
         const done = await write('mog_wh_po_receive', { p_receipt: receivePayload(po, W.inc.rcv) }, 'whn-status',
