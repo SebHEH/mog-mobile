@@ -8,7 +8,7 @@ Resumable audit manifest (per `codebase-audit-method`). Each area records the co
 
 ## Area manifest (since 2026-12-02)
 
-Redrawn for the Supabase-only system (the Sheets retired 2026-11-20). Each audit's findings are in its own `docs/MOG_Audit_<date>.md`; the current one is [MOG_Audit_2026_12_22.md](MOG_Audit_2026_12_22.md) (#105 to #126; the next code item is #127), after [MOG_Audit_2026_12_02.md](MOG_Audit_2026_12_02.md). To see what changed in an area since its sweep: `git diff --stat <last_swept>..HEAD -- <files>`.
+Redrawn for the Supabase-only system (the Sheets retired 2026-11-20). Each audit's findings are in its own `docs/MOG_Audit_<date>.md`; the current one is [MOG_Audit_2026_12_22.md](MOG_Audit_2026_12_22.md) (#105 to #143; the next code item is #144), after [MOG_Audit_2026_12_02.md](MOG_Audit_2026_12_02.md). To see what changed in an area since its sweep: `git diff --stat <last_swept>..HEAD -- <files>`.
 
 | # | Area | Files | last_swept | Verdict |
 |---|---|---|---|---|
