@@ -11,8 +11,8 @@
 //   - #136: an order shipped or received by the time HQ reads everything again
 //     after a store's save stays on screen, as in #80.
 //   - #141: Start a library, its save's answer lost: the library is drawn once
-//     HQ reads it back, whoever started it; the card says "not saved yet" only
-//     while HQ knows it.
+//     HQ reads it back, whoever started it; the page calls it empty or not saved
+//     yet only while HQ knows it, after Discard too.
 // Each has a planted-defect control.
 //
 // Run bare: node tests/hq_save_outcomes.test.js. A passing run ends with "hq_save_outcomes: ALL PASS".
@@ -202,16 +202,17 @@ async function hqSave(html, loadFails, lost) {
 }
 
 // ---- #141 ----
-// Save as the library, pressed on the card. `back`: what HQ's own reading after
-// it finds there (a number of items), or null when that's lost too.
+// Save as the library, pressed on the card, then Discard. `back`: what HQ's own
+// reading after the save finds there (a number of items), or null when that's
+// lost too. says(): which of the page's words for it are on screen.
 async function seedSave(html, lost, back) {
   const els = {}, key = 'roll-play|BOH';
   const c = {
-    console, S: { busy: false, token: 't', lib: key, data: { stores: [], libraries: [] },
+    console, S: { busy: false, token: 't', lib: key, unsure: {}, data: { stores: [], libraries: [] },
       seed: { key, from: 'Founders BOH', note: '', items: [1, 2, 3].map(n => ({ name: 'Item ' + n, pack: '', vendor: 'Berg', backups: [] })) } },
     $: id => (els[id] = els[id] || { className: '', textContent: '', innerHTML: '', disabled: false, hidden: false }),
     esc: String, plural: (n, w) => n + ' ' + w + (n === 1 ? '' : 's'), CHEV: '', SEARCH: '', SIDES: ['BOH', 'FOH'], CE: { cleanLibrary: x => x },
-    conceptKeys: () => ['roll-play'], conceptName: () => 'Roll Play', markHtml: () => '', renderStart: () => { c.$('lib-body').innerHTML = 'START'; },
+    conceptKeys: () => ['roll-play'], conceptName: () => 'Roll Play', markHtml: () => '',
     renderLibList: () => { c.$('lib-list').innerHTML = 'LIST'; }, renderPanel() {}, resetLibView() {}, keepToken() {}, showSignin() {},
     rpc: async () => { if (lost) throw new Error('Failed to fetch'); return { ok: true, data: { changes: [], libraries: [{ concept: 'roll-play', side: 'BOH' }], by: 'HQ' } }; },
     load: async () => {
@@ -222,16 +223,19 @@ async function seedSave(html, lost, back) {
     }
   };
   vm.createContext(c);
-  const at = html.indexOf("if (t.id === 'seed-save'"), end = html.indexOf('\n      }', at) + 8;
-  if (at < 0 || end < 8) throw new Error('the card\'s button not found');
-  vm.runInContext(slices(html, ['libraryOf', 'libName', 'libStatus', 'renderLibraries', 'renderSeed', 'saveLibrary', 'save']) +
+  const at = html.indexOf("if (t.id === 'seed-discard'"), end = html.indexOf('\n      }', html.indexOf("if (t.id === 'seed-save'", at)) + 8;
+  if (at < 0 || end < 8) throw new Error('the card\'s buttons not found');
+  vm.runInContext(slices(html, ['libraryOf', 'libUnsure', 'libName', 'libStatus', 'renderLibraries', 'renderStart', 'renderSeed', 'saveLibrary', 'save']) +
     "\nconst libKey = (concept, side) => concept + '|' + side;\nasync function press(t) { " + html.slice(at, end) + ' }', c, { filename: IDX });
-  c.renderLibraries();
-  const first = els['lib-body'].innerHTML;
+  const says = () => ['not saved yet', 'Nothing saved yet', 'BOH · empty', 'library is empty', 'reload the page to see it'].filter(w => (els['lib-bar'].innerHTML + els['lib-body'].innerHTML).indexOf(w) >= 0).join(', ');
+  const r = {};
+  c.renderLibraries(); r.first = says();
   await c.press({ id: 'seed-save' });
-  const body = els['lib-body'].innerHTML;
-  return { first: /not saved yet/.test(first), shows: /seed-save/.test(body) ? 'card' : body === 'START' ? 'empty' : 'list',
-    unsaved: /not saved yet/.test(body) || /Nothing saved yet/.test(els['lib-bar'].innerHTML), said: els['lib-status'].textContent };
+  r.shows = /seed-save/.test(els['lib-body'].innerHTML) ? 'card' : /start-h/.test(els['lib-body'].innerHTML) ? 'start' : 'list';
+  r.said = els['lib-status'].textContent; r.after = says();
+  await c.press({ id: 'seed-discard' }); r.discard = says();
+  c.S.data = { stores: [], libraries: [] }; c.renderLibraries(); r.known = says();   // read again: nothing there
+  return r;
 }
 
 async function suite(src) {
@@ -286,14 +290,15 @@ async function suite(src) {
     }
   } catch (e) { bad('#78, #80 threw: ' + (e.stack || e)); }
   try {
-    for (const [what, lost, back, shows, unsaved, said] of [
-      ['saved', false, 3, 'list', false, /^Saved the Roll Play BOH library\.$/],
-      ['its answer lost, saved', true, 3, 'list', false, /^Failed to fetch\. It may have saved: check/],
-      ['its answer lost, not saved', true, 0, 'card', true, /^Failed to fetch\. It may have saved: check/],
-      ['both answers lost', true, null, 'card', false, /^Failed to fetch\. It may have saved: reload the page/],
-      ['saved, the reading after it lost', false, null, 'card', false, /^Saved the Roll Play BOH library\. HQ couldn't reload/]]) {
+    const NO = 'not saved yet, Nothing saved yet, BOH · empty', EMPTY = 'Nothing saved yet, BOH · empty, library is empty', ASK = 'reload the page to see it';
+    for (const [what, lost, back, shows, after, discard, said] of [
+      ['saved', false, 3, 'list', '', '', /^Saved the Roll Play BOH library\.$/],
+      ['its answer lost, saved', true, 3, 'list', '', '', /^Failed to fetch\. It may have saved: check/],
+      ['its answer lost, not saved', true, 0, 'card', NO, EMPTY, /^Failed to fetch\. It may have saved: check/],
+      ['both answers lost', true, null, 'card', ASK, ASK, /^Failed to fetch\. It may have saved: reload the page/],
+      ['saved, the reading after it lost', false, null, 'card', ASK, ASK, /^Saved the Roll Play BOH library\. HQ couldn't reload/]]) {
       const r = await seedSave(src[IDX], lost, back);
-      if (!r.first || r.shows !== shows || r.unsaved !== unsaved || !said.test(r.said)) bad('#141 Start a library, ' + what, r);
+      if (r.first !== NO || r.shows !== shows || r.after !== after || r.discard !== discard || r.known !== EMPTY || !said.test(r.said)) bad('#141 Start a library, ' + what, r);
     }
   } catch (e) { bad('#141 threw: ' + (e.stack || e)); }
   return fails;
@@ -316,10 +321,13 @@ const CONTROLS = [
   { name: '#80 a PIN with no answer says nothing', file: STS, find: "      pin: () => ' The PIN may have changed: save it again to be sure.',\n", replace: '' },
   { name: '#80 HQ\'s save() with no answer reads as not saved', file: IDX, find: 'It may have saved: ', replace: 'Not saved: ' },
   { name: '#141 the card stays over a library that\'s there', file: IDX, find: '      if (S.seed && S.seed.key === S.lib && lib.items.length) S.seed = null;\n', replace: '' },
-  { name: '#141 the card forgets that HQ couldn\'t read the library again', file: IDX, find: 'sd.unsure = had; ', replace: '' },
-  { name: '#141 a library saved but not read again is called empty', file: IDX, find: 'if (done !== null && S.data === had)', replace: 'if (done === false && S.data === had)' },
-  { name: '#141 the card always says not saved yet', file: IDX, find: "(sd.unsure === S.data ? '' : ', not saved yet')", replace: "', not saved yet'" },
-  { name: '#141 the bar always says nothing saved yet', file: IDX, find: "S.seed && S.seed.key === S.lib && S.seed.unsure === S.data ? '' : 'Nothing saved yet.'", replace: "'Nothing saved yet.'" }
+  { name: '#141 a save forgets that HQ couldn\'t read the library again', file: IDX, find: 'if (S.data === had) for (const l of libraries || [])', replace: 'if (false) for (const l of libraries || [])' },
+  { name: '#141 that outlives HQ\'s next reading', file: IDX, find: 'return S.unsure[key] === S.data;', replace: 'return key in S.unsure;' },
+  { name: '#141 a library saved but not read again loses its card', file: IDX, find: 'if (libUnsure(sd.key)) { if (S.lib === sd.key) renderLibraries(); }\n        else if (done)', replace: 'if (done)' },
+  { name: '#141 the card always says not saved yet', file: IDX, find: "(libUnsure(sd.key) ? '' : ', not saved yet')", replace: "', not saved yet'" },
+  { name: '#141 the bar always says nothing saved yet', file: IDX, find: "!lib.items.length && libUnsure(S.lib) ? 'HQ couldn\\'t reload it after the last save: reload the page to see it.' : lib.version", replace: 'lib.version' },
+  { name: '#141 the side always says empty', file: IDX, find: "libUnsure(k) ? '' : ' · empty'", replace: "' · empty'" },
+  { name: '#141 Discard always calls the library empty', file: IDX, find: "(libUnsure(S.lib) ? '' : ' is empty')", replace: "' is empty'" }
 ];
 
 (async () => {
