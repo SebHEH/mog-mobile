@@ -4223,11 +4223,16 @@
     // removal of the localStorage 'mog_pin', which survived app restarts and
     // device reboots; that value is still proactively wiped at boot.
     //
-    // Master mode is excluded: it has its own sessionStorage restore path.
+    // Master mode is excluded: it has its own sessionStorage restore path, the
+    // code the hub kept. A code kept with no signal is still there under the
+    // PIN screen (BOOT, audit #135), so the last sign-in wins over it too: a
+    // store PIN lets it go, and a manager PIN typed by hand replaces it.
     if (!state.isManagerMode) {
       localStorage.setItem('mog_location', state.location);
       localStorage.setItem('mog_loc_abbr', state.locAbbr);
       try {
+        sessionStorage.removeItem('mog_master_pin');
+        sessionStorage.removeItem('mog_master_active');
         sessionStorage.setItem('mog_pin_session', pin);
         // Whose PIN it is: every store shares sessionStorage (one origin),
         // and another store must not try it (audit #54; pinSessionHere_).
@@ -4238,6 +4243,9 @@
         if (sib) localStorage.setItem('mog_last_side', sib.side === 'BOH' ? 'FOH' : 'BOH');
       }
       catch (e) { /* non-fatal — reload just falls back to the PIN screen */ }
+    } else {
+      try { if (sessionStorage.getItem('mog_master_pin')) sessionStorage.setItem('mog_master_pin', pin); }
+      catch (e) { /* non-fatal */ }
     }
     refreshManagerBanner_();
     return data;
@@ -4584,6 +4592,42 @@
     showPinScreen(note || 'srLinkExpired');
   }
 
+  // What the PIN screen says about a sign-in that failed: a PIN typed there
+  // (handlePinSubmit) or the manager PIN the tab kept (BOOT, audit #135).
+  function pinErrorText_(err) {
+    const m = String(err.message || '');
+    if (err.lockout) {
+      // Round up so '90 seconds remaining' shows as '2 minutes' rather
+      // than '1' — overestimating retry time is friendlier than
+      // underestimating and having the user retry too early.
+      const mins = Math.max(1, Math.ceil((err.retryAfterMs || 0) / 60000));
+      return t('pinLockedError').replace('{minutes}', mins);
+    }
+    if (m === 'CONFIG_MISSING') return t('pinConfigError');
+    if (m === 'Invalid PIN') return t('pinError');
+    if (isNetworkError_(err)) return t('pinNetworkError');
+    // A BAD_JSON here means all three attempts got a page instead of the JSON
+    // body — Google's serving layer, not our code. The raw text used to land
+    // in this element verbatim, so a KM at Rosslyn BOH was shown ~200 chars of
+    // Google's error-page markup ("BAD_JSON: <!DOCTYPE html>…window['ppConfig']
+    // = {productName: '…'") under the PIN box with no idea what to do. Say
+    // what to do instead. The detail still goes to the console for us.
+    if (m.indexOf('BAD_JSON') === 0) {
+      console.warn('PIN sign-in got a non-JSON response:', m);
+      return t('pinServerHiccup');
+    }
+    // Backstop: never render an unrecognized server string raw. Anything that
+    // looks like markup or runs long is a transport/infra artifact, not a
+    // message written for a KM.
+    if (m.indexOf('<') >= 0 || m.length > 120) {
+      console.warn('PIN sign-in unexpected error:', m);
+      return t('pinServerHiccup');
+    }
+    // A short server message is English: in Spanish, say what to do first
+    // and keep the message for whoever helps (audit #55).
+    return state.lang === 'es' ? t('pinServerHiccup') + ' (' + m + ')' : m;
+  }
+
   async function handlePinSubmit() {
     const pin = $('pin-input').value.trim();
     const errEl = $('pin-error');
@@ -4601,42 +4645,12 @@
     } catch (err) {
       btn.disabled = false;
       $('pin-input').classList.add('error');
-      const m = String(err.message || '');
-      if (err.lockout) {
-        // Round up so '90 seconds remaining' shows as '2 minutes' rather
-        // than '1' — overestimating retry time is friendlier than
-        // underestimating and having the user retry too early.
-        const mins = Math.max(1, Math.ceil((err.retryAfterMs || 0) / 60000));
-        errEl.textContent = t('pinLockedError').replace('{minutes}', mins);
-      }
-      else if (m === 'CONFIG_MISSING') errEl.textContent = t('pinConfigError');
-      else if (m === 'Invalid PIN') {
+      errEl.textContent = pinErrorText_(err);
+      if (err.message === 'Invalid PIN') {
         // Empty and ready for the next try; the line stays under the field.
-        errEl.textContent = t('pinError');
         $('pin-input').value = '';
         $('pin-input').focus();
       }
-      else if (isNetworkError_(err)) errEl.textContent = t('pinNetworkError');
-      // A BAD_JSON here means all three attempts got a page instead of the JSON
-      // body — Google's serving layer, not our code. The raw text used to land
-      // in this element verbatim, so a KM at Rosslyn BOH was shown ~200 chars of
-      // Google's error-page markup ("BAD_JSON: <!DOCTYPE html>…window['ppConfig']
-      // = {productName: '…'") under the PIN box with no idea what to do. Say
-      // what to do instead. The detail still goes to the console for us.
-      else if (m.indexOf('BAD_JSON') === 0) {
-        console.warn('PIN sign-in got a non-JSON response:', m);
-        errEl.textContent = t('pinServerHiccup');
-      }
-      // Backstop: never render an unrecognized server string raw. Anything that
-      // looks like markup or runs long is a transport/infra artifact, not a
-      // message written for a KM.
-      else if (m.indexOf('<') >= 0 || m.length > 120) {
-        console.warn('PIN sign-in unexpected error:', m);
-        errEl.textContent = t('pinServerHiccup');
-      }
-      // A short server message is English: in Spanish, say what to do first
-      // and keep the message for whoever helps (audit #55).
-      else errEl.textContent = state.lang === 'es' ? t('pinServerHiccup') + ' (' + m + ')' : m;
       // (The refresh button at the top is always visible: no reveal
       // needed here. See the PIN GATE markup comment.)
       return;
@@ -10202,7 +10216,9 @@
   // sessionStorage before redirecting us here. On rejection (server
   // doesn't accept the master PIN), bounce back to the hub with a failure
   // flag so the hub can show a clear "wrong code" message instead of
-  // falling through to a confusing per-store PIN gate.
+  // falling through to a confusing per-store PIN gate. Any other failure (no
+  // signal, a lockout, a garbled answer) says nothing about the code: it
+  // stays kept for a reload, and the PIN screen says what happened (audit #135).
   let masterPin = '';
   try { masterPin = sessionStorage.getItem('mog_master_pin') || ''; }
   catch (e) { masterPin = ''; }
@@ -10227,7 +10243,16 @@
   } else if (masterPin) {
     tryPin(masterPin)
       .then(() => proceedAfterAuth())
-      .catch(() => {
+      .catch(err => {
+        // The splash ends at 20 s, before the last try on a hanging network
+        // does: a PIN typed since then goes on (Sign in is off from the tap).
+        if ($('pin-submit').disabled) return;
+        if (err.message !== 'Invalid PIN') {
+          state.pin = '';   // nothing signs in behind the PIN screen
+          showPinScreen();
+          $('pin-error').textContent = pinErrorText_(err);
+          return;
+        }
         try {
           sessionStorage.removeItem('mog_master_pin');
           sessionStorage.removeItem('mog_master_active');

@@ -27,7 +27,10 @@
 //       session gets the live tick; BOOT takes the code before the kept PINs;
 //       a PIN changed in HQ is sent once more, never at every live tick
 //       (audit #128): the PIN screen says so, the phone keeps its drafts, and
-//       the new PIN signs in.
+//       the new PIN signs in; a manager PIN from the hub is forgotten only when
+//       it's refused (audit #135): with no signal, a garbled answer or a lockout
+//       it stays kept, the PIN screen says which, a reload signs in with it, and
+//       a PIN typed there wins over it.
 // Each part has planted-defect controls.
 //
 // Run bare: node tests/sr_signin.test.js. A passing run ends with "sr_signin: ALL PASS".
@@ -215,7 +218,8 @@ const PRELUDE = [
 const PHONE_FNS = ['api', 'isNetworkError_', 'readSaveQueue_', 'writeSaveQueue_', 'enqueueSave_',
   'drainSaveQueue_', 'drainSaveQueueRun_', 'pendingSaves_', 'isSaveRefusal_'];
 const UI_FNS = ['srTakeCode_', 'srSessionHere_', 'srForget_', 'srLetGo_', 'srSignedIn_', 'srSignIn_', 'srResume_',
-  'srSessionEnded_', 'setCountingName_', 'tryPin', 'signOut', 'liveTick_', 'showPinScreen', 'wireSwBusyProtocol_', 'manageGuard_'];
+  'srSessionEnded_', 'setCountingName_', 'tryPin', 'signOut', 'liveTick_', 'showPinScreen', 'wireSwBusyProtocol_', 'manageGuard_',
+  'pinErrorText_', 'handlePinSubmit'];
 
 function phoneScript(srcOf) {
   const html = srcOf(T_FILE);
@@ -520,6 +524,68 @@ async function appProblems(srcOf) {
       await two[1];
       if (late.direct().mode !== 'direct' || late.run('state.pin') !== '3333') bad('a late refusal of the old PIN ends the new sign-in', late.direct());
     }
+    // ---- The manager PIN from the hub, tried when the store opens (audit #135) ----
+    {
+      const from = html.indexOf("  let masterPin = '';"), tail = html.slice(from, html.indexOf('\n})();', from));   // BOOT, from the kept PINs on
+      const MGR = '9999', KEPT = [['mog_master_pin', MGR], ['mog_master_active', '1']];
+      const shop = () => { const f = makeStore(Fk); f.s.pins.master = MGR; return f.sb; };
+      let giveUp = null;   // set while a try is out for good (a network that hangs)
+      // The store opened or reloaded in this tab, up to the app, the PIN screen or the hub.
+      const open = async (sbx, sess, lang, onFetch) => {
+        const p = makePhone(script, sbx, { session: sess }), send = p.ctx.fetch;
+        if (onFetch) p.ctx.fetch = (u, o) => onFetch(() => send(u, o));
+        Object.assign(p.ctx, { srCode: null, showMainApp: async () => { p.el('screen-pin').style.display = 'none'; }, playTransitionAnimation: work => work });
+        p.ctx.state.lang = lang || 'en';
+        p.run('t = k => T.msg[k][state.lang]; (function () {' + tail + '\n})();');
+        const there = () => giveUp || p.loc.href || p.calls.after || p.el('screen-pin').style.display === 'flex';
+        for (const end = Date.now() + 2000; !there() && Date.now() < end;) await new Promise(r => setImmediate(r));
+        p.type = pin => { p.el('pin-input').value = pin; return p.run('handlePinSubmit()'); };
+        p.is = () => [p.loc.href ? 'hub' : p.el('screen-pin').style.display === 'flex' ? 'PIN screen' : 'app', p.run('state.isManagerMode') ? 'manager' : 'store',
+                      'kept: ' + ['mog_master_pin', 'mog_master_active', 'mog_pin_session'].map(k => sess.get(k) || '-').join(' ')].join(', ');
+        return p;
+      };
+      for (const [what, on, off, want] of [
+        ['no signal', x => { x.down = true; }, x => { x.down = false; }, 'pinNetworkError'],
+        ['a garbled answer', x => { x.httpFor.mog_login = 502; }, x => { delete x.httpFor.mog_login; }, 'pinServerHiccup'],
+        ['the store locked', x => { x.stores.get(SLUG).lockedUntil = x.nowMs + 290000; }, x => { x.nowMs += 300000; }, 'pinLockedError']
+      ]) {
+        for (const lang of ['en', 'es']) {
+          const sbx = shop(), sess = new Map(KEPT);
+          on(sbx);
+          const p = await open(sbx, sess, lang), line = p.el('pin-error').textContent;
+          if (p.is() !== 'PIN screen, store, kept: 9999 1 -' || p.run('state.pin')) bad('#135 a manager PIN with ' + what + ': the PIN screen, the PIN kept, nothing signing in behind it', p.is() + ' ' + p.run('state.pin'));
+          if (line !== T.msg[want][lang].replace('{minutes}', '5')) bad('#135 the PIN screen doesn\'t say ' + what + ' (' + lang + ')', line);
+          off(sbx);
+          const r = await open(sbx, sess, lang);
+          if (r.is() !== 'app, manager, kept: 9999 1 -') bad('#135 after ' + what + ' a reload signs the manager in, nothing typed', r.is());
+        }
+      }
+      // Refused: back to the hub, as before.
+      let sbx = shop(), sess = new Map([['mog_master_pin', '5555'], ['mog_master_active', '1']]);
+      let p = await open(sbx, sess);
+      if (p.loc.href !== '../?master_failed=1' || p.is() !== 'hub, store, kept: - - -') bad('#135 a refused manager PIN is forgotten and the hub says so', p.is());
+      // Kept with no signal, then a PIN typed on that screen: the last sign-in is what a reload comes back as.
+      for (const [kept, typed, want] of [[MGR, PIN, 'app, store, kept: - - ' + PIN], ['5555', MGR, 'app, manager, kept: 9999 1 -']]) {
+        sbx = shop(); sess = new Map([['mog_master_pin', kept], ['mog_master_active', '1']]);
+        sbx.down = true;
+        p = await open(sbx, sess);
+        sbx.down = false;
+        await p.type(typed);
+        const now = p.is(), later = (await open(sbx, sess)).is();
+        if (now !== want || later !== want) bad('#135 ' + typed + ' typed over a kept ' + kept + ': that sign-in, after a reload too', { now, later });
+      }
+      // The kept PIN's last try still out (a network that hangs) when a PIN typed meanwhile signs in.
+      for (const typed of [PIN, MGR]) {
+        let n = 0;
+        giveUp = null;
+        p = await open(shop(), new Map(KEPT), 'en', send => (++n < 3 ? Promise.reject(new TypeError('Failed to fetch')) : n === 3 ? new Promise((yes, no) => { giveUp = no; }) : send()));
+        await p.type(typed);
+        const now = p.is();
+        giveUp(new TypeError('Failed to fetch'));
+        await settle();
+        if (now.indexOf('app') !== 0 || p.is() !== now || p.run('state.pin') !== typed) bad('#135 the kept PIN\'s last try ends the sign-in typed meanwhile', { now, after: p.is() });
+      }
+    }
     const w = makePhone(script, sb, {});
     const fails = s.failCount;
     let wrong = null;
@@ -636,6 +702,15 @@ const APP_CONTROLS = [
   { name: 'a changed PIN shows Store Reports\' line (#128)', find: "    showPinScreen(note || 'srLinkExpired');", replace: "    showPinScreen('srLinkExpired');" },
   { name: 'the old PIN kept for a reload (#128)', find: "    try {\n      sessionStorage.removeItem('mog_pin_session');\n      sessionStorage.removeItem('mog_master_pin');\n      sessionStorage.removeItem('mog_master_active');\n    } catch (e) { /* non-fatal */ }\n    showPinScreen(note",
     replace: '    showPinScreen(note' },
+  { name: 'a manager with no signal is told the code was wrong (#135)', find: "        if (err.message !== 'Invalid PIN') {\n          state.pin = '';", replace: "        if (false) {\n          state.pin = '';" },
+  { name: 'the PIN screen doesn\'t say why (#135)', find: "          $('pin-error').textContent = pinErrorText_(err);\n          return;", replace: '          return;' },
+  { name: 'the kept manager PIN signs in behind the PIN screen (#135)', find: "          state.pin = '';   // nothing signs in behind the PIN screen\n", replace: '' },
+  { name: 'a store PIN typed over a kept manager PIN reloads as the manager (#135)',
+    find: "        sessionStorage.removeItem('mog_master_pin');\n        sessionStorage.removeItem('mog_master_active');\n        sessionStorage.setItem('mog_pin_session', pin);",
+    replace: "        sessionStorage.setItem('mog_pin_session', pin);" },
+  { name: 'a manager PIN typed over a wrong kept one is lost at a reload (#135)',
+    find: "if (sessionStorage.getItem('mog_master_pin')) sessionStorage.setItem('mog_master_pin', pin);", replace: '' },
+  { name: 'the kept PIN\'s last try ends a sign-in typed meanwhile (#135)', find: "        if ($('pin-submit').disabled) return;\n", replace: '' },
   { name: 'the PIN screen\'s line in English only',
     find: "'</span><span class=\"lang-es\">' + escapeHtml(m.es) + '</span>'", replace: "'</span>'" }
 ];

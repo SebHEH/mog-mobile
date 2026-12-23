@@ -252,7 +252,7 @@ async function pinProblems(template, bad) {
   ids['pin-input'].value = '1234';
   const c = Object.assign(base(template, 'en'), { $: id => ids[id] || null,
     tryPin: async () => { throw new Error('Invalid PIN'); }, isNetworkError_: () => false });
-  run(template, c, ['handlePinSubmit']);
+  run(template, c, ['handlePinSubmit', 'pinErrorText_']);
   await c.handlePinSubmit();
   const i = ids['pin-input'];
   if (i.value !== '' || !i.focused || ids['pin-error'].textContent !== 'Wrong PIN. Try again.')
@@ -265,7 +265,7 @@ async function pinProblems(template, bad) {
   const refuse = [];
   const c3 = Object.assign(base(template, 'en'), { $: id => ids[id] || null, isNetworkError_: () => false,
     tryPin: () => new Promise((yes, no) => refuse.push(no)) });
-  run(template, c3, ['handlePinSubmit']);
+  run(template, c3, ['handlePinSubmit', 'pinErrorText_']);
   const enter = () => { i.value = '1234'; return c3.handlePinSubmit(); };
   let tries = [enter(), enter()];
   if (refuse.length !== 1) bad('PIN: Enter twice sent the PIN ' + refuse.length + ' times');
