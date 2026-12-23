@@ -1,7 +1,7 @@
 # Session Handoff — full audit, and the two data-loss fixes
 
 **Session date:** 2026-12-22
-**Three sessions the same day: start at "Evening session" at the bottom, its opening prompt replaces the two above it.**
+**Four sessions the same day: start at "Night session" at the bottom, its opening prompt replaces the three above it.**
 **Session focus:** a full audit of the code, its logic and the live system, then the fixes Sebastian picked.
 **Outcome:** 22 new findings (#105 to #126); daily ordering is healthy (read live). Fixed: a Manage save after an expired session no longer overwrites someone else's change (#105), and HQ can't delete a live store (#106, schema v42 live). The Sunday invoices email is safe to turn on (#108, #109; `close` version 9); it's off at every store until Sebastian says yes, and a sample went to him.
 **Next session focus:** Sebastian's answer on the Sunday email, the first night on `close` version 9, then #110 and #111.
@@ -237,4 +237,103 @@ First: read mog.night_log for the first night on close version 9 (the 12-22 cycl
 If Sunday 12-27 has passed: read how Rosslyn FOH's email went (mog.unscanned_runs), then ask me about the other nine linked stores; never turn one on without my yes.
 Then port the drafts in the block's order: app v0.48.0 (canary rpr and rprfo), then schema v44 on my go, then the HQ page, then the gates. Never v44 before the app is at every store, never the HQ page before v44 is live. The wording is decided in the block.
 Still waiting on me: the TnY Rockville pick sheet (https://claude.ai/artifact/TeScSgERAirnivhYne6jEE), #111 tried once on a real phone, and #115 (one MarginEdge unit for BOH and FOH).
+```
+
+---
+
+## Night session — app v0.48.0, and schema v44 with the HQ page ready to run
+
+**Session focus:** the first night on `close` version 9, then the drafts in the evening block's order.
+**Outcome:** app v0.48.0 (cache v95, hub cache v15) is at every store (live, CI green). Schema v44, the HQ page and the new gates are written, tested and waiting on the branch `next/v44-hq-gates`; nothing of them is live. The night check couldn't be done: this session ended before midnight.
+**Next session focus:** the night check, then v44.
+
+**STILL OUTSTANDING (since 2026-12-21):** TnY Rockville's pick sheet: 68 items on both sides, to settle before Rockville FOH's first count (not read again tonight).
+
+### What shipped
+
+- **App v0.48.0 / store cache v95 / hub cache v15** (canary rpr, rprfo and the hub's worker `ce8adf0`; every store `37d072b`; the drafts' app part ported with asserted anchors, then changed as below):
+  - #128: a PIN changed in HQ. The phone sends the old PIN once, then shows the PIN screen with the decided line. A refused PIN is never kept.
+  - #118, #120, #123, #132: Sign out forgets the name at both sides, Exit manager drops the Manage session, Enter twice sends one PIN (the app and Manage's own card).
+  - #119 (phone half): a typed count over 100000 leaves the last number.
+  - #121, #131, #122: a store update keeps the hub's and the other side's offline page; both workers keep an icon file only when it came down well.
+- **What an independent review of the drafts found, fixed before the canary** (none was in the drafts):
+  - a wrong PIN typed after the change was sent again each time the app was hidden, and locked the store;
+  - counts typed just before the PIN screen could be saved into the next day's order. Now they go at the next sign-in if it's still their day; otherwise they stay that day's draft;
+  - two calls at once each sent the old PIN; Manage asked for the PIN a second time; an update whose page didn't come down left the phone with none.
+- **Verified:** `run_all: ALL PASS (61 gates)` on the full build; CI green on both pushes; 27 checks in Edge on the live canary with every Supabase call answered by the fake server (the PIN change mid-count, the old PIN typed again, the next day, Manage, both workers, no signal); `live_boot` clean at rprfo, rpr, the hub, rpt, tnyt, tnyrf and leidtysonsf. Not seen: Safari or a real phone. Rollback: `git revert 37d072b ce8adf0`, then a new cache version.
+
+### Ready on the branch `next/v44-hq-gates` (four commits on top of the fan-out, not live)
+
+`run_all: ALL PASS (63 gates)`, `run_pglite: ALL PASS`, both other PGlite scripts pass, all on the branch as pushed.
+
+1. **`supabase/schema_v44.sql`**, generated with `sqlgen.py` from the live definitions and compared with the drafts: #112, #113, #114, #119, #125, #129, #130; its header says what each does. `smoke_v44.sql` 33/33, 24 planted defects caught, the fake and the docs done.
+   - Read live 12-22: no count-list row on the wrong vendor, no card naming a gone vendor or missing its main one, highest count 253, all five pairs as expected. So nothing live meets the new refusals.
+   - The fuzz: 41,485 single saves, none refused by the new check; 30,000 Undo and two-people sequences, no item left on the wrong list.
+   - `delete` is in two function bodies: Sebastian watches for the connector's question.
+   - Once live, Undo of change 1335 is refused on purpose.
+2. **The HQ page** (`template/hq/stores.js`): #113, #114, #116, with a gate for the pairing card, and the Change PIN card's wording. Only once v44 is live.
+3. **Gates:** `build_output` (#81), `lists_fuzz`, `ui_pass` on a CRLF clone (#133), `tests/README.md` (#88, #126).
+
+**To ship it, in this order:**
+1. `git fetch`, then in the branch `git rebase origin/main`; run the gates again.
+2. On Sebastian's go: run `schema_v44.sql`, `smoke_v44.sql` (33 PASS), `check_api.sh` (216 expected).
+3. Merge the branch into `main` (fast-forward) and push: HQ goes live with it, there is no canary. Then open HQ → Stores → Edit store once.
+4. Set the audit's rows and CurrentState to live; delete the branches `next/v44-hq-gates` and, after item 5 below, `drafts/audit-lows-2026-12-22`.
+
+### Decided on a card tonight
+
+- **Schema v44: yes**, in the next session, with Sebastian watching for the connector's confirmation.
+- **#115:** look at it after Sunday 12-27, on Rosslyn FOH's first email.
+- **HQ's Change PIN card** names both sides ("... at this store, and at its other side (BOH or FOH) if it has one."): on the branch.
+- **The skill rule** in Process lessons: add it.
+
+### Outstanding (carry forward)
+
+1. **The first night on `close` version 9** (the 12-22 cycle, just after midnight on 12-23): `select * from mog.night_log order by id desc limit 30;` should show a `close` ok at all 11 stores and every owed recap ok. Read tonight before the close: the 12-21 cycle was clean.
+2. **After Sunday 12-27, 8 AM:** read `mog.unscanned_runs` and `mog.night_log` (step `unscanned`) for `rprfo`, then ask Sebastian about the other nine linked stores. Never on without his yes.
+3. **#111 on a real phone, once:** count at BOH in airplane mode, tap FOH, signal back on: "Offline counts from BOH synced".
+4. **TnY Rockville's pick sheet** (https://claude.ai/artifact/TeScSgERAirnivhYne6jEE), and the items on no count list (the audit's table).
+5. **#124** (a second Sunday test email within 6 hours isn't sent): still only in the drafts (`hq_fixes.py`, the `core.mjs` part, and `hq_gates.py`, the `unscanned_invoices` part). Ship it with the next deploy of `close`.
+6. **Left of #126:** the Blueprint renderer's path in `mog-session-handoff`'s SKILL.md names a folder that isn't on this computer (a skill edit, its own commit).
+7. **Noticed, not changed:** a restored draft on the count screen waits for the next edit or Save; the 4-second autosave doesn't pick it up by itself. As before this version.
+
+### Files touched
+
+- **App:** `template/index.html`, `template/sw.js`, `sw.js`, `apps-script/EditorShell.html`; every store's folder (generated).
+- **Gates:** `tests/audit_low_app.test.js`, `sr_signin.test.js`, `signout_newday.test.js`, `ui_pass.test.js`, `pwa_direct.test.js`.
+- **Docs:** `MOG_LogicBlueprint.md` and `.html` (R15a), the KM brief, the audit, CurrentState, this handoff.
+- **On the branch only:** `supabase/schema_v44.sql`, `smoke_v44.sql`, `plants_v44.json`, `smoke_v32.sql`, `smoke_v38.sql`, `check_api.sh`, `tests/fake_supabase.js`, `hq_edit_store.test.js`, `build_output.test.js`, `lists_fuzz.test.js`, `template/hq/stores.js`, `hq/stores.js`, docs.
+
+### Process lessons
+
+- **A change to sign-in or to saving counts gets an independent review that drives the app, before its canary.** The drafts passed every gate; the review found six problems in them. [→ mog-deploy-workflow]
+- A gate can hold the bug in place: `pwa_direct` "typed" one wrong PIN and let the app send it five times. A gate that fails on a fix is read before it's changed. [→ one-off]
+- Check the screen as well as the server: the unsent count had been saved, and the reopened list still showed the old number, because Today loaded first. [→ one-off]
+- A planted-defect control whose text holds a newline fails on a CRLF checkout (a rebase in a worktree makes one). [→ one-off]
+- A shell pipe hid a failing gate behind `tail` and the commit went through, locally; check the last line before committing. [→ one-off]
+
+**Skill gate:** one question. "Add tonight's lesson to this repo's deploy skill?" → Add it. In its own commit. Checked: the lessons above; Sebastian's four answers (all as recommended); no rejected tool uses.
+
+### Commits landed
+
+```
+f65e20e Skills: a change to sign-in or to saving counts gets an independent review that drives the app before its canary (mog-deploy-workflow)
+37d072b Fan-out: a PIN changed in HQ asks for the new one, and the audit's app LOWs, at every store (audit #118 to #123, #128, #131, #132; app v0.48.0, cache v95)
+ce8adf0 Canary rpr and rprfo, and the hub's worker: a PIN changed in HQ asks for the new one instead of locking the store out, with unsaved counts kept to their own day; Sign out and Exit manager forget both sides; Enter twice sends one PIN; a count over 100000 keeps the last number; a store update keeps the hub's and the other side's offline page, and a failed icon file isn't kept (audit #118 to #123, #128, #131, #132; app v0.48.0, cache v95, hub cache v15)
+(branch next/v44-hq-gates, not on main)
+0c65b3f HQ, Change PIN: the card says both sides are signed out (audit #112; needs schema v44 live first)
+d07852c Gates: a page that isn't what build.py writes fails CI (audit #81); a fuzz over every catalog save, Undo and two people at once holds cards and count lists in step; ui_pass on a fresh Windows clone (#133); tests/README (#88, #126); HQ built
+8d6f6a9 HQ, Edit store: an old form sends only what it changed, a save whose answer was lost says what to do, and the card says when a BOH | FOH pair ends or starts (audit #113, #114, #116; needs schema v44 live first)
+947cd0a Schema v44: a save or an Undo never leaves an item on the wrong count list, or removes an area or vendor that still has items; a PIN change signs out both sides; Edit store keeps what's left out and names a pair that ended or started; an impossible count is skipped; Store Reports' name is cut at 40 (audit #112 to #114, #119, #125, #129, #130; not run live yet, and only once app v0.48.0 is at every store)
+```
+
+### Opening prompt for next session
+
+```
+Read docs/MOG_CurrentState.md and docs/MOG_SessionHandoff_2026_12_22.md (its "Night session" block) first, and run git pull.
+Done 12-22 night: app v0.48.0 at all 11 stores (the audit's app LOWs; a PIN changed in HQ no longer locks a store out). Schema v44, the HQ page and the new gates are ready on the branch next/v44-hq-gates, nothing of them live.
+First: read mog.night_log for the first night on close version 9 (the 12-22 cycle): a close ok at all 11 stores, every owed recap ok.
+Then ship the branch in the block's order: I said yes to schema v44 (12-22, on a card); tell me before you send it, so I can approve the connector's question. Never the HQ page before v44 is live.
+If Sunday 12-27 has passed: read how Rosslyn FOH's email went (mog.unscanned_runs), then ask me about the other nine linked stores and about #115 (one MarginEdge unit for BOH and FOH); never turn a store on without my yes.
+Still waiting on me: the TnY Rockville pick sheet (https://claude.ai/artifact/TeScSgERAirnivhYne6jEE), and #111 tried once on a real phone.
 ```
