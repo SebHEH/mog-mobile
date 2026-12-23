@@ -21,7 +21,10 @@
 //     one PIN for Enter pressed twice, and its button works when it's back;
 //   - #73: an unsaved edit in the open Manage page, or recipients not saved:
 //     the browser asks before a reload, the worker hears "busy", and the
-//     update pill asks before it reloads.
+//     update pill asks before it reloads;
+//   - #137: on a browser's first visit the worker finishes activating and
+//     reloads nothing (the reload it asked for waited for it to finish), and a
+//     page left open since then still takes the next version.
 // Each has a planted-defect control.
 //
 // Run bare: node tests/audit_low_app.test.js. A passing run ends with "audit_low_app: ALL PASS".
@@ -81,8 +84,8 @@ async function swCase(sw, resp, cached, fns) {
   return { ctx, puts, asked };
 }
 
-// ---- #121, #131 ---- rprfo's whole worker, activated over these caches; what they hold after
-async function activateCase(sw, start) {
+// ---- #121, #131 ---- rprfo's whole worker, activated over these caches and open pages; what the caches hold after
+async function activateCase(sw, start, pages) {
   const on = {}, m = new Map(Object.entries(start).map(([k, v]) => [k, new Set(v)]));
   const abs = u => new URL(u, 'https://x/rprfo/').href;
   const open = async k => {
@@ -91,9 +94,9 @@ async function activateCase(sw, start) {
     return { match: async u => (c.has(abs(u)) ? {} : undefined), put: async u => { c.add(abs(u)); }, keys: async () => [...c], delete: async u => c.delete(abs(u)) };
   };
   const ctx = {
-    console, URL, setTimeout, Response: function () {},
+    console, URL, setTimeout: f => setImmediate(f), Response: function () {},
     self: { registration: { scope: 'https://x/rprfo/' }, addEventListener: (t, f) => { on[t] = f; }, skipWaiting: async () => {},
-            clients: { claim: async () => {}, matchAll: async () => [] } },
+            clients: { claim: async () => {}, matchAll: async () => pages || [] } },
     caches: { keys: async () => [...m.keys()], delete: async k => m.delete(k), open }
   };
   vm.createContext(ctx);
@@ -103,6 +106,25 @@ async function activateCase(sw, start) {
   await done;
   m.delete('mog-migrations');
   return Object.fromEntries([...m].map(([k, v]) => [k, [...v]]));
+}
+
+// ---- #137 ---- a first visit: the page's reload waits for the worker to finish activating. Did it finish, and the reloads it asked for
+async function firstVisitCase(sw) {
+  let reloads = 0, finished = false;
+  activateCase(sw, {}, [{ url: 'https://x/rprfo/', postMessage() {}, navigate() { reloads++; return new Promise(() => {}); } }]).then(() => { finished = true; });
+  for (let i = 0; i < 50; i++) await new Promise(r => setImmediate(r));
+  return [finished, reloads].join();
+}
+// The updates a page has heard of after its worker changed once, then twice.
+function changesCase(template, controller) {
+  const on = {}, ctx = { appUpdateReady: false, heard: 0, showAppUpdatePill_() { ctx.heard++; }, document: { getElementById: () => null },
+    navigator: { serviceWorker: { controller, addEventListener: (t, f) => { on[t] = f; } } } };
+  vm.createContext(ctx);
+  vm.runInContext((/let hadController = .*;/.exec(template) || [''])[0] + '\n' + slices(template, ['wireAppUpdateWatch_']) + '\nwireAppUpdateWatch_();', ctx);
+  on.controllerchange();
+  const once = ctx.heard;
+  on.controllerchange();
+  return [once, ctx.heard].join();
 }
 
 // ---- #119 ---- what the box shows and what was kept after typing raw over a saved 5
@@ -134,7 +156,7 @@ function pinCard(shell) {
 async function guardCase(template, unsaved, recipients) {
   const on = {}, calls = { reloads: 0, asked: 0 };
   const ctx = {
-    state: { currentView: recipients ? 'recipients' : 'manage', recipientsDirty: !!recipients }, hadControllerAtBoot: true,
+    state: { currentView: recipients ? 'recipients' : 'manage', recipientsDirty: !!recipients }, hadController: true,
     $: () => ({ contentWindow: { MGE_LEAVE_GUARD: unsaved ? go => { calls.go = go; } : null } }),
     document: { getElementById: () => ({ classList: { contains: () => true }, addEventListener: (t, f) => { on.tap = f; } }) },
     navigator: { serviceWorker: { addEventListener: (t, f) => { on[t] = f; } } }, location: { reload() { calls.reloads++; } },
@@ -324,6 +346,14 @@ async function suite(src) {
     if (String(left['mog-shell-v1']) !== String(page('rpr'))) bad('#131 a store update drops its own old page only, and the other side\'s stays for no signal', left['mog-shell-v1']);
   } catch (e) { bad('#121 threw: ' + e.message); }
 
+  // #137
+  try {
+    const first = await firstVisitCase(sw), open = changesCase(template, null), later = changesCase(template, {});
+    if (first !== 'true,0') bad('#137 a first visit: the worker finishes activating and reloads nothing', first);
+    if (open !== '0,1') bad('#137 a page open since its first visit: its install is no update, the next version is', open);
+    if (later !== '1,2') bad('#137 a page that loaded with a worker hears of every update', later);
+  } catch (e) { bad('#137 threw: ' + e.message); }
+
   // #119
   try {
     for (const [raw, was, want] of [['200000', 5, '[5,[]]'], ['200000', null, '["",[]]'], ['100000', 5, '["100000",[100000]]'], ['', 5, '["",[null]]'], ['-2', 5, '["0",[0]]']]) {
@@ -415,6 +445,9 @@ const CONTROLS = [
   { name: '#131 a store update drops the other side\'s page', file: SW, find: "if (k.indexOf('mog-shell-') !== 0 || !(await c.keys()).length) await", replace: 'await' },
   { name: '#131 its own old page stays', file: SW, find: '          await Promise.all(PRECACHE_URLS.map(u => c.delete(u)));\n', replace: '' },
   { name: 'an update with no page leaves none', file: SW, find: "if (old && !(await shell.match('./index.html')))", replace: 'if (false)' },
+  { name: '#137 a first visit waits for its own reload', file: SW, find: 'const FORCE_CLIENT_RELOAD = false;', replace: 'const FORCE_CLIENT_RELOAD = true;' },
+  { name: '#137 a page open since its first visit never hears of an update', file: T, find: 'if (!hadController) { hadController = true; return; }', replace: 'if (!hadController) return;' },
+  { name: '#137 the first install is taken for an update', file: T, find: 'if (!hadController) { hadController = true; return; }', replace: '' },
   { name: '#119 a count over 100000 is kept', file: T, find: '    if (val > 100000) {', replace: '    if (false) {' },
   { name: '#132 Enter twice sends the PIN twice', file: ES, find: '    if (btn && btn.disabled) return;', replace: '    ' },
   { name: '#132 Unlock stays off when the card is back', file: ES, find: '      if (b) b.disabled = false;', replace: '      ' },
@@ -448,6 +481,7 @@ const CONTROLS = [
     console.log('PASS  #50 one language switch; #51 the worker over a 404 and the icon CSS; #52 a read keeps the counts saved while it was out');
     console.log('PASS  #54 Sign out forgets the name, a PIN kept by another store is never tried; #55 labels follow the language; #56 the favicon');
     console.log('PASS  #73 an unsaved Manage edit asks before a reload; #118 the other side\'s name; #119 a count over 100000; #121, #131 what a store update clears; #122 a failed icon file; #132 Manage\'s PIN card');
+    console.log('PASS  #137 a first visit\'s worker finishes and reloads nothing, and the page left open takes the next version');
     let missed = 0;
     for (const c of CONTROLS) {
       const planted = Object.assign({}, plain, { [c.file]: F.plant(plain[c.file], c.find, c.replace) });

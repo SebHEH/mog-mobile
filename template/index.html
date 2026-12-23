@@ -9344,10 +9344,10 @@
   // Never auto-reload: doing that mid-count would destroy in-progress work.
   // The pill is an explicit tap, and it stays hidden while counts are dirty.
   let appUpdateReady = false;
-  // Captured at boot: if the page loaded with no controller, the imminent
+  // False when the page loaded with no controller (a first visit): the imminent
   // clients.claim() fires controllerchange for the FIRST install, which is not
-  // an update. Only a controller swap on an already-controlled page is.
-  const hadControllerAtBoot = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
+  // an update. The next swap on that page is (audit #137).
+  let hadController = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
 
   function countsAreDirty_() {
     const ctx = state.countContext;
@@ -9404,8 +9404,8 @@
     navigator.serviceWorker.addEventListener('message', function (e) {
       const d = e.data || {};
       // Busy too while a code from Store Reports' link is being traded
-      // (srSignIn_): the reload this worker gives a device on its first visit
-      // would land after the code is used up and before the session is kept.
+      // (srSignIn_): a reload then would land after the code is used up and
+      // before the session is kept.
       const busy = countsAreDirty_() || !!state.recipientsDirty || !!state.srSigningIn || !!manageGuard_();
       if (d.type === 'mog-busy-check') {
         // The SW reads silence as "not busy", so always answer when a port is
@@ -9420,7 +9420,7 @@
   function wireAppUpdateWatch_() {
     if (!('serviceWorker' in navigator)) return;
     navigator.serviceWorker.addEventListener('controllerchange', function () {
-      if (!hadControllerAtBoot) return;   // first install, not an update
+      if (!hadController) { hadController = true; return; }   // first install, not an update
       appUpdateReady = true;
       showAppUpdatePill_();
     });

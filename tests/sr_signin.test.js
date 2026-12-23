@@ -12,9 +12,9 @@
 //   - the fake (tests/fake_supabase.js) answers as the SQL does;
 //   - the app (template/index.html: the real code, the screens stubbed):
 //       the code leaves the address (replaceState) before the call; the page
-//       answers the store worker's busy check while the code is traded (its
-//       reload on a device's first visit would land between the code used up
-//       and the session kept); a code that isn't 64 hex is never sent; a
+//       answers the store worker's busy check while the code is traded (a
+//       forced reload then would land between the code used up and the session
+//       kept); a code that isn't 64 hex is never sent; a
 //       sign-in holds no PIN, keeps the
 //       session (never the code) for a reload, lets a kept PIN go, and sets
 //       "Who's counting?" to the name through mog_people_join; an expired,
@@ -329,8 +329,8 @@ async function appProblems(srcOf) {
     const taken = a.run('srTakeCode_()');
     if (taken !== code) bad('srTakeCode_ answers the code from #sr=', taken);
     if (a.loc.hash !== '' || a.calls.replaced.join() !== '/mog-mobile/' + SLUG + '/') bad('the code leaves the address and the history (replaceState, no #)', a.calls.replaced);
-    // The store worker's reload on a device's first visit waits while the code is
-    // traded: a reload then would come back with the code used up and no session.
+    // A reload the store worker forces waits while the code is traded: it would
+    // come back with the code used up and no session.
     const busyBefore = a.busy();
     const trading = a.run('srSignIn_')(taken);
     const busyDuring = a.busy();
