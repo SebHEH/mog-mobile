@@ -5,7 +5,7 @@
 // stubs. Checks:
 //   - #50: an EN / ES switch from Settings leaves no Manage page loaded in the
 //     old language (it reloads when opened again); one on screen reloads now;
-//   - #51: the worker caches the icon CSS's opaque answer, and serves the
+//   - #51: the worker caches the icon CSS, and serves the
 //     cached app over a 404 or 500 (GitHub Pages mid-deploy), not over a 200;
 //   - #52: a snapshot read that was out while this phone saved a count keeps
 //     the saved count, not the older one the read brought back;
@@ -13,7 +13,12 @@
 //     by another store is never tried here (one kept by an older app, with no
 //     store, still is);
 //   - #55: the screen-reader labels follow the language;
-//   - #56: the store page and the hub name a favicon that exists.
+//   - #56: the store page and the hub name a favicon that exists;
+//   - audit 2026-12-22, #118: Sign out forgets the name at the other side too;
+//     #119: a typed count over 100000 leaves the last number; #121: a store
+//     update leaves the hub's caches, #131: and the other stores' pages; #122:
+//     neither worker keeps a failed icon file; #132: Manage's PIN card sends
+//     one PIN for Enter pressed twice, and its button works when it's back.
 // Each has a planted-defect control.
 //
 // Run bare: node tests/audit_low_app.test.js. A passing run ends with "audit_low_app: ALL PASS".
@@ -26,6 +31,8 @@ const { slices } = require('./slice_js.js');
 
 const T = 'template/index.html';
 const SW = 'template/sw.js';
+const HUBSW = 'sw.js';
+const ES = 'apps-script/EditorShell.html';
 const SRC = file => F.source(null, file);
 
 function store(init) {
@@ -56,19 +63,68 @@ function langCase(template, view) {
 }
 
 // ---- #51 ----
-async function swCase(sw, resp, cached) {
-  const puts = [];
+async function swCase(sw, resp, cached, fns) {
+  const puts = [], asked = [];
   const shell = { match: async k => (k === './index.html' ? cached : null), put: async (k, v) => { puts.push(['shell', k, v]); } };
   const runtime = { match: async () => null, put: async (k, v) => { puts.push(['runtime', k, v]); } };
   const ctx = {
     SHELL_CACHE: 'shell', RUNTIME_CACHE: 'runtime', console,
     caches: { open: async n => (n === 'shell' ? shell : runtime) },
-    fetch: async () => resp,
+    fetch: async a => { asked.push(a); return resp; },
     Response: function (body, init) { this.body = body; this.status = (init || {}).status; }
   };
   vm.createContext(ctx);
-  vm.runInContext(slices(sw, ['handleNavigation_', 'handleCdnAsset_']), ctx);
-  return { ctx, puts };
+  vm.runInContext(slices(sw, fns || ['handleNavigation_', 'handleCdnAsset_']), ctx);
+  return { ctx, puts, asked };
+}
+
+// ---- #121, #131 ---- rprfo's whole worker, activated over these caches; what they hold after
+async function activateCase(sw, start) {
+  const on = {}, m = new Map(Object.entries(start).map(([k, v]) => [k, new Set(v)]));
+  const abs = u => new URL(u, 'https://x/rprfo/').href;
+  const open = async k => {
+    if (!m.has(k)) m.set(k, new Set());
+    const c = m.get(k);
+    return { match: async u => (c.has(abs(u)) ? {} : undefined), put: async u => { c.add(abs(u)); }, keys: async () => [...c], delete: async u => c.delete(abs(u)) };
+  };
+  const ctx = {
+    console, URL, setTimeout, Response: function () {},
+    self: { registration: { scope: 'https://x/rprfo/' }, addEventListener: (t, f) => { on[t] = f; }, skipWaiting: async () => {},
+            clients: { claim: async () => {}, matchAll: async () => [] } },
+    caches: { keys: async () => [...m.keys()], delete: async k => m.delete(k), open }
+  };
+  vm.createContext(ctx);
+  vm.runInContext(sw, ctx);
+  let done;
+  on.activate({ waitUntil: p => { done = p; } });
+  await done;
+  m.delete('mog-migrations');
+  return Object.fromEntries([...m].map(([k, v]) => [k, [...v]]));
+}
+
+// ---- #119 ---- what the box shows and what was kept after typing raw over a saved 5
+function typeCase(template, raw, was) {
+  const kept = [];
+  const ctx = { state: { countContext: { items: [{ id: 'A', onHand: was }] } }, updateItem: (id, v) => { kept.push(v); } };
+  vm.createContext(ctx);
+  vm.runInContext(slices(template, ['onCountInputChange']), ctx);
+  const input = { value: raw, closest: () => ({ getAttribute: () => 'A' }) };
+  ctx.onCountInputChange(input);
+  return JSON.stringify([input.value, kept]);
+}
+
+// ---- #132 ---- Manage's own PIN card (EditorShell.html): the PINs sent
+function pinCard(shell) {
+  const els = {}, sent = [];
+  const el = id => els[id] || (els[id] = { id, value: '', textContent: '', disabled: false, hidden: true, focus() {},
+    removeAttribute() {}, setAttribute() {}, classList: { toggle() {}, remove() {} } });
+  const run = { withSuccessHandler(f) { run.ok = f; return run; }, withFailureHandler() { return run; }, editorAuth(pin) { sent.push(pin); } };
+  const ctx = { window: {}, document: { documentElement: { classList: { remove() {} } } }, google: { script: { run } }, MOG_TOKEN: null,
+    mgeEl_: el, mgeGetLang_: () => 'en', mgeStoreToken_() {}, mgeRunCb_() {}, mgeOnAuthFail_() {} };
+  vm.createContext(ctx);
+  vm.runInContext(slices(shell, ['mgeShow_', 'mgeHide_', 'mgeErr_', 'mgeSubmit_', 'mgeOnAuth_']), ctx);
+  const enter = pin => { el('mge-pin').value = pin; el('mge-pin').onkeydown({ keyCode: 13 }); };
+  return { ctx, el, sent, run, enter };
 }
 const answer = (status, type) => ({ ok: status >= 200 && status < 300 && type !== 'opaque', status, type, clone() { return this; } });
 
@@ -110,19 +166,19 @@ async function snapCase(template) {
 }
 
 // ---- #54 ----
-function signOutCase(template) {
+function signOutCase(template, sibling) {
   const ctx = {
     console,
     window: { MOG_SUPABASE: { slug: 'rprfo' }, MOG_STORE: { ns: 'abc' } },
-    localStorage: store({ mog_name_rprfo: 'Ana', mog_name_rpr: 'Bo' }),
+    localStorage: store({ mog_name_rprfo: 'Ana', mog_name_rpr: 'Bo', mog_name_tnyt: 'Cy' }),
     sessionStorage: store({ mog_pin_session: '1234', mog_pin_session_slug: 'rprfo' }),
     state: { cache: {}, isManagerMode: false },
-    direct: { mode: 'direct', token: 't' },
+    direct: { mode: 'direct', token: 't', sibling: sibling || null },
     directInvalidate_() {}, setDashboardFetchedAt_() {}, stopCutoffTick_() {}, resetManage_() {},
     clearAllOfflineState_() {}, showPinScreen() {}
   };
   vm.createContext(ctx);
-  vm.runInContext(slices(template, ['storeSlug_', 'liveNameKey_', 'signOut']), ctx);
+  vm.runInContext(slices(template, ['storeSlug_', 'liveNameKey_', 'siblingSide_', 'signOut']), ctx);
   try { ctx.signOut(); } catch (e) { /* the rest of signOut's stubs */ }
   return ctx;
 }
@@ -193,11 +249,58 @@ async function suite(src) {
     r = await swCase(sw, fresh, cachedShell);
     out = await r.ctx.handleNavigation_({});
     if (out !== fresh || !r.puts.some(p => p[0] === 'shell')) bad('#51 a 200 is served and cached', r.puts);
-    const css = answer(0, 'opaque');
-    r = await swCase(sw, css, null);
-    out = await r.ctx.handleCdnAsset_({ url: 'https://cdn.jsdelivr.net/x.css' });
-    if (out !== css || !r.puts.some(p => p[0] === 'runtime')) bad('#51 the icon CSS\'s opaque answer is cached', r.puts);
   } catch (e) { bad('#51 threw: ' + e.message); }
+
+  // #51, #122: the store worker's icon files, and the hub's
+  try {
+    const req = { url: 'https://cdn.jsdelivr.net/x.css' };
+    for (const [who, code, fn] of [['store', sw, 'handleCdnAsset_'], ['hub', src[HUBSW], 'cacheFirst_']]) {
+      const ask = async resp => { const r = await swCase(code, resp, null, [fn]); return { r, out: await r.ctx[fn](req, 'runtime') }; };
+      const css = answer(200, 'cors');
+      let g = await ask(css);
+      if (g.out !== css || !g.r.puts.some(p => p[0] === 'runtime' && p[1] === req)) bad('#51 ' + who + ': the icon CSS is cached', g.r.puts);
+      if (g.r.asked[0] !== req.url) bad('#122 ' + who + ': the icon CSS is asked for by address (CORS), so its status can be read');
+      for (const no of [answer(503, 'cors'), answer(0, 'opaque')]) {
+        g = await ask(no);
+        if (g.out !== no || g.r.puts.length) bad('#122 ' + who + ': a failed or unreadable icon file is not kept', g.r.puts);
+      }
+    }
+  } catch (e) { bad('#122 threw: ' + e.message); }
+
+  // #121, #131
+  try {
+    const page = s => ['https://x/' + s + '/', 'https://x/' + s + '/index.html'];
+    const left = await activateCase(sw, { 'mog-hub-v14': ['https://x/'], 'mog-hub-runtime-v14': ['https://cdn/x.css'], 'mog-shell-v1': [...page('rprfo'), ...page('rpr')],
+      'mog-shell-v0': page('rprfo'), 'mog-runtime-v1': ['https://cdn/x.css'], 'other-app': ['https://x/y'] });
+    if (!left['mog-hub-v14'] || !left['mog-hub-runtime-v14'] || !left['other-app']) bad('#121 a store update leaves the hub\'s caches, and another app\'s', Object.keys(left));
+    if (left['mog-shell-v0'] || left['mog-runtime-v1']) bad('#121 a store update drops the stores\' old caches', Object.keys(left));
+    const now = 'mog-shell-' + /CACHE_VERSION = '(v\d+)'/.exec(sw)[1];
+    if (String(left[now]) !== 'https://x/rprfo/index.html') bad('a store update whose own page didn\'t come down keeps the old one', left[now]);
+    if (String((await activateCase(sw, { [now]: page('rprfo'), 'mog-shell-v1': page('rprfo') }))[now]) !== String(page('rprfo'))) bad('a store update that has its page leaves it as it came');
+    if (String(left['mog-shell-v1']) !== String(page('rpr'))) bad('#131 a store update drops its own old page only, and the other side\'s stays for no signal', left['mog-shell-v1']);
+  } catch (e) { bad('#121 threw: ' + e.message); }
+
+  // #119
+  try {
+    for (const [raw, was, want] of [['200000', 5, '[5,[]]'], ['200000', null, '["",[]]'], ['100000', 5, '["100000",[100000]]'], ['', 5, '["",[null]]'], ['-2', 5, '["0",[0]]']]) {
+      const got = typeCase(template, raw, was);
+      if (got !== want) bad('#119 ' + raw + ' typed over ' + was + ' is not ' + want, got);
+    }
+  } catch (e) { bad('#119 threw: ' + e.message); }
+
+  // #132
+  try {
+    const c = pinCard(src[ES]);
+    c.ctx.mgeShow_('pin');
+    c.enter('0000'); c.enter('0000');
+    if (c.sent.length !== 1) bad('#132 Enter twice on Manage\'s PIN card sends one PIN', c.sent);
+    c.run.ok({ ok: false });
+    c.enter('1111');
+    if (c.sent.length !== 2) bad('#132 the next try goes out', c.sent);
+    c.run.ok({ ok: true, token: 't' });
+    c.ctx.mgeShow_('pin');
+    if (c.el('mge-btn').disabled) bad('#132 Unlock works when the card comes back for an ended session');
+  } catch (e) { bad('#132 threw: ' + e.message); }
   if (/isAppsScriptApi_/.test(sw)) bad('#55 the worker\'s dead Apps Script check is gone');
 
   // #52
@@ -215,6 +318,9 @@ async function suite(src) {
     if (so.localStorage.getItem('mog_name_rprfo') !== null) bad('#54 Sign out forgets this store\'s name');
     if (so.localStorage.getItem('mog_name_rpr') !== 'Bo') bad('#54 another store\'s name stays');
     if (so.sessionStorage.getItem('mog_pin_session') !== null || so.sessionStorage.getItem('mog_pin_session_slug') !== null) bad('#54 Sign out drops the kept PIN and whose it is');
+    const both = signOutCase(template, { slug: 'rpr', side: 'BOH', vendorsToday: 1 }).localStorage;
+    if (both.getItem('mog_name_rprfo') !== null || both.getItem('mog_name_rpr') !== null) bad('#118 Sign out forgets the name at the location\'s other side too');
+    if (both.getItem('mog_name_tnyt') !== 'Cy') bad('#118 another location\'s name stays');
     if (pinCase(template, 'rprfo') !== '1234') bad('#54 this store\'s kept PIN signs back in');
     if (pinCase(template, 'rpr') !== '') bad('#54 another store\'s kept PIN is never tried here');
     if (pinCase(template, undefined) !== '1234') bad('#54 a PIN kept by an older app (no store) is tried as before');
@@ -245,10 +351,21 @@ async function suite(src) {
 const CONTROLS = [
   { name: '#50 Settings keeps the old page', file: T, find: '    else state.managePage = null;\n  }', replace: '  }' },
   { name: '#51 a 404 is shown over the cached app', file: SW, find: '    if (resp && !resp.ok) {', replace: '    if (false) {' },
-  { name: '#51 the opaque CSS is not cached', file: SW, find: "if (resp && (resp.ok || resp.type === 'opaque')) {", replace: 'if (resp && resp.ok) {' },
+  { name: '#51 the icon CSS is not cached', file: SW, find: '      cache.put(req, resp.clone()).catch(() => {});\n', replace: '' },
+  { name: '#122 the icon CSS asked for as the page did', file: SW, find: '    const resp = await fetch(req.url);', replace: '    const resp = await fetch(req);' },
+  { name: '#122 a failed icon file is kept', file: SW, find: '    if (resp && resp.ok) {', replace: '    if (resp) {' },
+  { name: '#122 the hub keeps a failed icon file', file: HUBSW, find: '        if (resp && resp.ok) {', replace: "        if (resp && (resp.ok || resp.type === 'opaque')) {" },
+  { name: '#121 a store update drops the hub\'s caches', file: SW, find: " && k.indexOf('mog-hub-') !== 0", replace: '' },
+  { name: '#131 a store update drops the other side\'s page', file: SW, find: "if (k.indexOf('mog-shell-') !== 0 || !(await c.keys()).length) await", replace: 'await' },
+  { name: '#131 its own old page stays', file: SW, find: '          await Promise.all(PRECACHE_URLS.map(u => c.delete(u)));\n', replace: '' },
+  { name: 'an update with no page leaves none', file: SW, find: "if (old && !(await shell.match('./index.html')))", replace: 'if (false)' },
+  { name: '#119 a count over 100000 is kept', file: T, find: '    if (val > 100000) {', replace: '    if (false) {' },
+  { name: '#132 Enter twice sends the PIN twice', file: ES, find: '    if (btn && btn.disabled) return;', replace: '    ' },
+  { name: '#132 Unlock stays off when the card is back', file: ES, find: '      if (b) b.disabled = false;', replace: '      ' },
   { name: '#52 the read drops the saves made while it was out', file: T, find: 'const snap = adoptSnapshot_(data); savedSince_(seq); return snap;', replace: 'const snap = adoptSnapshot_(data); return snap;' },
   { name: '#52 the saves aren\'t numbered', file: T, find: '    direct.saveSeq++;\n', replace: '' },
-  { name: '#54 Sign out keeps the name', file: T, find: "    try { localStorage.removeItem(liveNameKey_()); } catch (e) { /* non-fatal */ }\n", replace: '' },
+  { name: '#54 Sign out keeps the name', file: T, find: '      localStorage.removeItem(liveNameKey_());\n      const sib', replace: '      const sib' },
+  { name: '#118 Sign out keeps the other side\'s name', file: T, find: "      if (sib) localStorage.removeItem('mog_name_' + sib.slug);\n", replace: '' },
   { name: '#54 another store\'s PIN is tried', file: T, find: "return (!slug || slug === storeSlug_() || (!!sib && sib === storeSlug_())) ? pin : '';", replace: 'return pin;' },
   { name: '#55 the labels stay English', file: T, find: "el.setAttribute('aria-label', el.getAttribute(lang === 'es' ? 'data-aria-es' : 'data-aria-en'));", replace: "el.setAttribute('aria-label', el.getAttribute('data-aria-en'));" },
   { name: '#56 no favicon', file: T, find: '  <link rel="icon" type="image/png" href="../icons/heh-192.png">\n', replace: '' }
@@ -256,7 +373,7 @@ const CONTROLS = [
 
 (async () => {
   try {
-    const plain = { [T]: SRC(T), [SW]: SRC(SW), 'index.html': SRC('index.html'),
+    const plain = { [T]: SRC(T), [SW]: SRC(SW), [HUBSW]: SRC(HUBSW), [ES]: SRC(ES), 'index.html': SRC('index.html'),
                     'template/hq/index.html': SRC('template/hq/index.html'), 'build.py': SRC('build.py') };
     const fails = await suite(plain);
     if (fails.length) {
@@ -267,6 +384,7 @@ const CONTROLS = [
     }
     console.log('PASS  #50 one language switch; #51 the worker over a 404 and the icon CSS; #52 a read keeps the counts saved while it was out');
     console.log('PASS  #54 Sign out forgets the name, a PIN kept by another store is never tried; #55 labels follow the language; #56 the favicon');
+    console.log('PASS  #118 the other side\'s name; #119 a count over 100000; #121, #131 what a store update clears; #122 a failed icon file; #132 Manage\'s PIN card');
     let missed = 0;
     for (const c of CONTROLS) {
       const planted = Object.assign({}, plain, { [c.file]: F.plant(plain[c.file], c.find, c.replace) });

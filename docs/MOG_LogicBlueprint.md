@@ -311,7 +311,10 @@ naive rebuild silently loses.*
   decided by Donny, 2026-12-09.)*
 - **R15a. PINs are set in HQ, and there is one manager PIN for every store** (since 2026-11-15,
   schema v26). A store's PIN is changed in HQ → Stores by someone with the hq role; the change ends
-  every sign-in at that store, and who changed it and when are kept. The manager (master) PIN is
+  every sign-in at that store, and who changed it and when are kept. A phone still open with the old
+  PIN sends it once more, then lets it go and shows the PIN screen saying the PIN was changed, its
+  drafts and unsent counts kept (app v0.48.0, 2026-12-22; before, it sent the old PIN every 10
+  seconds and locked the store out). The manager (master) PIN is
   **one code for every store and concept, locked**: it is set once in HQ, every store gets it at once,
   a store made later gets it too, and nothing can give one store a different one. It must differ from
   every store's PIN (sign-in checks the store PIN first, so a shared code would always sign in as the

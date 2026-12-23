@@ -335,7 +335,7 @@ async function runSuite(srcOf, stores) {
       // /exec; the fifth locks the store out.
       const w = makePhone(phoneCode, sbD, sideD, '0000');
       let last;
-      for (let i = 0; i < 5; i++) last = await w.answer('ping');
+      for (let i = 0; i < 5; i++) { w.run("state.pin = '0000'"); last = await w.answer('ping'); }   // typed each time, as tryPin does: a refused PIN isn't held
       const first = sbD.stores.get(SLUG).failCount;
       if (last.ok || !last.lockout || w.calls.exec.length || first < 5) {
         fail(seed, 'wrong PIN', JSON.stringify(last) + ' exec=' + w.calls.exec.join());

@@ -76,6 +76,7 @@ Open the same store link on a computer (a mouse and a wide window). The sidebar 
 - Q: You're out of an item. What do you type? / A: 0. A blank orders nothing.
 - Q: How early does the orange cutoff warning show? / A: 90 minutes before the cutoff.
 - Q: What do 5 wrong PINs do? / A: Lock the store's phones out for 5 minutes.
+- Q: The app says the store PIN was changed? / A: Someone changed it in HQ. Enter the new one; what you typed is still on the phone.
 - Q: Is there an email to send? / A: No (since 2026-11-15). Place orders from View full order list or Copy order for email; the recap email goes out after the midnight close.
 - Q: When does Emergency override turn itself off? / A: At the overnight close, just after midnight.
 - Q: Which count screen does an item show on? / A: Its main vendor's.

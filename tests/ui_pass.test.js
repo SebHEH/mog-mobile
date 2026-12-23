@@ -256,6 +256,22 @@ async function pinProblems(template, bad) {
   if (!/<label class="pin-label" for="pin-input"><span class="lang-en">Store PIN<\/span><span class="lang-es">PIN de la tienda<\/span><\/label>\s*<input class="pin-input" id="pin-input"[^>]*>\s*<p class="pin-error" id="pin-error">/.test(template))
     bad('PIN: no "Store PIN" label right above the field, or the line is not right under it');
 
+  // Enter again while the first try is out (audit #123): one PIN sent, and the
+  // next try goes out as always.
+  const refuse = [];
+  const c3 = Object.assign(base(template, 'en'), { $: id => ids[id] || null, isNetworkError_: () => false,
+    tryPin: () => new Promise((yes, no) => refuse.push(no)) });
+  run(template, c3, ['handlePinSubmit']);
+  const enter = () => { i.value = '1234'; return c3.handlePinSubmit(); };
+  let tries = [enter(), enter()];
+  if (refuse.length !== 1) bad('PIN: Enter twice sent the PIN ' + refuse.length + ' times');
+  refuse.splice(0).forEach(no => no(new Error('Invalid PIN')));
+  await Promise.all(tries);
+  tries = [enter()];
+  if (refuse.length !== 1) bad('PIN: no second try after a wrong PIN');
+  refuse.forEach(no => no(new Error('Invalid PIN')));
+  await Promise.all(tries);
+
   // Signed in, then out: the sign-in left the button off.
   const cls = { add() {}, remove() {} };
   for (const id of ['screen-pin', 'screen-stale', 'screen-main', 'pin-note']) ids[id] = el(id);
@@ -314,6 +330,7 @@ const CONTROLS = [
   { name: 'a faint approaching chip', find: '.cutoff-badge-warn { background: #ffffff; color: #9a3412;', replace: '.cutoff-badge-warn { background: #fff3e0; color: #f59e0b;' },
   { name: 'a wrong PIN stays in the field', find: "        $('pin-input').value = '';\n", replace: '' },
   { name: 'a wrong PIN leaves the cursor out', find: "        $('pin-input').focus();\n      }", replace: '      }' },
+  { name: 'Enter twice sends the PIN twice', find: '    if (!pin || btn.disabled) return;', replace: '    if (!pin) return;' },
   { name: 'no label on the PIN field', find: '<label class="pin-label" for="pin-input">', replace: '<label class="pin-label">' },
   { name: 'Sign in stays off after a sign-out', find: "    $('pin-submit').disabled = false;   //", replace: '    //' },
   { name: 'the side in the sign-in title', find: "$('pin-place').textContent = storeNameForVendor_(st.location);", replace: "$('pin-place').textContent = st.location;" },

@@ -10,7 +10,7 @@
 //   - #43: with counts waiting, Sign out asks first, and Cancel signs
 //     nothing out; with none waiting it doesn't ask;
 //   - #47: Sign out drops the manager PIN, manager mode and the Manage
-//     session token (and its language);
+//     session token (and its language); #120: Exit manager does as well;
 //   - #44: a background refresh that brings a new day loads Today with it
 //     (and drops the vendors' cached items) instead of keeping yesterday's
 //     list; the same day still repaints as before.
@@ -67,7 +67,7 @@ function app(template, answer) {
   const slots = /\n {2}const OFFLINE_SLOTS = \{[\s\S]*?\n {2}\};/.exec(template);
   if (!slots) throw new Error('OFFLINE_SLOTS not found');
   vm.runInContext(slots[0] + '\n' +
-    slices(template, ['storeNs_', 'nsKey_', 'siblingSide_', 'otherQueueKey_', 'readSaveQueue_', 'clearAllOfflineState_', 'onSignOutClick_', 'signOut',
+    slices(template, ['storeNs_', 'nsKey_', 'siblingSide_', 'otherQueueKey_', 'readSaveQueue_', 'clearAllOfflineState_', 'onSignOutClick_', 'signOut', 'exitManagerMode',
                       'maybeBackgroundRefreshDashboard_']), ctx);
   return ctx;
 }
@@ -104,6 +104,16 @@ async function problems(template) {
   if (S.getItem('mog_master_pin') || S.getItem('mog_master_active') || ctx.state.isManagerMode) bad('Sign out kept the manager PIN or manager mode (#47)');
   if (L.getItem('mog_edit_token') || L.getItem('mog_edit_lang')) bad('Sign out kept the Manage session (#47)');
   if (S.getItem('mog_pin_session') || L.getItem('mog_pin')) bad('Sign out kept the store PIN');
+
+  // #120: Exit manager drops the manager PIN and the Manage session too, and
+  // keeps the unsent counts.
+  ctx = app(template, null);
+  seed(ctx);
+  ctx.window.location = { href: '' };
+  ctx.exitManagerMode();
+  if (ctx.localStorage.getItem('mog_edit_token') || ctx.localStorage.getItem('mog_edit_lang')) bad('Exit manager kept the Manage session (#120)');
+  if (ctx.sessionStorage.getItem('mog_master_pin') || ctx.window.location.href !== '../?force_picker=1' || !ctx.localStorage.getItem('mog_abc123_save_queue'))
+    bad('Exit manager kept the manager PIN, did not go to the store list, or dropped the unsent counts');
 
   // Cancel: nothing signed out.
   ctx = app(template, null);
@@ -162,8 +172,11 @@ const CONTROLS = [
     find: "(audit #47).\n    try {\n      sessionStorage.removeItem('mog_master_pin');\n      sessionStorage.removeItem('mog_master_active');",
     replace: '(audit #47).\n    try {' },
   { name: 'Sign out keeps the Manage session',
-    find: "    localStorage.removeItem('mog_edit_token');",
-    replace: '' },
+    find: "    state.isManagerMode = false;\n    localStorage.removeItem('mog_edit_token');",
+    replace: '    state.isManagerMode = false;' },
+  { name: 'Exit manager keeps the Manage session',
+    find: "      localStorage.removeItem('mog_hub_last_slug');\n      localStorage.removeItem('mog_edit_token');\n",
+    replace: "      localStorage.removeItem('mog_hub_last_slug');\n" },
   { name: 'a new day is dropped again',
     find: '        state.cache.vendorItems = {};\n        await loadToday(data);\n        return;',
     replace: '        return;' },

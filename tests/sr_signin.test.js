@@ -24,7 +24,10 @@
 //       drafts and unsent counts, and sends nothing more; no signal at a
 //       reload keeps the session; Sign out forgets it; a PIN sign-in is
 //       unchanged and lets a kept Store Reports session go; a Store Reports
-//       session gets the live tick; BOOT takes the code before the kept PINs.
+//       session gets the live tick; BOOT takes the code before the kept PINs;
+//       a PIN changed in HQ is sent once more, never at every live tick
+//       (audit #128): the PIN screen says so, the phone keeps its drafts, and
+//       the new PIN signs in.
 // Each part has planted-defect controls.
 //
 // Run bare: node tests/sr_signin.test.js. A passing run ends with "sr_signin: ALL PASS".
@@ -474,6 +477,49 @@ async function appProblems(srcOf) {
     pp.run('liveTick_()');
     await settle();
     if (pp.calls.sb.indexOf('mog_login') < 0 || pp.note() !== null) bad('a PIN session that ends signs in again with the PIN, no PIN screen', pp.calls.sb);
+    // ---- A PIN changed in HQ under a phone signed in with the old one (audit #128) ----
+    {
+      const f = makeStore(Fk), s6 = new Map([['mog_master_active', '1']]);
+      const c = makePhone(script, f.sb, { session: s6 });
+      await c.run('tryPin')(PIN);
+      c.run('otherDrain.notBefore = Infinity');   // the old PIN was refused at the other side
+      f.s.pins.pin = '3333'; f.s.sessions.clear(); f.s.failCount = 0;
+      for (let i = 0; i < 8; i++) { f.sb.nowMs += 10000; c.run('direct.snapAt = 0; liveTick_()'); await settle(); }
+      if (f.s.failCount !== 1) bad('a PIN changed in HQ is sent once more, not at every tick', { failCount: f.s.failCount });
+      const line = '<span class="lang-en">The store PIN was changed. Enter the new one.</span><span class="lang-es">El PIN de la tienda cambió. Escribe el nuevo.</span>';
+      if (c.note() !== line) bad('a PIN changed in HQ: the PIN screen says so, in both languages', c.note());
+      if (c.run('state.pin') || s6.has('mog_pin_session') || s6.has('mog_master_active')) bad('a PIN changed in HQ: the old one is let go, for a reload too', Array.from(s6.keys()));
+      if (c.calls.wiped) bad('a PIN changed in HQ keeps this phone\'s drafts and unsent counts');
+      if (c.run('otherDrain.notBefore') !== 0) bad('a PIN changed in HQ: the new one gets its own try at the other side');
+      // The old PIN typed from habit, then the app hidden: sent once, then never again.
+      try { await c.run('tryPin')(PIN); } catch (e) { /* refused */ }
+      const tries = f.s.failCount;
+      for (let i = 0; i < 3; i++) { await c.run("api('saveOnHand', { vendor: 'Sysco', items: [{ id: 'ITEM-0001', onHand: 1 }] }).catch(() => {})"); await settle(); }
+      if (tries !== 2 || f.s.failCount !== 2 || c.run('state.pin')) bad('a refused PIN is kept and sent again by the next save', { tries, after: f.s.failCount });
+      // A save and a read that find the session over together: one sign-in.
+      const pair = makePhone(script, f.sb, {});
+      f.s.pins.pin = PIN; f.s.failCount = 0;
+      await pair.run('tryPin')(PIN);
+      f.s.pins.pin = '3333'; f.s.sessions.clear();
+      await Promise.all(["api('saveOnHand', { vendor: 'Sysco', items: [{ id: 'ITEM-0001', onHand: 1 }] })", 'direct.snapAt = 0, directSnapshot_()'].map(x => pair.run(x).catch(() => {})));
+      if (f.s.failCount !== 1) bad('two calls that find the PIN changed send it ' + f.s.failCount + ' times');
+      f.s.failCount = 0;
+      // Two calls out with the old PIN; the second's refusal lands after the new PIN signed in.
+      const late = makePhone(script, f.sb, {}), held = [];
+      f.s.pins.pin = PIN;
+      await late.run('tryPin')(PIN);
+      f.s.pins.pin = '3333'; f.s.failCount = 0;
+      const send = late.ctx.fetch;
+      late.ctx.fetch = (u, o) => send(u, o).then(r => (JSON.parse(o.body).p_pin === PIN ? new Promise(y => held.push(() => y(r))) : r));
+      const two = ['directLogin_()', 'directLogin_()'].map(x => late.run(x).catch(() => {}));
+      await settle();
+      held.shift()();
+      await two[0];
+      await late.run('tryPin')('3333');
+      held.shift()();
+      await two[1];
+      if (late.direct().mode !== 'direct' || late.run('state.pin') !== '3333') bad('a late refusal of the old PIN ends the new sign-in', late.direct());
+    }
     const w = makePhone(script, sb, {});
     const fails = s.failCount;
     let wrong = null;
@@ -486,6 +532,22 @@ async function appProblems(srcOf) {
   } catch (e) {
     bad('crashed: ' + (e.stack || e).toString().split('\n').slice(0, 3).join(' | '));
   }
+
+  // ---- The list left open when a sign-in ended (showMainApp) ----
+  for (const [dateStr, sent] of [['2026-12-09', 1], ['2026-12-08', 0]]) {
+    const cx = { window: { location: { hash: '' } }, state: { countContext: { dateStr, dirty: { A: 7 } } }, sent: 0, directCycleDate_: () => '2026-12-09',
+      flushDirtyToServer() { cx.sent += cx.state.countContext ? 1 : 0; return new Promise(y => { cx.landed = y; }); }, $: () => ({ style: {} }), document: { documentElement: { classList: { add() {}, remove() {} } } },
+      updateRail_() {}, managePageFor_: () => '', tabs: 0, switchTab: async () => { cx.tabs++; }, MANAGE_PAGES_: {}, setTimeout() {}, openNamePickerIfNeeded_() {} };
+    vm.createContext(cx);
+    vm.runInContext(slices(html, ['showMainApp', 'countsAreDirty_']), cx);
+    cx.showMainApp();
+    if (cx.sent !== sent || cx.state.countContext !== null) bad('counts left unsaved from ' + dateStr + ' at a sign-in on 2026-12-09: ' + (sent ? 'not sent' : 'sent into the new day') + ', or the list stays open', { sent: cx.sent });
+    if (sent && cx.tabs) bad('Today loads before the unsaved counts are in, so their list shows the ones before');
+    if (cx.landed) cx.landed();
+    await settle();
+    if (cx.tabs !== 1) bad('Today loads once after a sign-in', cx.tabs);
+  }
+  if (html.indexOf("document.visibilityState === 'hidden' && directSignedIn_() && countsAreDirty_()") < 0) bad('hiding the app on the PIN screen sends or queues counts');
 
   // ---- BOOT, the <head> splash and the markup ----
   const boot = html.slice(html.indexOf('  // BOOT'));
@@ -563,6 +625,17 @@ const APP_CONTROLS = [
     find: 'const busy = countsAreDirty_() || !!state.recipientsDirty || !!state.srSigningIn;',
     replace: 'const busy = countsAreDirty_() || !!state.recipientsDirty;' },
   { name: 'the busy flag never raised', find: '    state.srSigningIn = true;   // until the session is kept (wireSwBusyProtocol_)\n', replace: '' },
+  { name: 'a PIN changed in HQ is sent at every tick (#128)',
+    find: "const refused = body.error === 'Invalid PIN' && state.pin === pin;", replace: 'const refused = false;' },
+  { name: 'a late refusal ends a newer sign-in (#128)', find: "body.error === 'Invalid PIN' && state.pin === pin;", replace: "body.error === 'Invalid PIN';" },
+  { name: 'a PIN refused on the PIN screen is kept', find: "    if (refused) state.pin = '';", replace: "    if (refused && direct.mode === 'direct') state.pin = '';" },
+  { name: 'calls out together each sign in', find: '(direct.loginFlight || (direct.loginFlight = directLogin_()', replace: '((direct.loginFlight = directLogin_()' },
+  { name: 'yesterday\'s unsaved counts go into today', find: 'open && countsAreDirty_() && open.dateStr === directCycleDate_() ?', replace: 'open && countsAreDirty_() ?' },
+  { name: 'Today loads before the unsaved counts are in', find: "(sending ? sending.then(function () { return switchTab('today'); }) : switchTab('today'))", replace: "switchTab('today')" },
+  { name: 'the list stays open past a sign-in', find: '    state.countContext = null;\n    $(\'screen-pin\')', replace: '    $(\'screen-pin\')' },
+  { name: 'a changed PIN shows Store Reports\' line (#128)', find: "    showPinScreen(note || 'srLinkExpired');", replace: "    showPinScreen('srLinkExpired');" },
+  { name: 'the old PIN kept for a reload (#128)', find: "    try {\n      sessionStorage.removeItem('mog_pin_session');\n      sessionStorage.removeItem('mog_master_pin');\n      sessionStorage.removeItem('mog_master_active');\n    } catch (e) { /* non-fatal */ }\n    showPinScreen(note",
+    replace: '    showPinScreen(note' },
   { name: 'the PIN screen\'s line in English only',
     find: "'</span><span class=\"lang-es\">' + escapeHtml(m.es) + '</span>'", replace: "'</span>'" }
 ];

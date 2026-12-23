@@ -19,7 +19,7 @@
 // structure that should evict old caches. Independent of the
 // per-store SW's CACHE_VERSION.
 
-const CACHE_VERSION = 'v14';
+const CACHE_VERSION = 'v15';
 const HUB_CACHE     = 'mog-hub-' + CACHE_VERSION;
 const RUNTIME_CACHE = 'mog-hub-runtime-' + CACHE_VERSION;
 
@@ -117,8 +117,9 @@ function cacheFirst_(req, cacheName) {
   return caches.open(cacheName).then(cache => {
     return cache.match(req).then(cached => {
       if (cached) return cached;
-      return fetch(req).then(resp => {
-        if (resp && (resp.ok || resp.type === 'opaque')) {
+      // By address (CORS), so a failed file is told from a good one (audit #122).
+      return fetch(req.url).then(resp => {
+        if (resp && resp.ok) {
           cache.put(req, resp.clone());
         }
         return resp;

@@ -3221,6 +3221,7 @@
       pinConfigError:   { en: 'App not configured. Contact your GM.', es: 'App no configurada. Contacta tu gerente.' },
       pinLockedError:   { en: 'Too many attempts. Try again in {minutes} minute(s).', es: 'Demasiados intentos. Espera {minutes} minuto(s).' },
       pinServerHiccup:  { en: 'The server hiccupped. Tap Sign in again.', es: 'El servidor falló. Toca Iniciar sesión otra vez.' },
+      pinChanged:       { en: 'The store PIN was changed. Enter the new one.', es: 'El PIN de la tienda cambió. Escribe el nuevo.' },
       // Store Reports' sign-in (schema v38): its link expired, or the session it gave ended.
       srLinkExpired:    { en: 'This Store Reports link has expired. Enter the store PIN, or open it from Store Reports again.',
                           es: 'Este enlace de Store Reports ya venció. Ingresa el PIN de la tienda o ábrelo otra vez desde Store Reports.' },
@@ -3468,7 +3469,12 @@
     // Belt-and-suspenders — exit-manager-mode is a deliberate intent
     // to leave; the user should land on the picker, not in another
     // auth context.
-    try { localStorage.removeItem('mog_hub_last_slug'); }
+    // The Manage session goes too, as Sign out drops it (audits #47, #120).
+    try {
+      localStorage.removeItem('mog_hub_last_slug');
+      localStorage.removeItem('mog_edit_token');
+      localStorage.removeItem('mog_edit_lang');
+    }
     catch (e) { /* non-fatal */ }
     window.location.href = '../?force_picker=1';
   }
@@ -3557,8 +3563,9 @@
     token: null, catalog: null, catalogVersion: null,
     // Store Reports signed this session in (schema v38, directSrLogin_): there
     // is no PIN to sign in again with, so when it ends directLogin_ calls
-    // onSrEnd (the PIN screen, set at BOOT) instead.
-    sr: false, onSrEnd: null,
+    // onSrEnd (the PIN screen, set at BOOT) instead; so does a PIN that was
+    // changed in HQ (audit #128).
+    sr: false, onSrEnd: null, loginFlight: null,
     // The location's other side (schema v41: { slug, side, vendorsToday }),
     // from the last PIN sign-in's answer; null when there is none.
     sibling: null,
@@ -3794,8 +3801,20 @@
     // lockout at the store. The drain keeps its entries and runs again
     // after sign-in.
     if (!state.pin) throw new Error('NOT_SIGNED_IN');
+    const pin = state.pin;
     const body = await directFetch_('mog_login',
-      { p_slug: window.MOG_SUPABASE.slug, p_pin: state.pin }, timeoutMs);
+      { p_slug: window.MOG_SUPABASE.slug, p_pin: pin }, timeoutMs);
+    // A refused PIN is let go: sent again by the next save or live tick it
+    // would lock the store out for everyone (5 wrong, 5 minutes). Signed in
+    // with it before, it was changed in HQ (audit #128), and the PIN screen
+    // asks. Only this PIN: a late refusal must not end a newer sign-in.
+    const refused = body.error === 'Invalid PIN' && state.pin === pin;
+    if (refused) state.pin = '';
+    if (refused && direct.mode === 'direct') {
+      direct.mode = null;
+      otherDrain.notBefore = 0;   // the new PIN gets its own try at the other side
+      if (typeof direct.onSrEnd === 'function') direct.onSrEnd('pinChanged');
+    }
     if (!body.ok) throw envelopeError_(body);
     direct.mode = 'direct';
     direct.token = body.data.token;
@@ -3832,7 +3851,9 @@
   // error on screen.
   async function directCall_(fn, params) {
     for (let pass = 0; pass < 2; pass++) {
-      if (!direct.token) await directLogin_();
+      // Calls that find the session over together share one sign-in: a PIN
+      // changed in HQ counts once toward the lockout, not once a call.
+      if (!direct.token) await (direct.loginFlight || (direct.loginFlight = directLogin_().finally(function () { direct.loginFlight = null; })));
       const body = await directFetch_(fn, Object.assign({ p_token: direct.token }, params));
       if (body.ok) return body.data;
       if (body.error === 'SESSION_EXPIRED' && pass === 0) { direct.token = null; continue; }
@@ -4220,7 +4241,7 @@
     return data;
   }
 
-  // note: a T.msg key shown above the PIN box (srLinkExpired, schema v38), in
+  // note: a T.msg key shown above the PIN box (srLinkExpired, pinChanged), in
   // both languages, since this screen switches language by class without
   // redrawing (onPreAuthLangToggle_). Without one, any note is cleared.
   function showPinScreen(note) {
@@ -4242,6 +4263,12 @@
   }
 
   function showMainApp() {
+    // A list still open from before the PIN screen (a PIN changed in HQ, a
+    // session that ended): its unsaved counts go now if it's still their day.
+    // On a later day they stay that day's draft, never in the new day's order.
+    const open = state.countContext;
+    const sending = open && countsAreDirty_() && open.dateStr === directCycleDate_() ? flushDirtyToServer({ quiet: true }) : null;
+    state.countContext = null;
     $('screen-pin').style.display = 'none';
     $('screen-stale').style.display = 'none';
     $('screen-main').style.display = 'flex';
@@ -4258,7 +4285,8 @@
     // Return the promise so callers (e.g. the PIN transition animation)
     // can await the initial dashboard fetch and keep their overlay up
     // until the home screen is fully populated.
-    const shown = switchTab('today').then(function () {
+    // Today loads after them, or a list would show the count from before.
+    const shown = (sending ? sending.then(function () { return switchTab('today'); }) : switchTab('today')).then(function () {
       if (want === 'history' && historyIsManage_()) return openManage_('history');
       if (want === 'history' || want === 'settings') return switchTab(want);
       if (MANAGE_PAGES_[want]) return openManage_(want);
@@ -4537,20 +4565,27 @@
   // PIN screen, saying so, and sends nothing more. Unlike Sign out it keeps
   // this phone's drafts, unsent counts, caches and "Who's counting?" name:
   // the next sign-in, by PIN or from Store Reports, carries on from here.
-  function srSessionEnded_() {
+  // A PIN changed in HQ ends here too, with its own line (note 'pinChanged',
+  // audit #128): the PIN this tab kept for a reload goes with it.
+  function srSessionEnded_(note) {
     srForget_();
     srLetGo_();
     state.cache.dashboard = null;   // no background refresh until a sign-in
     setDashboardFetchedAt_(null);
     stopCutoffTick_();
-    showPinScreen('srLinkExpired');
+    try {
+      sessionStorage.removeItem('mog_pin_session');
+      sessionStorage.removeItem('mog_master_pin');
+      sessionStorage.removeItem('mog_master_active');
+    } catch (e) { /* non-fatal */ }
+    showPinScreen(note || 'srLinkExpired');
   }
 
   async function handlePinSubmit() {
     const pin = $('pin-input').value.trim();
     const errEl = $('pin-error');
     const btn = $('pin-submit');
-    if (!pin) return;
+    if (!pin || btn.disabled) return;   // Enter again while a try is out (audit #123)
     btn.disabled = true;
     errEl.textContent = '';
     $('pin-input').classList.remove('error');
@@ -4676,7 +4711,13 @@
     try { sessionStorage.removeItem('mog_sr_session'); } catch (e) { /* non-fatal */ }
     // "Who's counting?" asks again: on a shared phone the next KM's counts
     // would otherwise carry the last person's name (audit #54).
-    try { localStorage.removeItem(liveNameKey_()); } catch (e) { /* non-fatal */ }
+    // The location's other side too: the switch copied the name there
+    // (goSide_; audit #118).
+    try {
+      localStorage.removeItem(liveNameKey_());
+      const sib = siblingSide_();
+      if (sib) localStorage.removeItem('mog_name_' + sib.slug);
+    } catch (e) { /* non-fatal */ }
     // The manager PIN and the Manage session go too: a reload (an app
     // update reloads the PIN screen by itself) would otherwise reopen
     // manager mode, and /editor/ Manage, with no PIN typed (audit #47).
@@ -6969,6 +7010,13 @@
     // A count can't go below zero: a typed -2 would order 2 extra (the
     // stepper already stops at 0; typing didn't).
     if (val !== null && !isNaN(val) && val < 0) { val = 0; input.value = '0'; }
+    // Over the most the server takes (mog.upsert_counts): the last number
+    // stays (audit #119).
+    if (val > 100000) {
+      const was = (state.countContext.items.find(i => i.id === id) || {}).onHand;
+      input.value = (was === null || was === undefined) ? '' : was;
+      return;
+    }
     updateItem(id, isNaN(val) ? null : val);
   }
 
@@ -9087,7 +9135,11 @@
   window.MOG_SHELL = {
     token: async function (failed) {
       if (direct.token && direct.token !== failed) return direct.token;
-      try { direct.token = null; await directLogin_(); return direct.token; } catch (e) { return null; }
+      try { direct.token = null; await directLogin_(); return direct.token; }
+      catch (e) {
+        if (!directSignedIn_()) state.managePage = null;   // the PIN screen asks: the page loads fresh after it, not with a second PIN card
+        return null;
+      }
     },
     lang: function () { return state.lang; },
     open: function (page, query) { if (MANAGE_PAGES_[page]) leaveManage_(() => openManage_(page, query)); },
@@ -9103,7 +9155,7 @@
   function renderSettings() {
     const view = $('view-settings');
     const initials = (state.location || 'L').split(' ').map(s => s[0]).join('').slice(0, 2).toUpperCase();
-    const versionStr = '0.47.0';
+    const versionStr = '0.48.0';
     const langLabel = state.lang === 'en' ? 'English' : 'Español';
 
     view.innerHTML =
@@ -10029,7 +10081,7 @@
 
   // Flush draft writes when the page is hidden / closed
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden' && state.countContext && Object.keys(state.countContext.dirty).length) {
+    if (document.visibilityState === 'hidden' && directSignedIn_() && countsAreDirty_()) {
       // Best-effort fire-and-forget
       flushDirtyToServer();
     }
