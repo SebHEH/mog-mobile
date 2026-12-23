@@ -10,7 +10,7 @@ If sources conflict, items higher in this list win for "what's currently in flig
 
 @docs/MOG_CurrentState.md
 
-Project facts and gotchas live in `docs/MOG_ProjectNotes.md`. It is not auto-loaded: read the section before working in that area. Sections: Direction, Stores, Deploys and rollout, Supabase (including the mail relay), HQ control, LTOs, Invoices from MarginEdge, Happy Supply (the warehouse), Local previews and the browser pane, CI and tests, Worktree sessions and pull requests, Google Drive connector, Claude on Windows. The full file inventory is `docs/MOG_FileInventory.md`.
+Project facts and gotchas live in `docs/MOG_ProjectNotes.md`. It is not auto-loaded: read the section before working in that area. Sections: Direction, Stores, Deploys and rollout, Supabase (including the mail relay), HQ control, LTOs, Invoices from MarginEdge, Store Reports (order export, sign-in), Happy Supply (the warehouse), Local previews and the browser pane, CI and tests, Worktree sessions and pull requests, Google Drive connector, Claude on Windows. The full file inventory is `docs/MOG_FileInventory.md`.
 
 ## Latest session handoff
 
@@ -56,7 +56,7 @@ Carry these across every session:
 1. **Never edit generated `<slug>/` dirs.** They're overwritten by `build.py` on every build. Edit `template/` instead.
 2. **Never edit code in an Apps Script editor.** The mail relay's code lives in `mail-relay/`, and `python deploy.py --relay` overwrites its project. The Sheets' projects are frozen: nothing deploys to them, so an edit there ships nowhere.
 3. **`apps-script/` is a build source, not a deployed backend.** `build.py` reads `OrderMath.gs` (every store page and the close), `Concepts.gs` and `RecapEmail.gs` (the close), `Sync.gs`'s Supabase config and the editor pages. A change to `OrderMath.gs`, `Concepts.gs` or `RecapEmail.gs` needs `python build.py` and a redeploy of the Edge Function `close` (`route.py` lists both). Per-store data lives in Supabase, never in code.
-4. **Apps Script HTML modals render in the browser, not Rhino.** HtmlService serves `apps-script/*.html` into an IFRAME sandbox, so the `<script>` blocks run in the KM's browser JS engine — modern ES6 (arrow functions, `let`/`const`, template literals) works and already ships in production modals. The `.gs` files run on V8 (`runtimeVersion: "V8"` in `appsscript.json`). *(This invariant previously claimed modals run in Rhino/ES5 — that was inaccurate. The global `rhino-safe-html` skill still fires on modal edits; treat it as optional conservative style, not a hard constraint, pending a separate cross-repo reconcile.)*
+4. **The Manage pages run in the browser, not Rhino.** `build.py` publishes them as static pages under `<slug>/editor/`, so ES6 is fine in their `<script>` blocks, and the global `rhino-safe-html` skill, which still fires on `apps-script/*.html`, is optional style.
 5. **Five placeholders in `template/index.html` must each appear exactly once:** `__MOG_THEME__`, `__MOG_APPLE_TOUCH_ICON__`, `/*__MOG_SUPABASE__*/null` (the Supabase config), `/* __MOG_ORDER_MATH__ build-injected */` (where `apps-script/OrderMath.gs` is copied in verbatim) and `/*__MOG_STORE__*/null` (the store profile from `stores.json`: its concept, `ns` and the optional delivery `address`). `build.py` fails loud if not; never replace them by hand. `tests/pwa_direct.test.js` checks them too, and that `__MOG_API_URL__` (retired with the `/exec` addresses, step 5) stays gone.
 6. **The `STORE_REGISTRY` marker line in root `index.html` is build-injected.** Don't hand-edit the array; edit `stores.json` and run `build.py`.
 7. **Bump `CACHE_VERSION`** in `template/sw.js` (and `sw.js` for hub changes) when shipping shell changes so old caches evict from KMs' phones.
@@ -73,7 +73,7 @@ Sebastian owns the accounts; Donny is a collaborator. Both edit, deploy and run 
 | GitHub `SebHEH/mog-mobile` | Owner. May push to `main`; merges pull requests. | Collaborator. Works on a branch (`donny/<topic>`) and opens a pull request. |
 | Apps Script: the mail relay (standalone); the 11 Sheet projects, retired | Owner. | Editor on the retired Sheets. Deploying the relay needs edit access to its project and his own `clasp login` (rule 5). |
 | Supabase org "HEH" (free plan) | Owner. | Developer: runs SQL in the SQL Editor, can't change settings. |
-| Claude's Supabase connector | Full access: runs as `postgres` (measured 2026-11-06). Writes only to run a schema or smoke file on his go, or to flip a store's switch (Working conventions 2); Pause project is blocked in claude.ai. | Read-only URL (ONBOARDING step 6), so his schema files are pasted in the SQL Editor. |
+| Claude's Supabase connector | Full access: runs as `postgres` (measured 2026-11-06). Writes only to run a schema or smoke file on his go, to flip a store's switch (Working conventions 2), or to deploy the Edge Function `close`; Pause project is blocked in claude.ai. | Read-only URL (ONBOARDING step 6), so his schema files are pasted in the SQL Editor. |
 
 Where this file or a repo skill says "Sebastian" about testing, approving, running SQL or committing, read "the maintainer running this session". Account ownership stays Sebastian's.
 
@@ -86,7 +86,7 @@ Where this file or a repo skill says "Sebastian" about testing, approving, runni
    - An app or HQ change reaches the stores only from `main` (GitHub Pages), so Donny's goes live when its pull request merges.
    - `deploy.py --relay` fetches `origin/main` and refuses unless this copy is exactly it (missing commits, commits not on main, or GitHub unreachable), or when `mail-relay/` has uncommitted changes.
 5. **Who the mail relay runs as.** `mail-relay/appsscript.json` has `executeAs: USER_DEPLOYING`, so after `deploy.py --relay` the relay likely runs as whoever deployed it, and every recap is sent from that account (its MailApp quota, its `noReply` sender). That isn't measured. After a first relay deploy from another account, send a test (`select mog.backup_watch_test();`, which mails through the relay) and read the next morning's `recap` rows in `mog.night_log`.
-6. **Nothing at the stores runs on a trigger or as a person.** The nightly close and recap run in Supabase (`pg_cron` job `mog-night` every 15 minutes → the Edge Function `close` → the relay). Each Sheet's 3:30 AM trigger retired itself on 2026-11-16 (`sheet_trigger_off_at` at all 10). A Sheet's menu can still put it back (Move this store to Supabase); it would retire itself again that night, since `close_direct` is on, and schema v27 refuses its close.
+6. **Nothing at the stores runs on a trigger or as a person.** The nightly close and recap run in Supabase (`pg_cron` job `mog-night` every 15 minutes → the Edge Function `close` → the relay). Each Sheet's 3:30 AM trigger retired itself on 2026-11-16 (`sheet_trigger_off_at` at all 10). One put back from a Sheet's Health check does nothing: schema v30 closed every call it makes.
 7. **Supabase SQL:** runs on either maintainer's go for that file, through `mog-supabase-schema`: Claude runs it through a connector that can write, or the maintainer pastes it in the SQL Editor. Pull before writing the next `schema_vN.sql`.
 8. **Global skill lessons.** The proposal mailbox (`~/.claude/skills/_global-skill-proposals/`) is local to each computer, so only Sebastian's sessions file proposals. Donny's sessions write the lesson under the handoff's *Process lessons*, tagged `[→ global proposal]`, and Sebastian files it.
 9. **Claude's memory is per computer.** Project facts go in the repo ([docs/MOG_ProjectNotes.md](docs/MOG_ProjectNotes.md), this file, the handoffs), never only in one person's memory.
@@ -111,11 +111,10 @@ Skills auto-load and trigger via the descriptions in their frontmatter.
 
 | Skill | When it triggers |
 |---|---|
-| `architectural-walkthrough` | Any non-trivial change. Runs FIRST. |
+| `architectural-walkthrough` | A genuinely architectural change (Working conventions 1). Runs FIRST. |
 | `surgical-patch` | Generic anchor-and-assert edit discipline. |
 | `source-of-truth-verification` | When an Edit fails (anchor not found) and drift is suspected. |
-| `rhino-safe-html` | Editing any `apps-script/*.html` script block — enforces ES5 syntax. |
-| `claude-code-project-setup` | First-time scaffold for a new repo. Not relevant here anymore. |
+| `rhino-safe-html` | Fires on `apps-script/*.html` edits. Optional here: those pages run in the browser, so ES6 is fine (invariant 4). |
 
 ## Global skills are governed — do NOT edit them in this repo
 
@@ -148,7 +147,7 @@ Repo-local skills in `./.claude/skills/` ARE owned by this repo — edit those i
 2. **Editing the relay in its Apps Script editor** — overwritten by the next `python deploy.py --relay`. Edit `mail-relay/` locally, commit, then deploy.
 3. **Forgetting `python build.py` after editing `stores.json`, `template/` or `apps-script/`** — generated dirs go stale; hub picker may show a store with no working URL.
 4. **Changing `OrderMath.gs`, `Concepts.gs` or `RecapEmail.gs` without redeploying `close`** — the phones get the new code from `build.py`, but the nightly close keeps the old copy until the Edge Function is redeployed (`route.py` lists it).
-5. **Assuming modal `<script>` blocks run server-side / in Rhino.** They do NOT — modals are browser-side (see invariant #4), so ES6 is safe there and already in use. The real boundary: modal `<script>` has no access to V8-server globals or `.gs` functions except via `google.script.run`; don't paste server helpers into a modal expecting them to resolve.
+5. **Assuming modal `<script>` blocks run server-side / in Rhino.** They do NOT — modals are browser-side (see invariant #4), so ES6 is safe there and already in use. The real boundary: modal `<script>` has no access to V8-server globals or `.gs` functions except through `google.script.run`, which `template/editor/host.js` answers in the app; don't paste server helpers into a modal expecting them to resolve.
 6. **Slug rename in `stores.json`** — breaks bookmarks and home-screen icons. If you really need to rename, leave a redirect.
 7. **Not bumping `CACHE_VERSION`** — KMs' phones serve the old shell from disk forever. Bump on any HTML-shell change in `template/sw.js` (or root `sw.js` for hub changes).
 8. **Hand-editing the `STORE_REGISTRY` line in root `index.html`** — `build.py` will overwrite it from `stores.json` on the next build.

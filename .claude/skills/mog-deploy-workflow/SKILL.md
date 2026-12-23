@@ -43,7 +43,7 @@ Read the change request and answer: **which layer?**
 python .claude/skills/mog-deploy-workflow/scripts/wait_live.py --marker "hq/warehouse.js=routesStopped" --marker "{store}/sw.js=CACHE_VERSION = 'v75'"
 ```
 
-Each `--marker` is `PATH=TEXT`; `{store}` expands to all 10 stores. It refuses a marker the previous commit already has (`--base REV` to compare further back), polls every file with a cache-busting query, then waits for the CI run named `gates` on HEAD (`--ci-timeout`, default 30 minutes once Pages is live: GitHub has started a `gates` run 20 minutes after the push, 2026-12-02; a time-out says whether the run had started). Exit 0 live and green, 1 gates failed, 2 timed out or refused.
+Each `--marker` is `PATH=TEXT`; `{store}` expands to every store in `stores.json`. It refuses a marker the previous commit already has (`--base REV` to compare further back), polls every file with a cache-busting query, then waits for the CI run named `gates` on HEAD (`--ci-timeout`, default 30 minutes once Pages is live: GitHub has started a `gates` run 20 minutes after the push, 2026-12-02; a time-out says whether the run had started). Exit 0 live and green, 1 gates failed, 2 timed out or refused.
 
 ## Canary-first discipline (carry-forward from Sebastian's stated preference)
 
@@ -72,7 +72,7 @@ For an app change (`build.py` regenerating every store folder), do the canary fi
 - A deploy that changes nothing a live store does (code behind a switch that's off, a canary of it) runs without a question: run it, then report. Turning on a store's `close_direct`, or any other cutover, runs without a question too since 2026-11-15, one store first and the rest after its nights are clean; report what ran, the gate line and the rollback (CLAUDE.md, Working conventions 2).
 - Rollback is fix forward plus the nightly backup (`SebHEH/mog-backup`): there is no Apps Script to switch back to.
 
-The reason for the canary: store data and per-store state vary subtly. A change that works in the canary's data shape may surface a bug in tnyt's. Catching it on the canary means 1 store affected, not 10.
+The reason for the canary: store data and per-store state vary subtly. A change that works in the canary's data shape may surface a bug in tnyt's. Catching it on the canary means 1 store affected, not all of them.
 
 **Staged-commit discipline (when a session is planned as N separate commits).** It's fine — often better — to bundle several logical changes onto *one* canary smoke test for efficiency. But **commit each logical change before you start editing the next one.** If you deploy change A to canary, then edit change B on top before committing A, you can no longer make two clean commits without reconstructing A from a scratchpad snapshot (the working tree now holds A+B intermingled). Commit A first → the second commit is then just B's diff. The canary bundling and the commit granularity are independent: deploy whenever it's efficient, but don't let an uncommitted stage pile onto the next.
 

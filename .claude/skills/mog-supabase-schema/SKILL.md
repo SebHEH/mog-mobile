@@ -98,8 +98,8 @@ file is run once, in order. Re-running any of them must stay harmless.
   (select fail_count ...) = 1)` reads `fail_count` from before the call, since a statement's
   subquery sees the rows as they were when it started. Put the answer in a variable
   (`r := public.mog_login(...)`), then check `r` and the table in the next statement.
-- **Throwaway stores are `zztestN`.** `rprfotest` (`is_test`) holds rprfo's REAL PIN: never sign in
-  there by script (memory `reference_fake_supabase_preview`).
+- **Throwaway stores are `zztestN`.** No test store is left in the live database, and a script never
+  signs in at a real one.
 - **The fake copies the SQL's link rules.** An area rename sent as delete plus insert loses its pick
   rows (cascade). A vendor deleted before its items are updated trips a CONFLICT (set null).
   `catalogEdit.js`'s op order and its rename step exist for these, so check a new write against the

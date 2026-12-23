@@ -1,9 +1,9 @@
 # MOG (Master Ordering Guide): Logic Blueprint
 
-`current_as_of: 37d072b (2026-12-22) · covers: Layers 1 to 3, owner-verified via the blueprint questionnaire`
+`current_as_of: a1dc101 (2026-12-23) · covers: Layers 1 to 3, owner-verified via the blueprint questionnaire`
 · maintained in `docs/MOG_LogicBlueprint.md`
 <!-- Regenerate the presentable HTML any time with:
-     python ~/.claude/skills/project-logic-blueprint/scripts/render_blueprint_html.py docs/MOG_LogicBlueprint.md -->
+     python "$HOME/.claude/skills/project-logic-blueprint/scripts/render_blueprint_html.py" docs/MOG_LogicBlueprint.md -->
 
 > **Status:** Built from the code, the project docs (`CLAUDE.md`, `docs/MOG_CurrentState.md`, the
 > session handoffs), and the owner questionnaire (`docs/MOG_Blueprint_Questionnaire.md`, answered
@@ -44,8 +44,7 @@ Someone opens the app on their phone, counts on-hand for a vendor's items, sees 
 quantity appear next to each one, adjusts anything unusual, and submits the count. It takes a few
 minutes per vendor. The KM places the orders from the app's order list (or each vendor's copied
 order), the day closes itself just after midnight, the store's recipients get the recap email as
-the day's record, and the counts start clean for tomorrow. Nobody had to open the spreadsheet or do
-the coverage math by hand.
+the day's record, and the counts start clean for tomorrow. Nobody had to do the coverage math by hand.
 
 ### Where it's headed
 
@@ -53,10 +52,10 @@ MOG is one of several operational tools (its internal name is "Order Guides") th
 Hospitality may fold into a company-wide operations app or portal alongside a visual schedule, a
 prep schedule, and store-reporting tools. The end state is not firmly decided. That uncertainty is
 exactly why this document describes MOG's *behavior and rules* independently of its current
-implementation (a phone web app plus one Google Sheet per store). The order math, the coverage
-model, the multi-vendor sourcing, and the per-store isolation are the durable assets. The Google
-Sheet, the Apps Script runtime, and the nine separate deployments are current-platform facts a
-rebuild can replace. The stated goal for a rebuild is to capture the logic; the stack is open.
+implementation (a phone web app and static pages on one shared database). The order math, the coverage
+model, the multi-vendor sourcing, and the per-store isolation are the durable assets. The static
+pages, the database's functions, and the nightly job are current-platform facts a rebuild can
+replace. The stated goal for a rebuild is to capture the logic; the stack is open.
 
 ---
 
@@ -78,11 +77,11 @@ rebuild can replace. The stated goal for a rebuild is to capture the logic; the 
 | **Suggested order quantity** | What the system tells the user to order for an item: enough to bring on-hand up to par times coverage, rounded up to a whole unit, never negative. |
 | **Use-multiplier flag** | Per-item switch. When off, the item ignores the day multiplier and orders flat to par (for slow-moving bulk items and fixed-size batch recipes). |
 | **Emergency override** | A store-level switch for ordering off the normal delivery schedule; changes coverage from "today's cadence" to "bridge to the next scheduled delivery." |
-| **Primary vs. secondary vendor** | An item's default order source is its primary vendor; the same item can also sit on other (secondary/backup) vendor tabs and be ordered from them. All are fully orderable; par is shared. |
+| **Primary vs. secondary vendor** | An item's default order source is its primary vendor; the same item can also sit on other (secondary/backup) vendors' count lists and be ordered from them. All are fully orderable; par is shared. |
 | **Pick path / storage area** | The user-defined ordering of items within a vendor, grouped by where they physically sit, so counting follows a walking route. |
 | **Count session (the daily order)** | The set of counts plus suggested quantities a user submits for a vendor on a given day. |
 | **Recap email** | The email of the day's logged order, sent to the store's recipients once per order cycle after the midnight close: the day's record. Until 2026-11-15 a "Daily summary" sent the same email during the day as the list to order from; orders are now placed from the app. |
-| **Reset / new day** | Clearing the day's on-hand counts and snapshotting the completed session to history so the next day starts fresh. |
+| **Reset / new day** | The nightly close: the day's order goes to the history and the next day starts with no counts. |
 | **Store PIN vs. master PIN** | The store PIN (the store's street number) gates the phone app and the desktop editor; a separate master PIN, the same at every store, gates destructive/admin actions. Both are set in HQ (R15a). |
 | **Web editor** | A desktop, PIN-gated web app (same URL, different door) where a user manages items, vendors, storage areas, pick path, and views order history. |
 | **Hub** | The landing page that routes a user to their concept, site, and store before the store app opens. Prevents one store accidentally using another store's guide. |
@@ -93,7 +92,7 @@ rebuild can replace. The stated goal for a rebuild is to capture the logic; the 
 
 - **Triggered by:** A user opening the store app and choosing a vendor to count.
 - **What happens:**
-  1. The app confirms it is still the same order day. If a new day has started it resets first (see the reset flow) so counts begin clean.
+  1. The app confirms last night's close has run. If it hasn't, a Refresh screen shows until it has (R13a); the phone never starts a day itself.
   2. The user picks a vendor. The app shows that vendor's items in the user's chosen walking order (by storage area / pick path).
   3. For each item the user enters the on-hand count (whole or decimal). Each count saves itself a few seconds after the user stops typing, so others counting at the same time see it (R25).
   4. As counts are entered, the system computes a suggested order quantity per item: it takes the item's par, scales it by how many days this vendor's order must cover today, subtracts what is on hand, and rounds up to a whole unit. Items where the vendor does not deliver today, or where on-hand already meets coverage, show nothing to order.
@@ -116,9 +115,9 @@ rebuild can replace. The stated goal for a rebuild is to capture the logic; the 
 
 - **Triggered by:** A user counting a vendor whose items are also available from other vendors, or a GM assigning an item to more than one vendor.
 - **What happens:**
-  1. An item can appear on several vendor tabs at once, sharing one par.
+  1. An item can be on several vendors' count lists at once, sharing one par.
   2. One vendor is the item's primary (default source); the others are secondary/backup and are labeled as such but are fully orderable.
-  3. Because each vendor tab tracks its own on-hand for the item, the user orders from whichever vendor makes sense that day (the one delivering, the one in stock, or the cheaper one this week). The per-tab on-hand is what routes the order.
+  3. Because each vendor's list keeps its own on-hand for the item, the user orders from whichever vendor makes sense that day (the one delivering, the one in stock, or the cheaper one this week). The per-vendor on-hand is what routes the order.
 - **Ends with:** The user can order the same item from any of its vendors without duplicating the item or recomputing par, and can recover from a stock-out by switching to a backup.
 
 #### Flow: Manage the catalog (web editor)
@@ -128,14 +127,14 @@ rebuild can replace. The stated goal for a rebuild is to capture the logic; the 
   1. From a home dashboard they open a tool: Manage Items, Manage Vendors, Storage Areas, Shelf-to-Sheet (pick path), or Order History (read-only).
   2. They add/edit items (par, pack, use-multiplier, which vendors can supply it), add or import vendors with delivery days, arrange storage areas and the counting route, and review past orders.
   3. Changes write back to the store's data and show up on the phone app.
-- **Ends with:** The store's catalog and layout updated without anyone editing the raw spreadsheet.
+- **Ends with:** The store's catalog and layout updated, each change logged and undoable (R23).
 
-#### Flow: First-run store setup and health check
+#### Flow: New store and health check
 
-- **Triggered by:** A brand-new store's app URL being opened before it is configured, or a manager running the Store Health Check.
+- **Triggered by:** HQ making a store (R15b), or a manager opening Manage's Overview.
 - **What happens:**
-  1. Setup (unconfigured store only) collects identity (concept, front/back of house, city) and derives the store name and code, then marks the store configured.
-  2. The Health Check is a read-only diagnostic that inspects the store's structure (config, vendor tabs, formulas, catalog consistency) and reports pass/warn/fail, with one-click fixes for a set of known repairs.
+  1. The Overview's checklist takes a new store through its set-up: its items (from a library or MarginEdge), each vendor's delivery days, the storage areas, each item's area and par, and the shelf order.
+  2. Its Needs attention rows are a read-only check: last night's close, a PIN lockout, vendors with no delivery days, items with no storage area, par or main vendor, items missing from a backup vendor's list, and repeated names. One click clears a lockout or places the missing backups.
 - **Ends with:** A store ready to take counts, or a manager with a clear list of what to fix.
 
 ### How the parts connect
@@ -169,10 +168,10 @@ naive rebuild silently loses.*
   the list moved from the email to the app on 2026-11-15.)*
 - **R1. Suggested order quantity = round-up( par × coverage − on-hand ), never below zero.** If the
   result is zero or negative, the item shows nothing to order. *(Confirmed: `computeSuggestedQty_`,
-  `MOGApi.gs`.)*
+  `OrderMath.gs`.)*
 - **R2. Coverage = the vendor's day multiplier for today**, unless the item's use-multiplier flag is
   off, in which case coverage is a flat 1 (order straight to par). *(Confirmed:
-  `computeSuggestedQty_`, `readMasterItemMeta_`.)*
+  `computeSuggestedQty_`, `mog.items.use_mult`.)*
 - **R3. If a vendor's multiplier for today is 0, that vendor does not deliver today**: its items show
   nothing to order and are effectively out of the day's ordering. *(Confirmed: `vendorDayMultiplier_`
   returning 0, `computeSuggestedQty_` returning null.)*
@@ -191,16 +190,16 @@ naive rebuild silently loses.*
   arithmetic 2026-08-03; owner-confirmed the never-round-down intent.)*
 - **R5. On-hand may be a decimal; par and the order are quantities in the item's pack/unit.**
   A count can't be negative: a typed negative is stored as 0, since it would otherwise order extra.
-  *(Confirmed: PWA decimal input, `Number()` on save; the count box's minimum of 0 and
-  `countRowsFromSave_`'s clamp, 2026-10-20.)*
+  *(Confirmed: PWA decimal input, `Number()` on save; the count box turns a typed negative
+  into 0 (2026-10-20), and `mog.upsert_counts` skips one (v44).)*
 - **R6. Par is one number per item, shared across every vendor that can supply it**, not a per-vendor
   par. The day multiplier, not a second par, handles vendor-specific coverage. This lets a user
   compare vendor prices and switch sources without duplicating the item or recomputing a new par, and
-  lets a backup vendor cover a stock-out. *(Confirmed: par from `MASTER_ITEMS` col G; owner-confirmed
+  lets a backup vendor cover a stock-out. *(Confirmed: `mog.items.par`; owner-confirmed
   why.)*
 - **R7. An item can belong to multiple vendors; one is primary (default source), the rest are
-  fully-orderable backups.** Placing an item on a vendor tab is what makes that vendor eligible.
-  *(Confirmed: primary = col C, eligible list = col O; `syncItemEligiblePickRows_`.)*
+  fully-orderable backups.** Naming a vendor on the item is what makes that vendor eligible.
+  *(Confirmed: `mog.items.primary_vendor` and `eligible_vendors`; `syncEligiblePickRows`.)*
   - An item's vendors and their count lists stay in step. Taking a backup off a vendor's list
     (Shelf to Sheet) takes that vendor off the item in the same change, unless it's the only one it
     has. An item's first storage area puts it on all its vendors' lists; one that loses an area
@@ -213,13 +212,14 @@ naive rebuild silently loses.*
     save or Undo leaves an item on the list of a vendor it doesn't have, or an inactive item on any,
     and a storage area or vendor isn't removed while items are still on it. The page asks for a
     reload, or names the change to undo first. *(Schema v44; `mog.editor_apply_ops`, smoke_v44.)*
-- **R8. Per-vendor on-hand routes multi-vendor ordering.** The same item counted on two vendor tabs
+- **R8. Per-vendor on-hand routes multi-vendor ordering.** The same item counted on two vendors' lists
   is two independent on-hand counts, so the user orders from whichever vendor is right that day. The
-  system does not pick the vendor; the user does. *(Confirmed: vendor-tab structure; owner-confirmed
+  system does not pick the vendor; the user does. *(Confirmed: `mog.counts` is keyed by store,
+  day, vendor and item; owner-confirmed
   intent.)*
 - **R9. Reassigning an item's primary vendor promotes in place**: the old primary stays on as a
   backup rather than being removed, because it is still a valid source you will likely want again.
-  *(Confirmed: `commitSwitchActiveVendor`; owner-confirmed why.)*
+  *(Confirmed: `catalogEdit.js` `upsertItem`; owner-confirmed why.)*
 - **R10. Emergency override changes coverage from "today's cadence" to "bridge to the next
   delivery" — and a user's per-vendor answer beats the guess.** With no user input, scan forward
   from today for the first day the vendor delivers and use that day's multiplier; a vendor that
@@ -231,16 +231,16 @@ naive rebuild silently loses.*
   number of days from tomorrow (the arrival day, per the 1-day-lead convention R21) up to — not
   including — that day (1–7). The answer is stored as the FROZEN day count, not the chosen day
   label, because the multiplier is relative to the day the order was placed; re-deriving it later
-  from a label would drift. *(Confirmed: `vendorDayMultiplier_` override branch + `SETUP!AF` picks;
+  from a label would drift. *(Confirmed: `vendorDayMultiplier_` override branch + `mog.store_state.vendor_picks`;
   owner-designed 2026-08-03, shipped 2026-08-07.)*
 - **R11. Emergency override is store-wide, any user can turn it on (with a confirm), and it clears on
   the next reset.** It is for vendor-cadence disruptions such as a holiday landing on a delivery day;
   vendors tend to share delivery days, so applying it store-wide keeps it simple, and it is an
   operational call rather than an admin action. **Per-vendor day picks (R10) are children of the
   store-wide flag**: they can only be made while it is on, they are ignored whenever it is off, and
-  they clear wherever the flag clears (reset, turn-off, stale-day sweep) so a pick can never leak
-  into a later cycle. *(Confirmed: `api_setEmergencyOverride_`/`api_setVendorOverride_`, reset and
-  off-toggle clear both; owner-confirmed why.)*
+  they clear wherever the flag clears (the nightly close, turn-off) so a pick can never leak
+  into a later cycle. *(Confirmed: `mog_set_override` and `mog_set_vendor_pick`; `mog.close_cycle` and
+  `mog.apply_override` clear both; owner-confirmed why.)*
 - **R12. The recap email is sent exactly once per order cycle**, as a guaranteed side effect of the
   nightly close. It goes to the manager and the KM as the accountability record of what the par said
   to order. Until 2026-11-15 a Daily summary could send it during the day as the list to order from;
@@ -288,9 +288,8 @@ naive rebuild silently loses.*
   #111); before, the first side's counts waited until its page was opened again. The
   server takes only the current day and the 7 before it, and the store's own items (schema v32); a
   number no count can be (below 0, over 100000) is skipped, and the count before it stays (v44).
-  *(Confirmed: the queue's `cycleDate` + `mog_save_counts`' `stale` answer, the drain's late warning
-  and `dbSaveOnHand_` (2026-10-20); `drainSaveQueue_` awaited by `runStaleReset_`; owner-confirmed
-  hard requirement.)*
+  *(Confirmed: the queue's `cycleDate`, `mog_save_counts2`'s `stale` answer and the drain's late
+  warning (2026-10-20); `drainSaveQueue_`, gate `offline_queue`; owner-confirmed hard requirement.)*
 - **R15. The store PIN gates the app and the editor; a separate master PIN gates destructive/admin
   actions.** After repeated wrong PINs the store locks out for a cooldown window. The store PIN is the
   store's street number: easy for anyone on shift, and paired with the hub picker it stops one store
@@ -305,18 +304,17 @@ naive rebuild silently loses.*
   and side; MOG trusts only the key. The code buys the same store-level session the store PIN buys
   (never manager mode), lives 60 seconds and is used once; it is not a PIN guess, so it never counts
   toward the lockout or clears it. With no PIN behind it, its session also survives a reload, and when
-  it ends the app goes to the PIN screen saying so. A Sheet dialog uses a session the Sheet's own menu
-  hands it, because whoever has the Sheet open is already trusted. Why: the current backend runs with
-  the owner's rights for any visitor, so any other entry point would be a way around the PIN (found
-  and closed 2026-10-16). Phones sign in to the database the same way: the store or master PIN buys
-  a 12-hour session. PINs are stored there only as hashes, with the same lockout; the sign-in key
-  and its codes are stored only as hashes too. *(Confirmed: `checkPin_`, lockout, `sessionStorage` mirror re-validated
-  via `tryPin` on boot, `webedit_call` + `tests/public_surface.test.js`, `mog_login`; owner-confirmed
+  it ends the app goes to the PIN screen saying so. Why: the database's functions run with
+  the owner's rights for any caller, so any other entry point would be a way around the PIN (found
+  and closed 2026-10-16). The store or master PIN buys a 12-hour session. PINs, the sign-in key and
+  its codes are stored only as hashes. *(Confirmed: `mog_login` and `mog_editor_login` with their
+  lockout, the `sessionStorage` mirror re-validated via `tryPin` on boot, every other public function
+  refusing a caller with no session or key (`supabase/tests/check_api.sh`); owner-confirmed
   why. The second door: `mog_sr_signin_new`, `mog_sr_signin`, smoke_v38 and gate `sr_signin`;
   decided by Donny, 2026-12-09.)*
 - **R15a. PINs are set in HQ, and there is one manager PIN for every store** (since 2026-11-15,
   schema v26). A store's PIN is changed in HQ → Stores by someone with the hq role; the change ends
-  every sign-in at that store, and who changed it and when are kept. A phone still open with the old
+  every sign-in at that store and its other side (R15d), and who changed it and when are kept. A phone still open with the old
   PIN sends it once more, then lets it go and shows the PIN screen saying the PIN was changed, its
   drafts and unsent counts kept (app v0.48.0, 2026-12-22; before, it sent the old PIN every 10
   seconds and locked the store out). The manager (master) PIN is
@@ -324,10 +322,8 @@ naive rebuild silently loses.*
   a store made later gets it too, and nothing can give one store a different one. It must differ from
   every store's PIN (sign-in checks the store PIN first, so a shared code would always sign in as the
   store), and no store PIN may be set to it. Changing it ends every manager-mode sign-in, not the
-  stores' own. Until it is first set in HQ, each store keeps the manager PIN its Sheet gave it. Once
-  the database closes a store, a Sheet can no longer push that store's PINs (it would overwrite what
-  HQ set). *(Confirmed: `mog_hq_stores` `pin` / `managerPin`, `mog.manager_pin`, the trigger
-  `stores_manager_pin`, `mog_sync_set_pins` answering `PINS_IN_HQ`; smoke_v26 30/30 live 2026-11-15;
+  stores' own. *(Confirmed: `mog_hq_stores` `pin` / `managerPin`, `mog.manager_pin`, the trigger
+  `stores_manager_pin`; smoke_v26 30/30 live 2026-11-15;
   owner-confirmed: "the same across all stores and concepts, locked to one PIN".)*
 - **R15b. A new store is made in HQ in one step, with no Sheet** (since 2026-11-15, schema v26). HQ →
   Stores → New store takes the concept, side, site, time zone, address, web address, store code,
@@ -367,8 +363,8 @@ naive rebuild silently loses.*
 - **R16. Every store is strictly isolated**: one store's app only ever sees its own items, vendors,
   orders, and recipients. A user has no need to see another store's ordering, and it keeps the app
   simple. The one exception is a location's other side (R15d): its PIN signs in, and the switch
-  shows how many vendors it orders from today. *(Confirmed: per-store Sheet + per-store deployment;
-  owner-confirmed why.)*
+  shows how many vendors it orders from today. *(Confirmed: every row carries its store, and a
+  session opens one store, `mog.sessions`; owner-confirmed why.)*
 - **R17. Item catalog, vendor delivery cadence, storage areas, and the pick path are store-owned
   data, not code.** Identical software runs every store; all per-store difference lives in the store's
   data. *(Confirmed: invariant #3.)*
@@ -379,12 +375,12 @@ naive rebuild silently loses.*
 - **R19. Par-review flags over- and under-ordering from order history**, as an informational nudge
   only; the GM/KM makes the final call because they know what the operation actually needs. An
   over-flag only fires when there is a whole unit's worth to trim (guardrails so it is not noisy).
-  *(Confirmed: `History.gs` par-review; over-flag floors + 75% on-hand cutoff; owner-confirmed
+  *(Confirmed: `parReviewFlags_`, `OrderMath.gs`; over-flag floors + 75% on-hand cutoff; owner-confirmed
   informational-only.)*
 - **R20. The use-multiplier flag is off for slow-moving bulk items and fixed-size batch recipes.**
   Bulk items that cannot be ordered in smaller quantities, or are cheaper in bulk and do not spoil
   quickly, and batch recipes made to a set size, should not be scaled up by the day multiplier. The
-  point is to avoid over-ordering them. *(Confirmed: `readMasterItemMeta_` honors col M;
+  point is to avoid over-ordering them. *(Confirmed: `mog.items.use_mult`, `computeSuggestedQty_`;
   owner-confirmed which items.)*
 - **R21. Par is a roughly-one-day par with a deliberate safety buffer.** It is not a literal single
   day's usage: it accounts for order cutoff times (you order mid-day, before the day is done, so some
@@ -400,19 +396,17 @@ naive rebuild silently loses.*
   (R28) add the same vendor or items to many stores at once, and since 2026-11-02 each concept keeps a
   library per side (R29), `docs/MOG_Warehouse_Spec.md`. See growth seams.)*
 - **R23. One writer per kind of data; nothing syncs both ways.**
-  - The database owns the counts, the current order day, the overrides and the order log.
-  - A store's catalog (items, pars, vendors, storage areas, the pick path) is owned by its Sheet until the store moves, and copied one way into the database after every edit and nightly.
-  - A store moves its catalog to the database in one step, from its Sheet's menu: either copying the Sheet's catalog (only when the parity check passes, so every phone screen stays the same; the menu runs the check and refuses otherwise) or starting empty, for a store whose Sheet is an unused copy. From then on the app's editor (Manage Items, Manage Vendors, Storage Areas, Shelf to Sheet) writes the catalog there directly, on a computer. **Every store moved on 2026-10-19**: seven copied their Sheet's catalog; Rockville BOH, Rockville FOH and Tysons BOH started empty (set up from MarginEdge).
-  - The move also hands the database the store's order history (the Sheet's dates the database lacks, copied once) and the recap's recipients list (copied once). From then on the history screens, the Par Review flags and the recap email read them there; the recipients' GM row changes only on a computer. *(`docs/MOG_OneApp_Spec.md` T1, T2.)*
+  - The database owns everything a store has: its counts, the current order day, the overrides, the order log, its catalog (items, pars, vendors, storage areas, the pick path), the recap's recipients, the names of who counts, and its PINs (R15a).
+  - The app's editor (Manage Items, Manage Vendors, Storage Areas, Shelf to Sheet) writes the catalog there directly, on a computer. A phone changes only what R26 allows, and HQ only what R28 to R34 allow. The history screens, the Par Review flags and the recap email read the same rows; the recipients' GM row changes only on a computer. *(`docs/MOG_OneApp_Spec.md` T1, T2.)*
   - Every catalog change is logged (what, before and after, who, when) and can be undone; a change is refused, and nothing written, if a row it touches changed since the editor read it. *(One-app Phases 2 and 4, `docs/MOG_OneApp_Spec.md` E1-E4, S1-S5.)*
-  - After a store moves, its Sheet keeps the catalog it had and is never updated again; its catalog tools refuse and point to the app. *(Owner decision 2026-10-18, S2: no copy back.)*
-  - Nothing is copied back into the Sheet except a nightly backup of the order log.
-  - Why: two copies that both accept writes eventually disagree, and then nobody knows which is right. Moving the catalog's ownership to the database is the planned next step (the web editor on the database), done in one step per store so the catalog never has two owners. *(Confirmed: design record `docs/MOG_SupabaseMigration.md` §3, D9, D16; owner direction 2026-10-15.)*
+  - No Google Sheet holds anything current. The first ten stores had one each and moved on 2026-10-19: seven copied their Sheet's catalog; Rockville BOH, Rockville FOH and Tysons BOH started empty. The Sheets are frozen in Drive since 2026-11-20, read and written by nothing. *(Owner decision 2026-10-18, S2: no copy back.)*
+  - The safety copy is the nightly off-site backup of every table, restored by hand.
+  - Why: two copies that both accept writes eventually disagree, and then nobody knows which is right. *(Confirmed: design record `docs/MOG_SupabaseMigration.md` §3, D9, D16; owner direction 2026-10-15.)*
 - **R27. Removing a vendor or a storage area never removes items.**
   - Removing a vendor takes it off every list it was on and off every item's vendors; the items it supplied keep their active flag and have no primary vendor until someone picks one.
   - Removing a storage area takes its items off the lists in that area; the items stay in the catalog.
-  - Either way the items show as Unassigned in Manage Items, ready to be placed again.
-  - Why: nothing is lost by removing a vendor or an area, because the item list already shows which items need a vendor or an area. *(Confirmed: design record D23, owner 2026-10-17. Stores still edited in their Sheet deactivate a removed vendor's items instead.)*
+  - Either way the items show under Needs setup in Manage Items, ready to be placed again.
+  - Why: nothing is lost by removing a vendor or an area, because the item list already shows which items need a vendor or an area. *(Confirmed: design record D23, owner 2026-10-17.)*
 - **R24. A count belongs to its item, vendor and day, not to a row on a list.**
   - If the same item appears twice on one vendor's route, both rows share one count.
   - Two phones counting different items of the same vendor never overwrite each other.
@@ -428,7 +422,7 @@ naive rebuild silently loses.*
   - "Just today" par: the item's par for this order day only, on every list the item is on (one par per item, R6). An existing, active item can be added to a vendor's list for today only; it shows in its usual storage area. The next order day has none of these.
   - They count everywhere the day's numbers come from: the count screens, the Today cards, the nightly order log and the recap.
   - Each one confirms, records who made it, can be taken back on the phone, and leaves a flag in Manage Items: Apply makes it permanent (a logged, undoable catalog change), Dismiss clears the flag.
-  - "From now on" changes the catalog par itself (logged, with Undo), and only where the database owns the catalog (R23); everywhere else a phone offers "just today" only. Nothing that deletes or deactivates happens on a phone.
+  - "From now on" changes the catalog par itself (logged, with Undo). Nothing that deletes or deactivates happens on a phone.
   - Why: the person at the shelf sees a busy day or a stock-out coming and needs today's order right without a computer, while managers keep control of the standing catalog. *(Confirmed: `docs/MOG_OneApp_Spec.md` A2, Q1-Q4, owner 2026-10-18.)*
 - **R28. HQ adds to many stores at once; each store still owns its catalog.**
   - HQ (the maintainers, each signed in as themselves with the hq role, R30) adds a vendor, with starting delivery days, cutoff and contact, or new items (an LTO) to any set of stores in one save. Every store gets it or none does.
@@ -513,8 +507,8 @@ naive rebuild silently loses.*
 
 ### Data model
 
-*Conceptual entities. In the current implementation these map to tabs/columns in one Google Sheet
-per store; a rebuild would model them as tables. Column letters are breadcrumbs only.*
+*Conceptual entities. Today they are tables in one database's private `mog` schema; names in
+backticks are breadcrumbs only.*
 
 #### Entity: Store (one per location; the whole dataset is scoped to it)
 | Field | Type (conceptual) | Notes |
@@ -525,27 +519,26 @@ per store; a rebuild would model them as tables. Column letters are breadcrumbs 
 | side | BOH / FOH | Read from the location name; picks the store's concept library (R29). |
 | store PIN | secret | The store's street number. Gates app + editor. |
 | master PIN | secret | Gates destructive/admin actions. One code for every store, set in HQ (R15a). |
-| recipients | list of {name, email, active, GM?} | Who gets the recap email; the GM row comes first and changes only on a computer. Owned by the database once the store's editor moved (R23). |
-| configured? | boolean | False until first-run setup completes. |
+| recipients | list of {name, email, active, GM?} | Who gets the recap email; the GM row comes first and changes only on a computer (R23). |
 
 #### Entity: Item
 | Field | Type (conceptual) | Notes |
 |---|---|---|
-| item id | identifier | Stable key (MASTER_ITEMS col A). |
-| name | text | col B. |
-| pack / unit | text | col E. |
-| base par | number | col G. Shared across all the item's vendors (R6). Carries a safety buffer (R21). |
-| primary vendor | vendor ref | col C. Default order source (R7). |
-| eligible vendors | list of vendor refs | col O. Every vendor that can supply it (R7). |
-| use-multiplier | boolean | col M. Off = order flat to par, for bulk/batch items (R20). |
-| active | boolean | col L. |
-| notes | text | col N. |
+| item id | identifier | Stable key (`item_id`). |
+| name | text | |
+| pack / unit | text | `pack`. |
+| base par | number | `par`. Shared across all the item's vendors (R6). Carries a safety buffer (R21). |
+| primary vendor | vendor ref | `primary_vendor`. Default order source (R7). |
+| eligible vendors | list of vendor refs | `eligible_vendors`. Every vendor that can supply it (R7). |
+| use-multiplier | boolean | `use_mult`. Off = order flat to par, for bulk/batch items (R20). |
+| active | boolean | |
+| notes | text | |
 | warehouse route | {HQ item, place or HEH's own, store vendor} or none | Where the store takes an HQ item from and under which of its vendors (R34; schema v21). Set by HQ; part of the item, so Undo brings it back. A rename of the vendor follows; removing the vendor empties it. |
 
 #### Entity: Vendor
 | Field | Type (conceptual) | Notes |
 |---|---|---|
-| name | identifier (per store) | Also the vendor-tab header, which drives its item spine. |
+| name | identifier (per store) | A rename follows everywhere (R28). |
 | delivery cadence | 7 day-multipliers | One multiplier per weekday; 0 = no delivery that day (R3). Drives coverage (R2). |
 | cutoff time | time or null | Order-by time (informational). Part of why par carries a buffer (R21). |
 | contact | person, phone, email, how to order, order email, website, account #, notes (all optional) | Per store: each store has its own accounts. Shown on the phone's vendor card. Never passwords. (2026-11-01) |
@@ -573,11 +566,9 @@ per store; a rebuild would model them as tables. Column letters are breadcrumbs 
 | Field | Type (conceptual) | Notes |
 |---|---|---|
 | name, pack | text | Names unique ignoring case. |
-| par | cases | Over every location. |
 | average cost | money per case, 4 decimals | Set and moved only by deliveries received. |
 | handling fee | money per case | Never shown to a store. |
-| stores | list of store refs | The stores that may order it; none = every store. |
-| places | list of {place, low point} | The places it sits at (R34); each store's route decides which one its order comes from. Replaces v17's single "via" (retired in v21, dropped in v23). |
+| places | list of {place, low point} | The places it sits at (R34); each store's route decides which one its order comes from. |
 | stock | cases per place | Never below 0. A place is HEH's own, held at a store or held by a vendor (R34), one per holder name; Happy Supply never ships from a held one. |
 | moves | list of {when, who, location, cases (+/-), kind, order or transfer number, cost, reason, cases after, average after} | Every change to stock; never edited. Kinds: received, transfer out, transfer in, count, shipped (R32; a held place's delivery is a shipped move under its EL number, R33; a Happy Supply line into a holding store's place is a transfer out, then a transfer in at its check-in, R34). |
 
@@ -641,12 +632,13 @@ per store; a rebuild would model them as tables. Column letters are breadcrumbs 
 - **Rules applied:** R1, R2, R3, R4, R5, R21.
 
 #### Contract: Vendor day multiplier
-- **Inputs:** the vendor's 7-day cadence; today's weekday; the emergency-override flag.
+- **Inputs:** the vendor's 7-day cadence; today's weekday; the emergency-override flag; the vendor's day pick, if any.
 - **Logic:**
   ```
   m = cadence[vendor]; if none: return 0
   if not emergencyOverride: return m[today] or 0        // 0 = no delivery today
-  // emergency override: bridge to the next delivery
+  if pick[vendor] > 0: return pick[vendor]              // the user's answer beats the guess (R10)
+  // no pick: bridge to the next delivery
   for i in 0..6:
      v = m[(today + i) mod 7]
      if v > 0: return v
@@ -658,7 +650,7 @@ per store; a rebuild would model them as tables. Column letters are breadcrumbs 
 - **Inputs:** vendor; the per-item on-hand counts (and any user-adjusted quantities).
 - **Validations:** same-day check; offline queue drained first (R14).
 - **Outputs / side effects:** on-hand persisted per item a few seconds after the last change, with who saved it (R25); at the cycle's close, lines with positive suggested qty are logged to history and the recap email is sent if not already sent this cycle (R12).
-- **On failure:** the submit runs under an extended timeout; if the client aborts but the server finished, the app re-checks status and enters the app rather than double-submitting or stranding the user.
+- **On failure:** with no signal, or no answer in time, the counts wait in the phone's queue and go once the signal is back (R14). Saving the same count twice changes nothing.
 - **Rules applied:** R0, R12, R14, R25.
 
 #### Contract: New-day reset
@@ -695,7 +687,7 @@ per store; a rebuild would model them as tables. Column letters are breadcrumbs 
 | Only lines with a positive suggested quantity are logged. | History records what was actually meant to be ordered, not zero rows, which keeps the usage history clean. |
 | A count queued offline keeps its own day. | When it reaches the server after its day closed, it lands in that day as late evidence and is never ordered; the phone tells the KM. |
 | Storage areas and pick path stay in the user's manual order; everything else sorts A to Z. | The pick path is a physical walking route through the store; alphabetizing it would defeat the purpose. |
-| Same identical code ships to every store; all per-store difference is data. | Nine stores cannot each carry a code fork; isolation (R16) keeps a user out of other stores' data. |
+| Same identical code ships to every store; all per-store difference is data. | Stores cannot each carry a code fork; isolation (R16) keeps a user out of other stores' data. |
 | The recap retries on a send failure, but still lands at most once per cycle. | The recap is the accountability record of each day's order, so a silent miss is costly; a failed send is retried up to 3 times, and the last-sent date keeps it to one email (Q-INT-1, built). |
 
 ### Integration contracts
@@ -707,7 +699,7 @@ per store; a rebuild would model them as tables. Column letters are breadcrumbs 
 | Scheduler to recipients | Out | Recap email (the day's logged order) through a mail relay | Once per order cycle | The day still closes; a failed send is retried up to 3 times, still capped at once per cycle (Q-INT-1). |
 | Store staff to vendors | Out (outside MOG) | The actual purchase order, from the app's order list or a vendor's copied order | Per order | Not a MOG boundary; MOG's job ends at the order list. Documented so a rebuilder does not try to place orders from MOG. |
 | Database to off-site backup | Out | Every table, nightly | Nightly | A watchdog emails when no good backup is newer than 30 hours. |
-| MarginEdge | In | Vendor Items export (CSV), uploaded in the editor: vendors first, then the items they sell. Each product becomes one item under its MarginEdge name; the vendor bought from most recently is its primary. Items arrive with no par, pack or storage area. | Once, when a store's catalog is set up (stores whose editor is on the database) | A bad or wrong file is refused before anything is saved; one import is one logged change, undoable. Not yet: pack sizes (MarginEdge's API has them, the CSV doesn't) and cost. |
+| MarginEdge | In | Vendor Items export (CSV), uploaded in the editor: vendors first, then the items they sell. Each product becomes one item under its MarginEdge name; the vendor bought from most recently is its primary. Items arrive with no par, pack or storage area. | Once, when a store's catalog is set up | A bad or wrong file is refused before anything is saved; one import is one logged change, undoable. Not yet: pack sizes (MarginEdge's API has them, the CSV doesn't) and cost. |
 | Web editor and database | Both | The catalog tables, the change log, saves and Undo, order history, the Health Check | Per editor action (every store since 2026-10-19, R23) | Editor unusable until back; each save is all-or-nothing. |
 | **Future:** Toast (POS) | In (planned) | Sales / usage to inform pars | TBD | Not built; see growth seams. |
 
@@ -725,19 +717,13 @@ per store; a rebuild would model them as tables. Column letters are breadcrumbs 
 | Par-review window / min-orders (28 days / 3 orders) | How much history before flagging | Technical tuning of a business signal |
 | PIN lockout threshold + cooldown | Brute-force protection | **Technical** |
 | Live refresh (10s), autosave delay (~4s), "gone" after 90s unseen, names unused 30 days leave the picker | How quickly concurrent counters see each other (R25) | **Technical** |
-| Cache TTLs, mutation timestamps | Read freshness vs. speed | **Technical** (platform note) |
+| Snapshot reuse (~3s) | Read freshness vs. speed | **Technical** (platform note) |
 
 ### Growth seams
 
-- **Automate new-store onboarding (the biggest current constraint).** Standing up a new store today
-  is heavily manual: someone creates the store's Google Sheet, hooks it into the backend so the app
-  works, then hand-enters every vendor and every item. That manual build is the single largest source
-  of friction and the thing a rebuild should most reduce. The seam is a store-provisioning flow that
-  creates a store and seeds its catalog with little or no hand entry. Import from MarginEdge
-  (below) is the partial step built so far; the older Import Vendor CSV panel was retired in its
-  favor on 2026-10-20. Creating a store with no Google Sheet at all is specced (2026-11-01,
-  `docs/MOG_Warehouse_Spec.md` §3): the nightly close, the recap email and the setup need a home
-  that isn't a per-store Sheet first.
+- **Automate new-store onboarding.** Built 2026-11-15: HQ makes a store in one step (R15b), and its
+  items come from a concept library (R29) or the MarginEdge import below. Still by hand: putting the
+  store on the web (the store list and a build), and each item's par and storage area.
 - **Seed the catalog from MarginEdge.** Beyond cost, MarginEdge should be able to populate a store's
   item list, so onboarding a store becomes "pull the items" instead of "type in the items." The first
   version is built (2026-10-18): the Vendor Items CSV imported in the editor. Next steps are the API
@@ -788,38 +774,25 @@ per store; a rebuild would model them as tables. Column letters are breadcrumbs 
 
 ### Platform notes (safe to drop on rebuild)
 
-*Everything here is an accommodation of the current stack (a PWA plus Google Apps Script plus one
-Google Sheet per store). A rebuild on another stack can drop all of it and lose zero business
-behavior.*
+*Everything here is an accommodation of the current stack (a PWA, static pages, and a Postgres
+database reached through its functions). A rebuild on another stack can drop all of it and lose zero
+business behavior.*
 
-- **Order math was migrated out of sheet formulas into code** so the count path no longer depends on
-  reading a live spreadsheet's formula cells. On a real database this whole concern disappears; the
-  math (R1 to R3, R10) is the asset, not where it runs.
-- **Nine separate deployments** (8 stores plus a master template), identical code, config-in-data.
-  This is how the current platform does multi-tenancy; a rebuild would use one app with a store
-  dimension in the data. The isolation (R16) is a rule; the nine deployments are a workaround.
+- **One copy of the order math, in code** (`OrderMath.gs`): the build puts it in every store page and
+  in the nightly close, so the phone and the order log always agree. The math (R1 to R4, R10) is the
+  asset, not where it runs.
+- **One built page per store**, from one template: identical code, with the store's data in the
+  database. The isolation (R16) is a rule; the page per store is a hosting detail.
 - **Offline support is limited** by what a PWA plus service worker can cache and queue. Improving
   offline resilience is a stated goal; the requirement (R14, never lose counts) is the durable part.
-- **"Push" vs. "redeploy"**: the phone app reads a versioned snapshot of the backend, so backend
-  changes need an explicit version bump. Pure deployment mechanics.
 - **Service-worker cache versioning**: the phone app caches its shell; a version bump evicts stale
   copies. PWA-specific.
-- **Execution-time limits, cache TTLs, lock service, mutation timestamps, batched reads/writes**: all
-  present to stay within Apps Script quotas and to serialize concurrent edits on a Sheet. A
-  transactional database makes these moot.
-- **Web editor served from the same URL via a different route (`doGet?page=…`), PIN-gated,
-  desktop-only, token in the URL across page loads**: a consequence of hosting the editor inside the
-  same Apps Script web app as the phone API. A rebuild would just have an authenticated admin UI.
-- **Vendor "tabs," a hidden vendor template, a B1 header driving the item spine, storage-area and
-  pick-path stored in SETUP columns**: spreadsheet-shaped storage. The entities in the data model
-  above are the durable form.
-- **Supabase specifics (2026-10)**: private tables reachable only through SQL functions, a per-store
-  sync key for the Apps Script side, a public publishable key in the app, the per-store `phone_direct`
-  switch, and the one-time "Move this store to Supabase" step. All migration scaffolding or platform
-  security; the rules they serve are R14, R15, R23 and R24.
-- **Every server function private except a reviewed list (`tests/public_surface.test.js`)**: how the
-  current backend enforces R15's single door, because Apps Script exposes every public function to
-  any page it serves.
+- **Supabase specifics**: private tables reachable only through SQL functions, a public publishable
+  key in the app, and the per-store switches `phone_direct`, `editor_direct` and `close_direct` left
+  from the move off the Sheets (on at every store). The rules they serve are R14, R15, R23 and R24.
+- **Every database function closed to the public key except a reviewed list** (each schema file's
+  lockdown block, checked by `supabase/tests/check_api.sh`): how the current backend enforces R15's
+  doors, because anyone can read that key in the app.
 
 ---
 

@@ -9,7 +9,7 @@ Not auto-loaded. Moved here unchanged on 2026-11-12 to keep session start small;
 
 ```
 mog-mobile/
-├── CLAUDE.md                    This file. Load-on-start anchor.
+├── CLAUDE.md                    Loaded at every session start: layers, invariants, conventions.
 ├── ONBOARDING.md                A second maintainer's setup (Donny) and his session-start / wrap-up prompts.
 ├── README.md                    Human-facing docs (architecture, add-a-store walkthrough).
 ├── .github/workflows/gates.yml  CI: node tests/run_all.js, then the SQL in PGlite, on every push and pull request.
@@ -22,25 +22,22 @@ mog-mobile/
 ├── deploy.py                    python deploy.py --relay: push and redeploy the mail relay. The store targets were retired in step 5 (2026-11-20).
 ├── icons/                       Branding (heh-180.png, rp-180.png, etc.).
 ├── template/                    PER-STORE PWA SOURCE.
-│   ├── index.html               (311 KB — the store app UI).
-│   ├── sw.js                    (6.9 KB — store SW).
+│   ├── index.html               The store app.
+│   ├── sw.js                    The store app's service worker.
 │   ├── hq/index.html            HQ control (schema v11): add a vendor or a concept's LTO items to many stores at once. build.py
 │   │                            publishes it at hq/ with catalogEdit.js beside it; sign-in is a person's own HQ passphrase.
 │   │                            Libraries (schema v12): each concept's standard items per side, started from a store,
 │   │                            edited item by item, and sent to stores like an LTO ("Set up stores from it"). The page is
-│   │                            the order guide's computer look with the HEH brand (sidebar: New LTO, LTOs, Libraries, Vendors,
-│   │                            Vendor names); heh-logo.svg and the concept marks beside it come from the HEH brand kit.
+│   │                            the order guide's computer look with the HEH brand; heh-logo.svg and the concept marks beside it come from the HEH brand kit.
 │   │                            hq/ltos.js (schema v14): each concept's LTOs, where each stands at each store, and Send to
 │   │                            more stores, Make it standard, End and Roll back (rules in catalogEdit.js commitHqLto).
 │   │                            hq/stores.js (schema v26, Sheet retirement step 4): Stores (every store, its PIN, its nightly
 │   │                            close; Change PIN; the one manager PIN for every store) and New store (one save, in the
 │   │                            picked concept's colours and logo; an-mark.svg and leid-mark.svg beside it). Gate: hq_stores.
-│   │                            hq/warehouse.js (schema v13, pages rebuilt in v20): HEH STOCK: Stock (every item at each place, On the way), Items, Places, Who took what; Incoming (vendor
-│   │                            orders in, transfers), Products and prices and Stock history, for the warehouse role. Each
-│   │                            person sees the sections their roles (hq, warehouse) open. Orders (schema v16): the store
-│   │                            orders sent from the phone, Ship from a location; a product's Send to stores links an item
-│   │                            a store has, or adds one (catalogEdit.js commitHqProduct; the hq role too). Elpis (schema v17):
-│   │                            HEH's stock held at Elpis, the deliveries the close records, Mark received for a store.
+│   │                            hq/warehouse.js (schema v13, pages rebuilt in v20): HEH STOCK: Stock (every item at each place, On the way),
+│   │                            Items (and which stores order each, from which place: catalogEdit.js commitHqRoutes), Places,
+│   │                            Incoming (vendor orders in, transfers), Orders (sent from the phones; Ship), Who took what,
+│   │                            Stock history. Each person sees the sections their roles (hq, warehouse) open.
 │   └── editor/                  The editor on Supabase (one-app Phases 2 and 4): catalogEdit.js (Manage Items, Manage Vendors,
 │                                Storage Areas and Shelf to Sheet over the catalog tables, gated against Items.gs / Vendors.gs /
 │                                PickPath.gs) + host.js (runs the pages and Editor Home as static pages) + meImport.js
@@ -52,11 +49,11 @@ mog-mobile/
 │                                since 2026-11-01, with each vendor's contact; Storage areas and Shelf to Sheet since 2026-11-11,
 │                                Shelf to Sheet with drag; the Manage home, with the Health check in its Needs attention since
 │                                2026-11-11; the change log). The Apps Script ManageItems, ManageVendors, StorageAreas,
-│                                ReorderPickPath and HealthCheck pages stay for the Sheet dialog and /exec only. On a computer every page runs
+│                                ReorderPickPath and HealthCheck pages run nowhere since step 5 (2026-11-20). On a computer every page runs
 │                                inside the app, in a frame beside its sidebar (?embed=1, spec U2). build.py publishes it at
 │                                <slug>/editor/ for a store marked "editor": "supabase" (every store), and --preview for a test store.
-├── apps-script/                 APPS SCRIPT SOURCE.
-│   ├── README.md                Apps Script workflow docs (setup + day-to-day).
+├── apps-script/                 THE RETIRED PER-SHEET BACKEND, a build source: build.py reads OrderMath, Concepts, RecapEmail, Sync and the editor pages.
+│   ├── README.md                What the folder is still for.
 │   ├── MOGApi.gs                Core API surface for PWA ↔ Sheet (doGet/doPost, api_* fns, page routing).
 │   ├── Core.gs                  Global constants, generic helpers, menu/onOpen/onEdit/triggers, order-cycle date helpers.
 │   ├── Vendors.gs               Vendor add/import/remove/recalibrate, cadence, templates, H2 formula.
@@ -112,7 +109,7 @@ mog-mobile/
 │   ├── schema_v18.sql           HQ remembers a device: mog_hq_remember (30 days from each open, the sign-in's "Remember this device" box) and mog_hq_signout (Sign out ends the sign-in on the server) (run after v17).
 │   ├── schema_v19.sql           Elpis on one page: mog.wh_products.concept (the concept whose stores carry a held product), saved by mog_wh_save, read in mog_wh_data (run after v18).
 │   ├── schema_v20.sql           HEH's stock at three places (W2c): a place's kind (held_store, count_how), mog.wh_product_places (an item's places and low points), a Happy Supply line into a place (to_location), the close and the phone by place, mog_wh_taken (run after v19).
-│   ├── schema_v21.sql           Routes: mog.items.wh_place and wh_vendor (a store item's place and the vendor it's ordered under, on its row), every stock reader by route (the close, the phone, Send), routes in mog_wh_data; via, par and stores unread until v23 (run after v20).
+│   ├── schema_v21.sql           Routes: mog.items.wh_place and wh_vendor (a store item's place and the vendor it's ordered under, on its row), every stock reader by route (the close, the phone, Send), routes in mog_wh_data; via, par and stores unread, dropped in v24 (run after v20).
 │   ├── schema_v22.sql           An inactive HQ item or a closed place stops its routes: the close's step, the phone's read and Send skip them (no table change) (run after v21).
 │   ├── schema_v23.sql           Sheet retirement step 2: mog.stores.close_direct, the once-per-cycle recap flag in mog.store_state, mog.night_log, mog.close_cycle
 │                                (v17's close without the key), the nightly function's mog.night_* SQL, mog_sync_night / mog_sync_set_recap_sent (run after v22).
@@ -121,15 +118,14 @@ mog-mobile/
 │   ├── schema_v25.sql           The nightly close is due from midnight, not 3:30 AM (mog.night_due; Sheet retirement step 3, run after v24).
 │   ├── schema_v26.sql           HQ → Stores (Sheet retirement step 4): mog_hq_stores (a new store in one transaction, a store's PIN,
 │                                the one manager PIN), mog.manager_pin and its lock trigger, mog_sync_set_pins refused once Supabase
-│                                closes the store (PINS_IN_HQ), mog_hq_data's store fields (run after v25; has `delete` in two
-│                                function bodies, so it's pasted in the SQL Editor, not run through the connector).
+│                                closes the store (PINS_IN_HQ), mog_hq_data's store fields (run after v25).
 │   ├── schema_v27.sql           Apps Script's close and recap flag refused once Supabase closes the store: mog_sync_close_cycle and
 │                                mog_sync_set_recap_sent answer CLOSE_DIRECT while close_direct is on (Sheet retirement step 5, item 1; run after v26).
 │   ├── schema_v28.sql           MarginEdge invoices for Order history's Invoices: mog.me_invoices (Grok Bot's, by MarginEdge orderId),
 │                                mog.me_units, mog.me_vendor_aliases, mog.me_intake (the key's hash); mog_invoices_put (Grok Bot, its key)
 │                                and mog_invoices (each vendor order matched to a scanned invoice; the store's token). Run after v27.
 │   ├── schema_v29.sql           A vendor's MarginEdge name (mog.vendors.me_name, meName in the editor's rows), set per store on the
-│                                Vendors page; mog_invoices matches an order on it too. Run after v28 (in the SQL Editor: it has delete).
+│                                Vendors page; mog_invoices matches an order on it too. Run after v28.
 │   ├── schema_v30.sql           The 19 retired mog_sync_* functions closed to the public key (audit #57); no new function.
 │                                Run after v29 (connector-safe: no delete).
 │   ├── schema_v31.sql           The maintainer's alert (audit #38): mog.night_alerts; mog.night_problems (a close still due an hour
@@ -161,7 +157,7 @@ mog-mobile/
 │                                store-PIN session, plus srName). Run after v37 (connector-safe: no delete, truncate or drop).
 │   ├── schema_v39.sql           HQ → Stores deletes a test store: mog.store_rows, mog.store_retire, mog.stores_retired (each
 │                                deleted store's record; New store refuses its address for good), mog_hq_stores 'retirePreview' and
-│                                'retire'. Run after v38 in the SQL Editor (its bodies say delete, so not through the connector).
+│                                'retire'. Run after v38.
 │   ├── schema_v40.sql           HQ → Stores → Edit store: mog.store_edit (a store's site, code, delivery address and test
 │                                tick; the name made as New store makes it) behind mog_hq_stores' 'edit' action;
 │                                mog.stores.edited_at and edited_by, which mog_hq_data returns. Run after v39 (connector-safe: nothing in it removes a row).
@@ -181,17 +177,17 @@ mog-mobile/
 │                                mog.night_test (a test email), mog.backup_watch_test (the watchdog's test email), mog.night_alert_test (v31's alert),
 │                                mog.unscanned_test (v33: one store's weekly unscanned-invoices email to one address).
 │   ├── functions/close/         The Edge Function `close` (index.ts: the secret, the database, the mail relay's address; core.mjs: the close, the recap, the shadow, relayMailer;
-│                                shared.mjs: OrderMath.gs + Concepts.gs + RecapEmail.gs, GENERATED by build.py). Deployed on the maintainer's go.
+│                                shared.mjs: OrderMath.gs + Concepts.gs + RecapEmail.gs, GENERATED by build.py). Deployed through the connector (skill mog-deploy-workflow).
 │   ├── phones_direct.sql        Turns phone_direct on for every moved store (Move does it itself since 2026-10-17; this is the fallback).
 │   ├── backup_role.sql          The nightly backup's read-only login, mog_backup (pasted by a maintainer in the SQL Editor: it shows the
 │                                new password once, for the private repo SebHEH/mog-backup's secret). Re-running rotates the password.
-│   └── tests/                   smoke.sql … smoke_v44.sql (logic, run in the SQL Editor or the connector; v25 on rolls itself back) + check_api.sh (public-key lockout)
-│                                + plants_v35.json, plants_v37.json, plants_v38.json, plants_v39.json, plants_v40.json (each version's planted defects for the skill's plant.py)
-│                                + test_store_elpis.sql (SQL Editor: two nights' held-place deliveries on the TEST store, which never closes, by route since v21)
+│   └── tests/                   smoke.sql and smoke_vN.sql (logic, run in the SQL Editor or the connector; v25 on rolls itself back) + check_api.sh (public-key lockout)
+│                                + plants_vN.json (a version's planted defects, for the skill's plant.py)
+│                                + test_store_elpis.sql (SQL Editor: two nights' held-place deliveries on the TEST store rprfotest, deleted since: give it another test store's slug)
 │                                + run_pglite.mjs (every schema and smoke file in PGlite; CI runs it)
 │                                + backup_role_pglite.mjs (backup_role.sql as a non-superuser like Supabase's postgres; CI runs it)
 │                                + night_schedule_pglite.mjs (night_schedule.sql with stand-ins for Vault, pg_net, pg_cron; CI runs it)
-│                                + night_shadow_check.sql (reads only: the night's shadows against Apps Script's log, and the night log).
+│                                + night_shadow_check.sql (reads only: the last three days' closes and recaps; its other half compares shadows, which ended 2026-11-15).
 ├── tests/                       Node gates that run the real .gs code: `node tests/run_all.js`. Tests live here, never under apps-script/.
 │                                preview_server.js (not a gate): the built app, editor and HQ against the fake Supabase (preview_start "mog-preview").
 │                                store_ns.test.js: each store's storage key (stores.json ns, build.py's LEGACY_NS) equals what app v0.34.1 took from its old /exec address.
@@ -202,11 +198,14 @@ mog-mobile/
 │   ├── MOG_OneApp_Spec.md       Agreed spec: the ordering app and the editor become one app per store (decisions A1-A7, P1-P4, phases).
 │   ├── MOG_Warehouse_Spec.md    Agreed spec (2026-11-01): the warehouse (Happy Supply), the concept library, stores without a Sheet, and their build order.
 │   ├── MOG_LTO_Spec.md          Agreed spec (2026-11-02): LTOs as records in HQ (End, Roll back, Make it standard; schema v14, HQ side built) and new LTO items at the top of a store's Items page (built 2026-11-02).
-│   └── MOG_SessionHandoff_*.md  Per-session handoffs (newest @-imported above).
+│   ├── MOG_SheetRetirement_Spec.md  Agreed spec: the stores' Sheets retired, in five steps (finished 2026-11-20).
+│   ├── MOG_LogicBlueprint.md    The business rules the owner confirmed (answers: MOG_Blueprint_Questionnaire.md). The .html is GENERATED from it.
+│   ├── MOG_OrderingApp_KM_Brief.md  What the app does for a KM, written from the code.
+│   ├── MOG_AuditMap.md          When each area was last audited; the findings are in MOG_Audit_<date>.md.
+│   ├── MOG_CurrentState_Archive.md and archive/   What CurrentState and CLAUDE.md no longer hold.
+│   └── MOG_SessionHandoff_*.md  Per-session handoffs (CLAUDE.md @-imports the newest).
 ├── .claude/
 │   └── skills/                  Repo-specific skills.
 ├── _preview/                    GENERATED, git-ignored: build.py --preview output (app + editor) for Supabase test stores (rprfotest).
-└── rpr/ rprfo/ rpt/ rptfo/      GENERATED — do not edit.
-    rpfr/ rpfrf/ tnyt/ tnytf/    (per-store dirs from build.py)
-    tnyr/ tnyrf/ leidtysonsf/
+└── hq/ and one folder per store GENERATED by build.py: do not edit.
 ```

@@ -1,5 +1,7 @@
 # Claude Code task: act on the 2026-10-30 audit
 
+> **Archived: don't run it.** What is still open is in `docs/MOG_Audit_2026_12_02.md` and CurrentState's held-back list.
+
 Paste this file's contents into Claude Code at the repo root, or tell Claude Code: "Read `MOG_ClaudeCodeTask_2026_10_30.md` and start with Batch A."
 
 ---

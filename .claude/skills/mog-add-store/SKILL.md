@@ -105,7 +105,6 @@ midnight its time; if anything was ordered, a `recap` row and the email at its r
 
 ## After HQ's Edit store: "Update <slug>" (schema v40)
 
-**Needs schema v40 live** (`mog.store_edit`); before it, a save says Edit store needs schema v40.
 HQ → Stores → **Edit** changes a store's site (its name), store code, delivery address and test tick
 in Supabase, at once for HQ, Manage, the recap and the phones' catalog. Its page and the hub read
 `stores.json`, so when HQ's card says *Tell Claude "Update <slug>"* (a new name, address or test

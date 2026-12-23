@@ -19,7 +19,7 @@ Redrawn for the Supabase-only system (the Sheets retired 2026-11-20). Each audit
 | 5 | HQ and Happy Supply | `template/hq/*` | `f6e451b` (2026-12-22) | #74 to #80; 2026-12-22: #106, #113, #114, #116 |
 | 6 | Build, deploy, CI and gates | `build.py`, `deploy.py`, `stores.json`, `.github/`, `tests/`, `supabase/tests/`, `.claude/skills/*/scripts/` | `f6e451b` (2026-12-22) | #81 to #92 (#21, #34 carried as #81, #86); 2026-12-22: #117 |
 | 7 | Retired Apps Script | the rest of `apps-script/` | `f6e451b` (2026-12-22) | #93 to #96 (#30 regressed, as #96); 2026-12-22: no new item |
-| 8 | Docs | `CLAUDE.md`, `ONBOARDING.md`, `README.md`, `MOG_ClaudeCodeTask_2026_10_30.md`, `docs/` (not `docs/archive/`) | `f6e451b` (2026-12-22) | #97 to #104, and #87 (#31 carried as #99); 2026-12-22: #126 |
+| 8 | Docs | `CLAUDE.md`, `ONBOARDING.md`, `README.md`, `docs/` (not `docs/archive/`) | `f6e451b` (2026-12-22) | #97 to #104, and #87 (#31 carried as #99); 2026-12-22: #126 |
 
 The manifest before 2026-12-02 (four Apps Script-era areas, last swept `8a8de37` on 2026-07-29) is superseded; the 2026-10-30 audit ([MOG_Audit_2026_10_30.md](MOG_Audit_2026_10_30.md), items #20 to #37, A11) never landed its rows here.
 

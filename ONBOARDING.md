@@ -10,7 +10,6 @@ You and Sebastian both maintain it. The rules for two people are in [CLAUDE.md](
 - [ ] **Supabase:** an invite to the organization **HEH** as **Developer**. It expires after 24 hours.
 - [ ] **PINs:** the store and master PINs, from Sebastian through the password manager.
   - Never paste a PIN into a chat.
-  - Never sign in at `rprfotest`: it uses rprfo's real PIN.
 
 ## 2. Tools
 
@@ -30,7 +29,6 @@ Mac (Terminal, with Homebrew):
 brew install git python node
 ```
 
-Turn on the Apps Script API for your Google account: open <https://script.google.com/home/usersettings> and switch **Google Apps Script API** to On. `clasp` can't push without it.
 
 ## 3. Set up Claude
 
@@ -59,7 +57,7 @@ Don't edit files, commit, deploy or run SQL.
 
 ## 4. Apps Script: nothing to set up
 
-The stores' Sheets were retired in Sheet retirement step 5 (2026-11-20): their web apps are archived and nothing deploys to them, so there is no per-store permission or test deploy. The only Apps Script project left is the mail relay (`mail-relay/`, `python deploy.py --relay`). Deploying it is rare; read CLAUDE.md, Two maintainers, rule 5 first.
+The stores' Sheets were retired in Sheet retirement step 5 (2026-11-20): their web apps are archived and nothing deploys to them, so there is no per-store permission or test deploy. The only Apps Script project left is the mail relay (`mail-relay/`, `python deploy.py --relay`). Deploying it is rare; read CLAUDE.md, Two maintainers, rule 5 first. It needs `clasp login` and the **Google Apps Script API** switched on at <https://script.google.com/home/usersettings>.
 
 ## 5. Start of every session: paste this
 

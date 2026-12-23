@@ -51,7 +51,6 @@ If this doc and `CLAUDE.md` conflict on a fact, `CLAUDE.md` wins for structure a
   3. `bash supabase/tests/check_api.sh <project_url> <publishable_key>` ([supabase/tests/check_api.sh](../supabase/tests/check_api.sh));
   4. merge the pull request; then edit the store in HQ → Stores and tell Claude "Update <slug>" when the card asks.
 
-  Until step 1, a save says "Edit store needs schema v40 in Supabase": nothing changes.
 
 - **Schema v38: Store Reports' sign-in; its tables and key are in the live database** (read 2026-12-10: `mog.sr_signins` and `mog.sr_signin` with one key row; `check_api.sh` 207/207 the same day; who ran it and its smoke not recorded) (Donny, 2026-12-09; branch `donny/sr-signin`; Logic Blueprint R15; the contract in [docs/MOG_ProjectNotes.md](MOG_ProjectNotes.md), Store Reports sign-in). Store Reports' server asks `mog_sr_signin_new` for a one-time code with its own key, its button opens `<slug>/#sr=<code>`, and the app trades the code (`mog_sr_signin`) for the store session a PIN gives, counting under the name Store Reports sent. PGlite: smoke_v38 24/24, 17 planted defects caught; gate `sr_signin` (26 controls). The app (v0.43.0, store cache v89) is in this change for the canary `rprfo` only; the other nine stores follow once it's checked there. The maintainer's steps, in order:
   1. paste [supabase/schema_v38.sql](../supabase/schema_v38.sql) in the SQL Editor (no `delete`, `truncate` or `drop` in it, so the connector can run it too);
@@ -228,12 +227,6 @@ If this doc and `CLAUDE.md` conflict on a fact, `CLAUDE.md` wins for structure a
    - A same-day manual close from the Sheet, followed by that night's close of the same day, replaces the day's order log with an empty one.
    - Turning Emergency Override off before 3:30 AM drops the vendors ordered under it from that night's log and email.
    - A per-vendor day pick can be saved while Override is off.
-   - The blueprint is still out of date in places (R5, R12, R14 and the Import Vendor note were fixed 2026-10-20):
-     - the count-flow steps;
-     - R1 cites the wrong file;
-     - the R10 pseudocode leaves out the per-vendor pick;
-     - R27's wording;
-     - R16's evidence.
 8. **Redundancy items held back on 2026-10-20:**
    - `VENDOR_META` is empty, but the equivalence gate compiles an older revision against the same constant list.
    - The nightly recipients copy is a no-op on all 10 stores; the `recipients_people` gate is built around it.

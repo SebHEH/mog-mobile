@@ -86,7 +86,7 @@ It must end `LESSONS CHECK: PASS`. On an UPDATE-IN-PLACE day the later session's
 When the session shipped that kind of change AND the blueprint exists:
 
 1. Edit `docs/MOG_LogicBlueprint.md` — update the affected rule/flow/section, and bump the `current_as_of: <commit> (<date>)` stamp to the session's commit + today.
-2. Regenerate the HTML: `python C:/Users/sebcn/.claude/skills/project-logic-blueprint/scripts/render_blueprint_html.py docs/MOG_LogicBlueprint.md` (the branded HTML, if one is ever made, is a separate hand-styled artifact that does NOT auto-regenerate — say so in the doc header).
+2. Regenerate the HTML: `python "$HOME/.claude/skills/project-logic-blueprint/scripts/render_blueprint_html.py" docs/MOG_LogicBlueprint.md` (the branded HTML, if one is ever made, is a separate hand-styled artifact that does NOT auto-regenerate — say so in the doc header).
 3. The blueprint edits ride in the same session commit as the code + handoff docs.
 
 Do **not** touch the blueprint for pure plumbing, deploy mechanics, UI/CSS, i18n, or bug fixes that don't change a stated rule — those are handoff/CurrentState material only. When unsure whether a change is "logic," ask: *would a rebuild on another stack behave differently because of it?* If yes, bump the blueprint; if no, leave it. (See the global `project-logic-blueprint` skill for what the doc is and how it's structured.)

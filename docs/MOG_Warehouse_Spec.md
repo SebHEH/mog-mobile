@@ -127,7 +127,7 @@ A store orders from Happy Supply in its order guide like any vendor, and the ord
 - Happy Supply is added to the Roll Play stores with W2's first products, in one HQ rollout per store (vendor and items in one change, one Undo), not before.
 - **Stock never goes below 0.** A ship or transfer that would is refused until Dan counts that product at that location; the count logs the difference with a reason.
 - **CI runs the real SQL.** The PGlite runner is committed with W1, and CI runs the schema chain and the smoke files on real Postgres (the repo's first npm dependency, pinned).
-- **Schema number:** the next free one when the file is written (pull, then check `supabase/`). Numbers aren't held for a person: either maintainer may build the audit fix (`MOG_ClaudeCodeTask_2026_10_30.md` C2), and whichever schema file comes first takes v13.
+- **Schema number:** the next free one when the file is written (pull, then check `supabase/`). Numbers aren't held for a person: either maintainer may build the audit fix (`docs/archive/MOG_ClaudeCodeTask_2026_10_30.md` C2), and whichever schema file comes first takes v13.
 
 **Where Dan works.** The HQ page (`/hq/`), with a Happy Supply section in its sidebar, shown by role. The approved HQ mockup already draws it there ("Happy Supply, inside the same HQ", its Orders board: https://claude.ai/artifact/3pJWHSWbMxVUyaRjmXkXqg). The warehouse screens go in their own file beside the page (`template/hq/warehouse.js`); the page is 83 KB already.
 
