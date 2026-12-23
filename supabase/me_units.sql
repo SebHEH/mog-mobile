@@ -12,7 +12,8 @@
 --   Roll Play - Falls Church   rpfr, rpfrf   (the Founders stores)
 --   Teas'n You                 tnyt, tnytf   (the Tysons stores)
 --   Teas'n You - Rockville     tnyr, tnyrf
--- Not linked: Lei'd Poke (leidtyson is a TEST store), ăn and Nue/Chasin' Tails (no MOG store).
+-- Not linked: Lei'd Poke Tysons FOH (leidtysonsf: no invoice of its MarginEdge location has come in,
+-- read 2026-12-23; link it here and in mog.sr_stores once it orders), ăn and Nue/Chasin' Tails (no MOG store).
 -- A wrong pair is fixed with an update on mog.me_units.
 
 insert into mog.me_units (me_unit_id, slug, me_unit_name)

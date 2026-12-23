@@ -31,7 +31,7 @@ for (const g of gates) {
   const t0 = Date.now();
   const r = spawnSync(process.execPath, [path.join(dir, g)], { encoding: 'utf8' });
   const out = (r.stdout || '') + (r.stderr || '');
-  const last = out.trim().split('\n').pop();
+  const last = (r.stdout || '').trim().split('\n').pop();   // not stderr's: a Node warning there isn't the gate's last word (audit #141)
   const secs = ((Date.now() - t0) / 1000).toFixed(1);
   // Exit 0 alone isn't a pass: a gate whose async main awaits a promise that
   // never settles stops with no output and exit 0 (found writing

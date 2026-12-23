@@ -1,17 +1,17 @@
 -- =====================================================================
 -- MOG — the TEST store's held-place deliveries (run in the SQL Editor)
 -- =====================================================================
--- For first use on Rosslyn FOH (TEST), 'rprfotest' (2026-11-03; read by
--- route since schema v21, 2026-11-05). The TEST store has no Sheet, so no
--- 3:30 AM close ever runs there (D21). This file stands in for two nights'
+-- Put the test store's web address (its slug) in the last line first. None is
+-- left since 2026-12-10: make one in HQ → Stores → New store with Test store
+-- ticked. This file stands in for two nights'
 -- closes: it writes the TEST store's order log for the two days before
 -- today and runs the close's own step, mog.wh_held_from_log, for each, so
 -- its "To check in" list and HQ's Stock page get two open deliveries per
 -- held place (Elpis, or a place held at another store).
 --
 -- Run it after HQ has routed at least one TEST item from a held place:
--- HQ → HEH STOCK → Items → the item → its Stores table → Rosslyn FOH
--- (TEST), from that place, under the TEST store's vendor for it. It orders
+-- HQ → HEH STOCK → Items → the item → its Stores table → the TEST store,
+-- from that place, under the TEST store's vendor for it. It orders
 -- every active TEST item routed from a held place, under its route's
 -- vendor: 2 cases each two days ago, 1 case each yesterday.
 --
@@ -94,4 +94,4 @@ begin
 end;
 $$;
 
-select * from pg_temp.test_store_held_deliveries('rprfotest');
+select * from pg_temp.test_store_held_deliveries('PUT-THE-TEST-STORE-HERE');
