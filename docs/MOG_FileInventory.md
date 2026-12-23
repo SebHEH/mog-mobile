@@ -183,7 +183,7 @@ mog-mobile/
 │                                new password once, for the private repo SebHEH/mog-backup's secret). Re-running rotates the password.
 │   └── tests/                   smoke.sql and smoke_vN.sql (logic, run in the SQL Editor or the connector; v25 on rolls itself back) + check_api.sh (public-key lockout)
 │                                + plants_vN.json (a version's planted defects, for the skill's plant.py)
-│                                + test_store_elpis.sql (SQL Editor: two nights' held-place deliveries on the TEST store rprfotest, deleted since: give it another test store's slug)
+│                                + test_store_elpis.sql (SQL Editor: two nights' held-place deliveries on a test store: make one in HQ first and put its slug in)
 │                                + run_pglite.mjs (every schema and smoke file in PGlite; CI runs it)
 │                                + backup_role_pglite.mjs (backup_role.sql as a non-superuser like Supabase's postgres; CI runs it)
 │                                + night_schedule_pglite.mjs (night_schedule.sql with stand-ins for Vault, pg_net, pg_cron; CI runs it)
