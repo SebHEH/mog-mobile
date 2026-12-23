@@ -1661,7 +1661,9 @@
       if (sh) { W.ord.rows[sh] = W.ord.rows[sh] || {}; W.ord.rows[sh].cases = t.value; return updateShip(); }
     });
 
-    return { views: VIEWS, fetch: fetchData, take, render, badges, clear: () => { W.data = null; } };
+    // take: HQ's reload, after a save on another page too. The order on screen
+    // stays, as after refresh() (audit #136).
+    return { views: VIEWS, fetch: fetchData, take: d => { take(d); stayOn(); }, render, badges, clear: () => { W.data = null; } };
   }
 
   root.HQWarehouse = { logic: logic, create: create };

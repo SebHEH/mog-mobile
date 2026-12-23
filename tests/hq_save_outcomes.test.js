@@ -8,6 +8,8 @@
 //   - #75: a store PIN saved, then HQ's reload failing: no "Saving…" left on
 //     screen, no unhandled rejection, the saved text kept with what to do;
 //     HQ's save() over a failed reload says it saved, not "Not saved".
+//   - #136: an order shipped or received by the time HQ reads everything again
+//     after a store's save stays on screen, as in #80.
 //   - #141: Start a library, its save's answer lost: the library is drawn once
 //     HQ reads it back, whoever started it; the card says "not saved yet" only
 //     while HQ knows it.
@@ -95,7 +97,9 @@ async function whPage(src, rpc) {
 }
 // #80: the answer to Receive, or to Ship, is lost. The page stays on that
 // order, done or still to do, so a second press can't take the next one.
-async function orderLost(src, ship, landed) {
+// hqReads: it's done by the time HQ reads everything again after a store's
+// save (its load() calls take, #136).
+async function orderLost(src, ship, landed, hqReads) {
   const p = await whPage(src, async (fn, q, data) => {
     if (fn === 'mog_wh_data') return { ok: true, data };
     if (landed) (ship ? data.orders : data.pos).find(x => x.id === (q.p_ship || q.p_receipt).id).status = ship ? 'shipped' : 'received';
@@ -110,7 +114,8 @@ async function orderLost(src, ship, landed) {
   p.view.v = ship ? 'wh-orders' : 'wh-incoming';
   p.wh.render(p.view.v);
   await p.fire('click', p.box(ship ? { 'data-whosel': '2' } : { 'data-whsel': 'po:2' }));
-  await p.fire('click', p.box({ 'data-wh': ship ? 'ord-ship' : 'po-receive' })); await tick();
+  if (hqReads) { (ship ? p.data.orders : p.data.pos)[0].status = ship ? 'shipped' : 'received'; p.wh.take(p.data); p.wh.render(p.view.v); }
+  else { await p.fire('click', p.box({ 'data-wh': ship ? 'ord-ship' : 'po-receive' })); await tick(); }
   const body = p.els[ship ? 'who-body' : 'whn-body'].innerHTML, panel = body.slice(body.indexOf('<h2>'), body.indexOf('<table>'));
   return [/NO-2 |NO-2</.test(panel), /data-wh="(po-receive|ord-ship)"/.test(body)].join();
 }
@@ -276,6 +281,8 @@ async function suite(src) {
     for (const ship of [false, true]) {
       const done = await orderLost(src[WH], ship, true), not = await orderLost(src[WH], ship, false);
       if (done !== 'true,false' || not !== 'true,true') bad('#80 ' + (ship ? 'Ship' : 'Receive') + ' with no answer: that order stays on screen', [done, not]);
+      const read = await orderLost(src[WH], ship, true, true);
+      if (read !== 'true,false') bad('#136 ' + (ship ? 'shipped' : 'received') + ' by the time HQ reads again: that order stays on screen', read);
     }
   } catch (e) { bad('#78, #80 threw: ' + (e.stack || e)); }
   try {
@@ -304,6 +311,7 @@ const CONTROLS = [
   { name: '#80 no answer read as not saved', file: WH, find: 'It may have saved: ', replace: 'Not saved: ' },
   { name: '#80 no answer to Receive: the next order takes its place', file: WH, find: "      if (x) W.inc.filter = x.status === 'ordered' || x.status === 'in_transit' ? 'open' : x.status;\n", replace: '' },
   { name: '#80 no answer to Ship: the next order takes its place', file: WH, find: '      if (o) W.ord.filter = o.status;\n', replace: '' },
+  { name: '#136 HQ reads again: the next order takes its place', file: WH, find: 'take: d => { take(d); stayOn(); }', replace: 'take' },
   { name: '#80 a count with no answer reads as not saved', file: WH, find: "(lost ? '. Its count: ' : saved.length", replace: '(saved.length' },
   { name: '#80 a PIN with no answer says nothing', file: STS, find: "      pin: () => ' The PIN may have changed: save it again to be sure.',\n", replace: '' },
   { name: '#80 HQ\'s save() with no answer reads as not saved', file: IDX, find: 'It may have saved: ', replace: 'Not saved: ' },
