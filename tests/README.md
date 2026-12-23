@@ -6,7 +6,7 @@ Node gates that run the real Apps Script code locally. No dependencies; Node 18+
 node tests/run_all.js
 ```
 
-A passing run ends with `run_all: ALL PASS (57 gates)`. A gate passes only when it exits 0 AND its last line says `<name>: ALL PASS`: a gate that stops early with exit 0 fails. Run it before any deploy.
+A passing run ends with `run_all: ALL PASS (N gates)`. A gate passes only when it exits 0 AND its last line says `<name>: ALL PASS`: a gate that stops early with exit 0 fails. Run it before any deploy.
 
 | Gate | What it proves |
 |---|---|
@@ -40,6 +40,8 @@ A passing run ends with `run_all: ALL PASS (57 gates)`. A gate passes only when 
 | `hq_edit_store.test.js` | HQ → Stores → Edit store (schema v40), the page's real code against the fake (which mirrors v40; `smoke_v40` pins the SQL): every refusal the fake gives is one `mog.store_edit` raises; the form starts as the store is (its site out of its name, nothing changed); Save changes waits for a change and says what it saves; a save changes the name, code, address and test tick, refreshes the phones' catalog, shows who edited on the row and says "Update <slug>" when stores.json must follow; a refusal stays on screen; a warehouse-only sign-in can't edit; before schema v40 a save says so. 13 controls. |
 | `sr_signin.test.js` | Store Reports' sign-in (schema v38, app v0.43.0). The schema file as the contract (the two entry points and only they granted, a code kept as its sha256 for 60 seconds, `mog_login`'s session, the PIN lockout's columns never named, nothing the connector refuses); the fake's answers; and the app's own code (the DIRECT CLIENT block, the sign-in and boot functions) with the screens stubbed: the code leaves the address before the call, the page answers the store worker's busy check while the code is traded (so its reload on a device's first visit waits), a sign-in holds no PIN and keeps the session (never the code) for a reload, "Who's counting?" becomes Store Reports' name through `mog_people_join`, an expired, used or wrong code or no signal shows the PIN screen with the line in EN and ES, a session that ends goes there once and sends nothing more, Sign out forgets it, a PIN sign-in is unchanged, BOOT takes the code before the kept PINs. 26 planted defects. The SQL itself is pinned by `supabase/tests/smoke_v38.sql`. |
 | `slice_js_selftest.js` | The slicer the gates use takes exactly one function, never more. |
+
+A gate not in this table says what it proves in the `// GATE:` lines at the top of its file.
 
 **Testing any server function at runtime:** every `apps-script/*.gs` file holds only declarations, so the WHOLE codebase loads into one vm context with the fakes. `editor_fixes.test.js` does it in a few lines (`compileAll`); no slicing needed. Add any missing fake method to `fake_apps_script.js`. A fake's reads must never create data (`FakeSupabase.countsIn`).
 

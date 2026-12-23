@@ -340,7 +340,7 @@ const CONTROLS = [
 
 (async () => {
   try {
-    const template = F.source(null, 'template/index.html');
+    const template = F.source(null, 'template/index.html').replace(/\r\n/g, '\n');   // a fresh Windows clone has CRLF (audit #133)
     const fails = await problems(template);
     if (fails.length) {
       console.log('FAIL  ' + fails.length + ' problem(s):');
