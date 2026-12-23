@@ -244,7 +244,7 @@ function problems(srcOf) {
     const els = {};
     const $ = id => els[id] || (els[id] = element(id));
     $('si-pass').type = 'password'; $('si-pass2').type = 'password';
-    const ctx = { $, S: { invite: false } };
+    const ctx = { $, S: { invite: false }, document: { querySelectorAll: () => [] } };
     vm.createContext(ctx);
     const wiring = /\$\('si-show'\)\.onclick = [^\r\n]*;/.exec(hq);
     vm.runInContext(slices(hq, ['showPass', 'showSignin']) + '\n' + (wiring ? wiring[0] : ''), ctx, { filename: HQ });

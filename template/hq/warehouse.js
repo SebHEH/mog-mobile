@@ -295,11 +295,12 @@
     function say(id, cls, text) { const el = $(id); if (el) { el.className = 'status' + (cls ? ' ' + cls : ''); el.textContent = text || ''; } }
     async function fetchData() {
       try { return await host.rpc('mog_wh_data', { p_token: host.token() }); }
-      catch (e) { return null; }   // no warehouse here (a database before schema v13)
+      catch (e) { return { ok: false, lost: e.message }; }
     }
     async function refresh() {
       const r = await fetchData();
-      if (r && r.ok) take(r.data);
+      if (r.ok) take(r.data);
+      return r.ok;
     }
     function take(data) { W.data = data; W.hist.moves = null; W.taken.data = null; }
     // One write: the whole warehouse comes back. A refusal says why; a
@@ -327,7 +328,9 @@
         say(statusId, 'good', okText(r.data.done));
         return r.data.done;
       } catch (e) {
-        say(statusId, 'bad', 'Not saved: ' + e.message);
+        // No answer isn't "not saved": show what is before it's sent again (audit #80).
+        const fresh = await refresh();
+        say(statusId, 'bad', e.message.replace(/\.?$/, '. ') + 'It may have saved: ' + (fresh ? 'check the list before you send it again.' : 'reload the page and check before you send it again.'));
         return null;
       } finally {
         W.busy = false;
@@ -726,7 +729,7 @@
       document.querySelectorAll('[data-whtrl][data-k="cases"]').forEach(b => b.setAttribute('aria-invalid', String(over.some(o => o.i === Number(b.getAttribute('data-whtrl'))))));
       if (err) {
         err.hidden = !over.length;
-        err.textContent = over.map(o => locName(p.fromId) + ' has ' + cs(o.have) + ' of ' + o.product + '.').join(' ') + (over.length ? ' If that\'s wrong, count it first: Inventory, Count a location.' : '');
+        err.textContent = over.map(o => locName(p.fromId) + ' has ' + cs(o.have) + ' of ' + o.product + '.').join(' ') + (over.length ? ' If that\'s wrong, count it first: Stock, Count a place.' : '');
       }
       if (sum) sum.textContent = problems.length ? upper(problems.join(', ')) + '.' : over.length ? '' : 'Leaves ' + locName(p.fromId) + ' now, and shows in transit until ' + locName(p.toId) + ' receives it.';
       if (go) go.disabled = problems.length > 0 || over.length > 0;
@@ -1227,13 +1230,20 @@
 
     // ---- Stock history ----
     async function loadHistory(before) {
-      const h = W.hist;
-      const r = await host.rpc('mog_wh_history', { p_token: host.token(), p_product_id: h.product ? Number(h.product) : null,
-        p_location_id: h.location ? Number(h.location) : null, p_before_id: before || null });
-      if (!r.ok) { if (r.error === 'SESSION_EXPIRED' || r.error === 'NOT_ALLOWED') host.signedOut('Your sign-in ran out. Sign in again.'); else say('whh-status', 'bad', r.error); return; }
-      h.moves = (before ? h.moves : []).concat(r.data.moves);
+      const h = W.hist, key = h.product + '|' + h.location, had = before ? h.moves : [];
+      // Another filter picked, or these rows already in, while it was asked (audit #78).
+      const late = () => key !== h.product + '|' + h.location || (before && h.moves !== had);
+      let r;
+      try {
+        r = await host.rpc('mog_wh_history', { p_token: host.token(), p_product_id: h.product ? Number(h.product) : null,
+          p_location_id: h.location ? Number(h.location) : null, p_before_id: before || null });
+      } catch (e) { if (!late()) say('whh-status', 'bad', e.message); return false; }
+      if (late()) return false;
+      if (!r.ok) { if (r.error === 'SESSION_EXPIRED' || r.error === 'NOT_ALLOWED') host.signedOut('Your sign-in ran out. Sign in again.'); else say('whh-status', 'bad', r.error); return false; }
+      h.moves = had.concat(r.data.moves);
       h.more = r.data.moves.length === 200;
-      h.key = h.product + '|' + h.location;
+      h.key = key;
+      return true;
     }
     function moveWhat(m) {
       if (m.kind === 'received') return 'Received on ' + m.ref + (m.unitCost != null ? ' at ' + money(m.unitCost) + ' / cs' : '');
@@ -1245,13 +1255,14 @@
     }
     async function renderHistory() {
       const d = D(), h = W.hist;
+      say('whh-status', '', '');   // the last pick's error
       const head = '<div class="card toolbar"><label class="field" style="flex-direction:row;align-items:center;gap:10px">Product' +
         selectHtml('data-whh="product"', h.product, [['', 'All products']].concat(d.products.map(p => [p.id, p.name]))) + '</label>' +
         '<label class="field" style="flex-direction:row;align-items:center;gap:10px">Location' +
         selectHtml('data-whh="location"', h.location, [['', 'All locations']].concat(d.locations.map(l => [l.id, l.name]))) + '</label></div>';
       if (h.moves === null || h.key !== h.product + '|' + h.location) {
         $('whh-body').innerHTML = head + '<p class="muted">Loading…</p>';
-        try { await loadHistory(null); } catch (e) { say('whh-status', 'bad', e.message); return; }
+        if (!await loadHistory(null)) return;
         if (host.view() !== 'wh-history') return;
       }
       $('whh-body').innerHTML = head + '<section class="card"><div class="scroll">' + (!h.moves.length ? '<p class="muted" style="margin:0">Nothing yet.</p>' :
@@ -1277,18 +1288,20 @@
     }
     async function renderTaken() {
       const t = W.taken, keys = monthKeys();
+      say('wht-status', '', '');
       if (!t.month) t.month = keys[1];
       const head = '<div class="card toolbar"><label class="field" style="flex-direction:row;align-items:center;gap:10px">Month' +
         selectHtml('data-whtm="1"', t.month, keys.map(k => [k, monthName(k)])) + '</label>' +
         '<button type="button" class="btn small" data-wh="taken-csv"' + (t.data && t.key === t.month ? '' : ' disabled') + '>Download CSV</button></div>';
       if (!t.data || t.key !== t.month) {
         $('wht-body').innerHTML = head + '<p class="muted">Loading…</p>';
-        const span = monthSpan(t.month);
+        const key = t.month, span = monthSpan(key);
         let r;
         try { r = await host.rpc('mog_wh_taken', { p_token: host.token(), p_from: span.from, p_to: span.to }); }
-        catch (e) { say('wht-status', 'bad', e.message); return; }
+        catch (e) { if (t.month === key) say('wht-status', 'bad', e.message); return; }
+        if (t.month !== key) return;   // another month picked while it was asked (audit #78)
         if (!r.ok) { if (r.error === 'SESSION_EXPIRED' || r.error === 'NOT_ALLOWED') host.signedOut('Your sign-in ran out. Sign in again.'); else say('wht-status', 'bad', String(r.error).replace(/^REJECTED: /, '')); return; }
-        t.data = r.data; t.key = t.month;
+        t.data = r.data; t.key = key;
         if (host.view() !== 'wh-taken') return;
         return renderTaken();
       }
@@ -1560,8 +1573,8 @@
       // History
       if (a === 'hist-more') {
         const h = W.hist;
-        try { await loadHistory(h.moves[h.moves.length - 1].id); } catch (err) { say('whh-status', 'bad', err.message); }
-        return renderHistory();
+        if (await loadHistory(h.moves[h.moves.length - 1].id)) renderHistory();
+        return;
       }
     });
     document.addEventListener('change', e => {

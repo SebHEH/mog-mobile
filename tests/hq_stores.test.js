@@ -113,7 +113,7 @@ function world() {
 }
 
 // The page: stores.js with index.html's helpers, the boxes as plain objects.
-function page(HQS, sb, tok, opts) {
+function page(HQS, sb, tok) {
   const els = {};
   const $ = id => els[id] || (els[id] = { id, value: '', textContent: '', innerHTML: '', hidden: false, disabled: false, className: '', checked: false });
   const S = { token: tok, data: null, view: 'stores' };
@@ -131,7 +131,6 @@ function page(HQS, sb, tok, opts) {
       const r = sb.handle('mog_hq_data', { p_token: S.token });
       if (!r.ok) return false;
       S.data = JSON.parse(JSON.stringify(r.data));
-      if (opts && opts.preV26) delete S.data.managerPin;
       P.ST.render(S.view);
       return true;
     },
@@ -155,7 +154,6 @@ async function checks(HQS, label) {
   const names = sqlNames();
   if (JSON.stringify(Object.keys(names).sort()) !== JSON.stringify(Object.keys(HQS.NAMES).sort())) fail('parity', 'concepts ' + Object.keys(names) + ' vs ' + Object.keys(HQS.NAMES));
   for (const k of Object.keys(names)) if (HQS.NAMES[k] !== names[k]) fail('parity', k + ': "' + HQS.NAMES[k] + '" vs the SQL\'s "' + names[k] + '"');
-  if (JSON.stringify(sqlReserved()) !== JSON.stringify(HQS.RESERVED)) fail('parity', 'reserved ' + HQS.RESERVED + ' vs ' + sqlReserved());
   if (!sqlReserved().length || Object.keys(names).length !== 4) fail('parity', 'could not read the SQL\'s rules');
   const keys = sqlRowKeys();
   const said = HQS.ROW_WORDS.map(w => w[0]);
@@ -182,7 +180,7 @@ async function checks(HQS, label) {
   for (const concept of HQS.ORDER) for (const side of ['BOH', 'FOH']) for (const isTest of [false, true]) for (const site of sites) {
     const f = Object.assign(HQS.blank(), { concept, side, site, isTest });
     f.slug = HQS.suggestSlug(f); f.abbr = HQS.suggestAbbr(f);
-    if (!/^[a-z0-9]{2,20}$/.test(f.slug) || HQS.RESERVED.indexOf(f.slug) >= 0) fail('suggest', 'slug ' + f.slug + ' for ' + site);
+    if (!/^[a-z0-9]{2,20}$/.test(f.slug) || sqlReserved().indexOf(f.slug) >= 0) fail('suggest', 'slug ' + f.slug + ' for ' + site);
     if (!/^[A-Z0-9]{2,10}$/.test(f.abbr)) fail('suggest', 'code ' + f.abbr + ' for ' + site);
     if ((side === 'FOH') !== /f$/.test(f.slug) || (side === 'FOH') !== /F$/.test(f.abbr)) fail('suggest', side + ' not in ' + f.slug + ' / ' + f.abbr);
     const want = names[concept] + ' ' + site.trim().replace(/\s+/g, ' ') + ' ' + side + (isTest ? ' (TEST)' : '');
@@ -324,25 +322,18 @@ async function checks(HQS, label) {
     if (P.signedOut == null || sb.stores.has('rpclarendon')) fail('create', 'a sign-in that ran out: ' + P.signedOut);
   } catch (e) { fail('threw', String(e && e.stack || e).split('\n').slice(0, 2).join(' ')); }
 
-  // ---- Before v26 ----
-  {
-    const { sb, tok } = world();
-    const P = page(HQS, sb, tok, { preV26: true });
-    await P.load();
-    if (!/needs schema v26/.test(P.els['v-stores'].innerHTML) || /New store<\/button>/.test(P.els['v-stores'].innerHTML)) fail('pre-v26', 'offers a page the server lacks');
-  }
-  // ---- Before v39: Delete says what it needs ----
+  // ---- Sign out: no typed PIN, form or open Delete stays (audit #76) ----
   {
     const { sb, tok } = world();
     sb.stores.get('tnyt').isTest = true;
-    const v26 = sb.hqStores;
-    sb.hqStores = function (by, p) {
-      return /^retire/.test(p.p_action) ? { ok: false, error: 'REJECTED: HQ can create a store, or set a PIN or the manager PIN' } : v26.call(this, by, p);
-    };
     const P = page(HQS, sb, tok);
     await P.load();
     await P.click({ 'data-st-del': 'tnyt' });
-    if (!/Delete needs schema v39/.test(P.els['v-stores'].innerHTML) || /st-del-confirm/.test(P.els['v-stores'].innerHTML)) fail('pre-v39', 'Delete before v39: ' + JSON.stringify(P.ST.K.msg.del));
+    P.S.view = 'newstore'; P.ST.render('newstore');
+    P.type('site', 'Ballston'); P.type('pin', '4321'); P.type('pin2', '4321');
+    P.ST.clear();
+    const left = JSON.stringify(P.ST.K) + ['stores', 'newstore', 'editstore'].map(v => P.els['v-' + v].innerHTML).join('');
+    if (/4321|Ballston|tnyt/.test(left) || P.ST.K.pinFor || P.ST.K.delFor || P.ST.K.mpOpen) fail('clear', left.slice(0, 200));
   }
   // A warehouse-only person (the fake as the SQL).
   {
@@ -400,8 +391,7 @@ function buildChecks(plant) {
 const PLANTS = [
   { name: 'the page calls Teas\'n You with a curly apostrophe', where: 'page', bites: 'parity',
     old: "teasnyou: 'Teas\\'n You'", neu: "teasnyou: 'Teas\\u2019n You'" },
-  { name: 'a reserved address missing from the page', where: 'page', bites: 'parity',
-    old: "'brand', 'assets', 'editor', 'preview'];", neu: "'brand', 'assets', 'editor'];" },
+  { name: 'Sign out keeps the New store form', where: 'page', bites: 'clear', old: 'Object.assign(K, fresh());', neu: 'K.delFor = null;' },
   { name: 'the suggestion drops the f for FOH', where: 'page', bites: 'suggest',
     old: "tail = f.side === 'FOH' ? 'f' : ''", neu: "tail = ''" },
   { name: 'the name shown leaves out (TEST)', where: 'page', bites: 'name',
@@ -414,10 +404,8 @@ const PLANTS = [
     old: 'gmEmail: String(f.gmEmail || \'\').trim(), isTest: !!f.isTest };', neu: 'gmEmail: String(f.gmEmail || \'\').trim(), isTest: false };' },
   { name: 'Change PIN saves with the boxes differing', where: 'page', bites: 'pin',
     old: "if (a !== b) { say('pin', 'The two PINs differ.', true); return; }", neu: '' },
-  { name: 'the page offers New store before v26', where: 'page', bites: 'pre-v26',
-    old: "const ready = () => !!data() && Object.prototype.hasOwnProperty.call(data(), 'managerPin');", neu: 'const ready = () => !!data();' },
   { name: 'a sign-in that ran out stays on the page', where: 'page', bites: 'create',
-    old: "if (!r.ok && r.error === 'SESSION_EXPIRED') { hq.signedOut('Your sign-in ran out. Sign in again.'); return null; }", neu: '' },
+    old: "if (!r.ok && r.error === 'SESSION_EXPIRED') { K.msg[key] = null; hq.signedOut('Your sign-in ran out. Sign in again.'); return null; }", neu: '' },
   { name: 'a real store gets a Delete button', where: 'page', bites: 'delete',
     old: "const del = !st.isTest ? '' :", neu: "const del = false ? '' :" },
   { name: 'Delete opens before the web address is typed', where: 'page', bites: 'delete',
@@ -425,8 +413,6 @@ const PLANTS = [
     neu: 'const confirmOk = (typed, slug) => !!slug;' },
   { name: 'the deleted card leaves out "Remove <slug>"', where: 'page', bites: 'delete',
     old: '<b>"Remove \' + esc(d.slug)', neu: '<b>"Take \' + esc(d.slug)' },
-  { name: 'Delete before v39 shows the old server\'s refusal', where: 'page', bites: 'pre-v39',
-    old: "K.msg.del = { text: 'Delete needs schema v39 in Supabase. Until it runs, a test store can\\'t be deleted here.', bad: true };", neu: '' },
   { name: 'the preview leaves out the counts', where: 'page', bites: 'parity',
     old: "['counts', 'count'],", neu: '' },
   { name: 'the hub lists a test store', where: 'build', bites: 'build',
@@ -445,7 +431,7 @@ const PLANTS = [
     for (const k of keys) for (const m of fails[k].slice(0, 4)) console.log('      [' + k + '] ' + m);
   };
   const clean = await checks(loadModule(SRC), 'clean');
-  report('page and fake: parity with schema_v26.sql and v39, the form, Create, Change PIN, the manager PIN, Delete, before v26', clean);
+  report('page and fake: parity with schema_v26.sql and v39, the form, Create, Change PIN, the manager PIN, Delete, Sign out', clean);
   report('build.py: no /exec address, a test store off the hub', buildChecks(null));
   for (const p of PLANTS) {
     let fails;

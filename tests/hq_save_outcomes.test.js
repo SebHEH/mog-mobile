@@ -69,6 +69,59 @@ async function itemSave(src, countAnswer) {
   return Object.assign(first, { again: calls.slice() });
 }
 
+// ---- #78, #80: Happy Supply with answers that come late, or never ----
+async function whPage(src, rpc) {
+  const els = {}, handlers = {}, view = { v: 'wh-taken' };
+  const mk = id => ({ id, className: '', textContent: '', innerHTML: '', value: '', hidden: false, disabled: false, setAttribute() {}, removeAttribute() {}, focus() {}, getAttribute() { return null; }, closest() { return null; } });
+  const document = { getElementById: id => (els[id] = els[id] || mk(id)), querySelector: sel => (sel === '#main .wrap' ? { insertAdjacentHTML() {} } : null),
+    querySelectorAll: () => [], addEventListener: (t, f) => { (handlers[t] = handlers[t] || []).push(f); } };
+  const ctx = { document, console, Date, Intl, setTimeout, window: undefined, URL: {}, Blob: function () {} };
+  ctx.globalThis = ctx; vm.createContext(ctx); vm.runInContext(src, ctx);
+  const place = (id, name) => ({ id, name, active: true, heldBy: null, heldStore: null, countHow: 'hq', ord: id, lastCount: null });
+  const data = { settings: { markupPct: '10', deliveryFee: '0', version: 1 }, routes: [], stores: [], orders: [], pos: [], transfers: [], suppliers: [], deliveries: [],
+    locations: [place(1, 'Berliner'), place(2, 'Tysons freezer')],
+    products: [{ id: 7, name: 'Shrimp', pack: '10 LB', active: true, handlingFee: '6', version: 3, concept: '', avgCost: '10', lastReceipt: null, stock: { '1': 9 }, inTransit: 0, places: [{ locationId: 1, lowPoint: 0 }] }] };
+  const wh = ctx.HQWarehouse.create({ token: () => 't', view: () => view.v, go: v => { view.v = v; wh.render(v); }, signedOut() {}, hq: () => null, CE: null, conceptName: k => k,
+    storeBy: () => null, shortName: s => s.slug, save: async () => true, rpc: (fn, p) => rpc(fn, p, data) });
+  wh.take(data);
+  const box = (attrs, value) => ({ disabled: false, value: value || '', getAttribute: a => (a in attrs ? attrs[a] : null) });
+  const fire = (type, t) => { t.closest = s => (s === 'button' ? t : /v-wh-/.test(s) ? {} : null); return Promise.all((handlers[type] || []).map(f => f({ target: t }))); };
+  return { els, view, wh, box, fire };
+}
+async function takenLate(src) {
+  const go = {};
+  const p = await whPage(src, (fn, q) => new Promise(r => { go[q.p_to.slice(0, 7)] = () => r({ ok: true, data: { taken: [{ slug: 'rpr', store: 'From ' + q.p_to.slice(0, 7), place: 'x', product: 'Shrimp', cases: 1, deliveries: 1 }], used: [], moved: [] } }); }));
+  p.wh.render('wh-taken');
+  const months = (p.els['wht-body'].innerHTML.match(/value="\d{4}-\d\d"/g) || []).map(x => x.slice(7, 14));
+  p.fire('change', p.box({ 'data-whtm': '1' }, months[2])); p.fire('change', p.box({ 'data-whtm': '1' }, months[3]));
+  go[months[3]](); await tick(); go[months[2]](); await tick();
+  return { want: months[3], body: p.els['wht-body'].innerHTML };
+}
+async function historyLate(src) {
+  const go = [];
+  const move = (id, product) => ({ id, at: '2026-12-01T12:00:00Z', by: 'x', product, location: 'Berliner', kind: 'count', cases: 1, casesAfter: 1, unitCost: null, ref: null, reason: 'm' + id });
+  const p = await whPage(src, (fn, q) => new Promise(r => { go.push(() => r({ ok: true, data: { moves: Array.from({ length: 200 }, (x, i) => move((q.p_before_id || 900) - 1 - i, q.p_product_id ? 'P' + q.p_product_id : 'All')) } })); }));
+  p.view.v = 'wh-history';
+  const pick = v => p.fire('change', p.box({ 'data-whh': 'product' }, v));
+  p.wh.render('wh-history'); go.shift()(); await tick();
+  p.fire('click', p.box({ 'data-wh': 'hist-more' })); p.fire('click', p.box({ 'data-wh': 'hist-more' }));
+  go.shift()(); await tick(); go.shift()(); await tick();
+  const twice = (p.els['whh-body'].innerHTML.match(/<tr>/g) || []).length - 1;
+  pick('7'); pick('8');
+  const first = go.shift(); go.shift()(); await tick(); first(); await tick();
+  return { twice, body: p.els['whh-body'].innerHTML };
+}
+async function transferLost(src) {
+  const calls = [];
+  const p = await whPage(src, async (fn, q, data) => { calls.push(fn); if (fn === 'mog_wh_data') return { ok: true, data }; throw new Error('Failed to fetch'); });
+  p.view.v = 'wh-incoming';
+  await p.fire('click', p.box({ 'data-whgo': 'newtr' }));
+  await p.fire('change', p.box({ 'data-whtr': 'fromId' }, '1')); await p.fire('change', p.box({ 'data-whtr': 'toId' }, '2'));
+  await p.fire('change', p.box({ 'data-whtrl': '0', 'data-k': 'productId' }, '7')); await p.fire('input', p.box({ 'data-whtrl': '0', 'data-k': 'cases' }, '2'));
+  await p.fire('click', p.box({ 'data-wh': 'tr-send' })); await tick();
+  return { calls, status: p.els['whn-status'] || {} };
+}
+
 // ---- #75 ----
 async function pinSave(src, loadFails) {
   const ctx = { console, Date, Intl, setImmediate }; ctx.globalThis = ctx; vm.createContext(ctx);
@@ -98,14 +151,15 @@ async function pinSave(src, loadFails) {
   return { unhandled, K: st.K, pinStatus: el('st-pin-status').textContent };
 }
 
-async function hqSave(html, loadFails) {
+async function hqSave(html, loadFails, lost) {
   const els = {};
+  let loads = 0;
   const ctx = {
     console,
     S: { busy: false, token: 't' },
     $: id => (els[id] = els[id] || { className: '', textContent: '' }),
-    rpc: async () => ({ ok: true, data: { changes: [{ slug: 'rpr' }], libraries: [], by: 'HQ' } }),
-    load: async () => { if (loadFails) throw new Error('Supabase answered 503'); },
+    rpc: async () => { if (lost) throw new Error('Failed to fetch'); return { ok: true, data: { changes: [{ slug: 'rpr' }], libraries: [], by: 'HQ' } }; },
+    load: async () => { loads++; if (loadFails) throw new Error('Supabase answered 503'); return true; },
     plural: (n, w) => n + ' ' + w + (n === 1 ? '' : 's'), libName: k => k, libKey: (c, s) => c + s,
     keepToken() {}, showSignin() {}
   };
@@ -113,7 +167,7 @@ async function hqSave(html, loadFails) {
   vm.runInContext(slices(html, ['save']), ctx);
   let reset = 0;
   const ok = await ctx.save([{ st: { slug: 'rpr' }, out: { ops: [{}], label: 'x' } }], 'st', () => { reset++; });
-  return { ok, reset, status: els.st || {} };
+  return { ok, reset, loads, status: els.st || {} };
 }
 
 async function suite(src) {
@@ -143,7 +197,20 @@ async function suite(src) {
     if (/Not saved/.test(s1.status.textContent) || !/Saved at 1 store/.test(s1.status.textContent) || !/couldn't reload/.test(s1.status.textContent)) bad('#75 save() says it saved, and the reload failed', s1.status.textContent);
     const s2 = await hqSave(src[IDX], false);
     if (s2.status.className !== 'status good' || !/^Saved at 1 store/.test(s2.status.textContent)) bad('#75 save() with a good reload', s2.status);
+    const s3 = await hqSave(src[IDX], false, true);
+    if (s3.ok !== false || s3.reset || s3.loads !== 1 || s3.status.textContent !== 'Failed to fetch. It may have saved: check before you save it again.') bad('#80 save() with no answer', s3);
+    const s4 = await hqSave(src[IDX], true, true);
+    if (s4.status.textContent !== 'Failed to fetch. It may have saved: reload the page and check before you save it again.') bad('#80 save() and the reload with no answer', s4);
   } catch (e) { bad('#75 save() threw: ' + (e.stack || e)); }
+  try {
+    const t = await takenLate(src[WH]);
+    if (t.body.indexOf('From ' + t.want) < 0) bad('#78 Who took what shows another month\'s answer', [t.want, (/From \d{4}-\d\d/.exec(t.body) || [])[0]]);
+    const h = await historyLate(src[WH]);
+    if (h.twice !== 400) bad('#78 Show older pressed twice doubles its rows', h.twice);
+    if (!/<b>P8<\/b>/.test(h.body) || /<b>P7<\/b>/.test(h.body)) bad('#78 Stock history shows another filter\'s answer', h.body.slice(-200));
+    const l = await transferLost(src[WH]);
+    if (l.calls.join('>') !== 'mog_wh_transfer_send>mog_wh_data' || l.status.textContent !== 'Failed to fetch. It may have saved: check the list before you send it again.') bad('#80 a transfer with no answer', [l.calls, l.status.textContent]);
+  } catch (e) { bad('#78, #80 threw: ' + (e.stack || e)); }
   return fails;
 }
 
@@ -153,7 +220,11 @@ const CONTROLS = [
   { name: '#75 the PIN save awaits a reload that can throw', file: STS, find: '      try { await hq.load(); }\n      catch (err) {\n        const was', replace: '      { await hq.load(); }\n      if (false) {\n        const was' },
   { name: '#75 save() reports a failed reload as not saved', file: IDX,
     find: "        try { await load(); }\n        catch (err) { say('bad', done + ' HQ couldn\\'t reload (' + err.message + '): reload the page to see it.'); return true; }",
-    replace: '        await load();' }
+    replace: '        await load();' },
+  { name: '#78 a month\'s answer filed under the one picked since', file: WH, find: '        if (t.month !== key) return;', replace: '' },
+  { name: '#78 a filter\'s answer filed under the one picked since', file: WH, find: '      if (late()) return false;', replace: '' },
+  { name: '#80 no answer read as not saved', file: WH, find: 'It may have saved: ', replace: 'Not saved: ' },
+  { name: '#80 HQ\'s save() with no answer reads as not saved', file: IDX, find: 'It may have saved: ', replace: 'Not saved: ' }
 ];
 
 (async () => {

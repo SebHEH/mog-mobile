@@ -203,19 +203,6 @@ async function checks(HQS, Fk) {
   if (P.els['st-es-status'].textContent !== 'There\'s already a store called Lei\'d Poke Ballston BOH (TEST).' || P.S.view !== 'editstore'
       || sb.stores.get('leidtyson').profile.location !== 'Lei\'d Poke Tyson BOH (TEST)') fail('refuse', 'a taken name: ' + P.els['st-es-status'].textContent);
 
-  // Before schema v40 the server knows no edit action: v39's refusal (v26's
-  // too) becomes "needs schema v40", and nothing is written.
-  for (const old of ['REJECTED: HQ can create a store, set a PIN or the manager PIN, or delete a test store',
-                     'REJECTED: HQ can create a store, or set a PIN or the manager PIN']) {
-    const real = sb.handle;
-    sb.handle = function (fn, q) { return fn === 'mog_hq_stores' && q.p_action === 'edit' ? { ok: false, error: old } : real.apply(this, arguments); };
-    P.type('site', 'Tysons');
-    await P.click({ 'data-st-edit-save': '1' });
-    sb.handle = real;
-    if (P.els['st-es-status'].textContent !== 'Edit store needs schema v40 in Supabase. Until it runs, a store can\'t be edited here.' || P.S.view !== 'editstore'
-        || sb.stores.get('leidtyson').profile.location !== 'Lei\'d Poke Tyson BOH (TEST)') fail('refuse', 'before v40: ' + P.els['st-es-status'].textContent);
-  }
-
   // The save: a new site and live.
   P.type('site', 'Tysons');
   P.ST.change({ id: 'es-test', checked: false });
@@ -321,8 +308,6 @@ const PLANTS = [
     old: 'const web = e.web', neu: 'const web = false' },
   { name: 'a refusal is wiped off the screen', where: 'page', bites: 'refuse',
     old: 'editDerived(); if (m) say(\'es\', m.text, m.bad); return;', neu: 'editDerived(); return;' },
-  { name: 'before v40 the raw refusal shows', where: 'page', bites: 'refuse',
-    old: "if (m && /HQ can create a store,/.test(m.text))", neu: "if (false)" },
   { name: 'the row doesn\'t say who edited', where: 'page', bites: 'save',
     old: "const edited = st.editedBy ? ' · edited ' + when(st.editedAt) + ' by ' + st.editedBy : '';", neu: "const edited = '';" },
   { name: 'the fake keeps the old name', where: 'fake', bites: 'save',

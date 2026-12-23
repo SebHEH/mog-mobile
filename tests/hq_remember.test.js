@@ -44,7 +44,7 @@ const flush = () => new Promise(r => setImmediate(r));
 // load() as the page's first read (mog_hq_data, else the sign-in screen).
 function open(html, sb, local, session, v17) {
   const ctx = { S: { token: null, roles: null, remember: false, data: null }, localStorage: local, sessionStorage: session,
-                WH: null, screen: null, calls: [] };
+                WH: null, ST: { clear() { ctx.cleared = true; } }, location: { reload() { ctx.reloaded = true; } }, screen: null, calls: [] };
   ctx.showSignin = msg => { ctx.screen = 'signin: ' + msg; };
   ctx.rpc = async (fn, params) => {
     ctx.calls.push(fn);
@@ -54,6 +54,7 @@ function open(html, sb, local, session, v17) {
   ctx.load = async () => {
     const r = sb.handle('mog_hq_data', { p_token: ctx.S.token });
     if (!r.ok) { ctx.keepToken(null); ctx.showSignin('Your sign-in ran out. Sign in again.'); return false; }
+    ctx.S.name = r.data.name;
     ctx.screen = 'app: ' + r.data.name;
     return true;
   };
@@ -102,7 +103,7 @@ async function problems(html) {
     const p = open(html, sb, local, session);
     const d = login();
     await p.signedIn(d, true);
-    if (local.getItem('mog_hq_token') !== d.token || JSON.parse(local.getItem('mog_hq_roles') || 'null') + '' !== 'hq,warehouse' || session.keys().length)
+    if (local.getItem('mog_hq_token') !== d.token || p.S.roles + '' !== 'hq,warehouse' || session.keys().length)
       bad('ticked: not kept in localStorage', 'session ' + session.keys());
     if (until(d.token) !== 30 * DAY) bad('ticked: not 30 days on the server', String(until(d.token)));
     for (let month = 1; month <= 2; month++) {
@@ -110,6 +111,7 @@ async function problems(html) {
       const q = open(html, sb, local, storage());
       q.resume();
       await flush();
+      if (q.S.roles) bad('#77 an open keeps the roles of the sign-in: load() asks for those areas only', String(q.S.roles));
       if (!q.S.remember || q.screen !== 'app: Sebastian') { bad('ticked: closing the browser lost it (month ' + month + ')', q.screen); break; }
       if (until(d.token) !== 30 * DAY) { bad('ticked: an open didn\'t start the 30 days again (month ' + month + ')', String(until(d.token) / DAY)); break; }
     }
@@ -134,10 +136,41 @@ async function problems(html) {
     await flush();
     if (q.S.token || q.S.remember || kept.local.keys().length) bad('sign out: the device still keeps it', kept.local.keys().join(','));
     if (q.screen !== 'signin: Signed out.') bad('sign out: no sign-in screen', q.screen);
+    if (!q.cleared) bad('#76 sign out: the typed PINs and forms of Stores stay in the page');
     if (reads(kept.token) || until(kept.token) !== null) bad('sign out: the sign-in still works on the server');
     const r = open(html, sb, kept.local, storage());
     r.resume();
     if (r.screen !== 'signin: ') bad('sign out: the next open didn\'t ask to sign in', r.screen);
+  }
+
+  // ---- The next person at the same page (audit #76) ----
+  {
+    const q = open(html, sb, storage(), storage());
+    await q.signedIn(login(), false);
+    q.signOut();
+    await flush();
+    await q.signedIn(login(), false);
+    if (q.reloaded) bad('#76 the same person again: the page reloads, and their drafts are gone');
+    q.signOut();
+    await flush();
+    await q.signedIn(Object.assign(login(), { name: 'Donny' }), false);
+    if (!q.reloaded) bad('#76 someone else: the last person\'s drafts stay in the page');
+  }
+
+  // ---- The real load(): no answer isn't a sign-in that ran out (#77), and an
+  // answer after Sign out opens nothing (#76) ----
+  for (const late of [false, true]) {
+    const c = { S: { token: 'k', roles: ['warehouse'], view: 'wh-stock', rows: [] }, WH: { take() {} }, rpc: async () => ({ ok: false, error: 'SESSION_EXPIRED' }) };
+    c.WH.fetch = async () => { if (late) c.S.token = null; return late ? { ok: true, data: { name: 'Dan' } } : { ok: false, lost: 'No answer.' }; };
+    c.$ = () => { c.shown = true; return {}; };
+    c.has = r => !c.S.roles || c.S.roles.indexOf(r) >= 0; c.renderAll = () => {}; c.showSignin = () => {};
+    c.keepToken = t => { c.S.token = t; }; c.keepRoles = r => { c.S.roles = r; };
+    vm.createContext(c);
+    vm.runInContext(slices(html, ['load']), c, { filename: PAGE });
+    let said = null;
+    try { await c.load(); } catch (e) { said = e.message; }
+    if (!late && (said !== 'No answer.' || c.S.token !== 'k')) bad('#77 one Happy Supply read with no answer signs a warehouse-only person out', said + ' ' + c.S.token);
+    if (late && c.shown) bad('#76 HQ opens again when an answer lands after Sign out');
   }
 
   // ---- A server without v18 ----
@@ -199,6 +232,11 @@ async function problems(html) {
       replace: '' },
     { name: 'sign out leaves localStorage',
       find: '        localStorage.removeItem(key); sessionStorage.removeItem(key);', replace: '        sessionStorage.removeItem(key);' },
+    { name: '#76 sign out keeps the typed PINs', find: 'if (ST) ST.clear(); ', replace: '' },
+    { name: '#76 the next person gets the last one\'s drafts', find: '      if (S.name && S.name !== d.name) { location.reload(); return true; }\n', replace: '' },
+    { name: '#77 an open reads the kept roles', find: "      } catch (e) { S.token = null; S.remember = false; }", replace: "        S.roles = ['hq'];\n      } catch (e) { S.token = null; S.remember = false; }" },
+    { name: '#77 no answer read as a sign-in that ran out', find: '      if (!okHq && w && w.lost) throw new Error(w.lost);', replace: '' },
+    { name: '#76 an answer after Sign out opens HQ', find: '      if (S.token !== token) return false;', replace: '' },
     { name: 'a server without v18 breaks signing in',
       find: "      try { await rpc('mog_hq_remember', { p_token: S.token }); } catch (e) { /* the next open asks again */ }",
       replace: "      await rpc('mog_hq_remember', { p_token: S.token });" }
