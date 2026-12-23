@@ -8,7 +8,8 @@
 //     places and low points) and the counts it makes (only a changed Now), a
 //     place's save (no holder for HEH's own, no store for a vendor's), HQ's
 //     check-in of a shipment into a place (a blank line as shipped), a
-//     month's span, who took what as CSV
+//     month's span, the months it offers (New York's, not UTC's: audit #140),
+//     who took what as CSV
 //   - through the fake: HQ makes Happy Supply's own place and a place at a
 //     store (RP Tysons) with the page's payloads, an item at both with low
 //     points; each store's item linked; the holder counts on Happy Supply,
@@ -106,6 +107,12 @@ function problems(whText) {
   if (!same(L.monthSpan('2026-10'), { from: '2026-09-30', to: '2026-10-31' }) || !same(L.monthSpan('2026-03'), { from: '2026-02-28', to: '2026-03-31' })) {
     bad('logic: a month\'s span', [L.monthSpan('2026-10'), L.monthSpan('2026-03')]);
   }
+  // In New York: Nov 30 at 7:30 PM, Dec 1 a minute past midnight, Dec 31 at 8 PM, Jun 30 at 8:30 PM.
+  for (const [now, first, last] of [['2026-12-01T00:30:00Z', '2026-11', '2025-12'], ['2026-12-01T05:01:00Z', '2026-12', '2026-01'],
+                                    ['2027-01-01T01:00:00Z', '2026-12', '2026-01'], ['2026-07-01T00:30:00Z', '2026-06', '2025-07']]) {
+    const k = L.monthKeys(new Date(now));
+    if (k[0] !== first || k[11] !== last || new Set(k).size !== 12) bad('logic: the months offered at ' + now, k);
+  }
   const csv = L.takenCsv({ taken: [{ store: 'Rosslyn BOH', place: 'RP Tysons', product: 'Shrimp, 21/25', pack: 'CASE', cases: 5, deliveries: 1 }],
                            used: [{ store: 'RP Tysons BOH', place: 'RP Tysons', product: 'Shrimp', pack: 'CASE', cases: 6, counts: 2 }],
                            moved: [{ from: 'Berliner', place: 'RP Tysons', product: 'Shrimp', pack: 'CASE', cases: 15, shipments: 1 }] });
@@ -197,7 +204,7 @@ let failed = 0;
 const WH_TEXT = SRC(WH_FILE);
 const main = problems(WH_TEXT);
 if (main.length) { failed++; console.log('FAIL  ' + main.join('\n      ')); }
-else console.log('PASS  places: an item at its places, a place\'s kind, a route\'s status, low points, the item\'s and place\'s saves, HQ\'s check-in of a shipment, a month\'s span, ' +
+else console.log('PASS  places: an item at its places, a place\'s kind, a route\'s status, low points, the item\'s and place\'s saves, HQ\'s check-in of a shipment, a month\'s span, the months offered, ' +
                  'the CSV; through the fake, the holder\'s order into its place, the taker\'s delivery from it, a count and who took what');
 
 const CONTROLS = [
@@ -231,6 +238,9 @@ const CONTROLS = [
   { name: 'a month starts on its 1st (its first day left out)',
     find: "return { from: iso(new Date(Date.UTC(yy, mm - 1, 0))), to: iso(new Date(Date.UTC(yy, mm, 0))) };",
     replace: "return { from: iso(new Date(Date.UTC(yy, mm - 1, 1))), to: iso(new Date(Date.UTC(yy, mm, 0))) };" },
+  { name: 'the months offered go by UTC (#140)',
+    find: "timeZone: 'America/New_York', month: 'numeric', year: 'numeric'",
+    replace: "timeZone: 'UTC', month: 'numeric', year: 'numeric'" },
   { name: 'the CSV leaves out a store\'s own use',
     find: "    for (const r of t.used) rows.push(['Used at its own place', r.store, r.place, '', r.product, r.pack, r.cases, 'from ' + r.counts + ' counts']);\n",
     replace: "" }
