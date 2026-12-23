@@ -191,6 +191,8 @@ async function problems(html) {
     } catch (e) { bad('#141 ' + how + ', its answer lost: threw', e.message); }
     if (p.screen || p.$('noload').hidden || p.$('nl-status').textContent !== 'Failed to fetch') bad('#141 ' + how + ', its answer lost: not said', p.screen);
     if (session.getItem('mog_hq_token') !== d.token) bad('#141 ' + how + ', its answer lost: signed out');
+    p.$('nl-again').disabled = true; p.resume(); await flush(); await flush();   // Try again pressed, that answer lost too
+    if (p.$('nl-again').disabled) bad('#141 Try again stays dead after a second lost answer');
     p.lose = false; p.resume(); await flush();
     if (p.screen !== 'app: Sebastian') bad('#141 Try again doesn\'t open HQ after ' + how, p.screen);
   }
@@ -281,6 +283,7 @@ async function problems(html) {
     { name: '#141 an answer lost after Sign out covers the form', find: '      if (S.token !== token) return;   // signed out meanwhile\n', replace: '' },
     { name: '#141 the card stays over HQ', find: "$('signin').hidden = true; $('noload').hidden = true; $('app').hidden = false;", replace: "$('signin').hidden = true; $('app').hidden = false;" },
     { name: '#141 the card stays over the sign-in form', find: "$('app').hidden = true; $('noload').hidden = true; $('signin').hidden = false;", replace: "$('app').hidden = true; $('signin').hidden = false;" },
+    { name: '#141 Try again works once', find: "$('nl-again').disabled = false; ", replace: '' },
     { name: '#141 Try again does nothing', find: "$('nl-status').textContent = 'Loading…'; resume(); };", replace: "$('nl-status').textContent = 'Loading…'; };" },
     { name: 'a server without v18 breaks signing in',
       find: "      try { await rpc('mog_hq_remember', { p_token: S.token }); } catch (e) { /* the next open asks again */ }",

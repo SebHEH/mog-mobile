@@ -357,6 +357,7 @@ async function checks(HQS, label) {
     Object.assign(two.profile, { location: 'Roll Play Tysons BOH', concept: 'roll-play' });
     const P = page(HQS, sb, tok), K = P.ST.K;
     await P.load();
+    if (!/data-st-new="1">New store</.test(P.els['v-stores'].innerHTML)) fail('busy', 'New store\'s button opens its page by itself, a save out or not');
     P.hold = [];
     const at = () => JSON.stringify({ view: P.S.view, pinFor: K.pinFor, mpOpen: K.mpOpen, delFor: K.delFor });
     const list = () => (K.msg.list || {}).text || '';
@@ -368,12 +369,16 @@ async function checks(HQS, label) {
         if (at() !== was) { fail('busy', attr + ' with ' + when + ': ' + was + ' became ' + at()); return; }
       }
     };
+    // Drawn again during a save, its button stays alive: nothing would bring it back.
+    const alive = (attr, what) => {
+      P.go('libraries'); P.go('stores');
+      if (new RegExp(attr + '="1"[^>]*disabled').test(P.els['v-stores'].innerHTML)) fail('busy', what + ' drawn dead during a save');
+    };
     const pin = async v => { P.$('st-pin1').value = P.$('st-pin2').value = v; await P.click({ 'data-st-pin-save': '1' }); };
     await P.click({ 'data-st-pin': 'rpr' });
     await pin('864209');   // refused: it's the manager PIN
     await shut('a PIN save out');
-    P.go('libraries'); P.go('stores');
-    if (/data-st-pin-save="1"[^>]*disabled/.test(P.els['v-stores'].innerHTML)) fail('busy', 'Save PIN drawn dead during a save: nothing brings it back');
+    alive('data-st-pin-save', 'Save PIN');
     await P.answer();
     if (K.pinFor !== 'rpr' || !/manager PIN/.test((K.msg.pin || {}).text)) fail('busy', 'a refusal: ' + at() + ' ' + JSON.stringify(K.msg));
     await pin('4321'); await P.answer();
@@ -388,6 +393,9 @@ async function checks(HQS, label) {
     await P.click({ 'data-st-del': 'tnyt' }); await P.answer();
     await P.click({ 'data-st-mp-open': '1' });
     if (!K.mpOpen || K.delFor) fail('busy', 'two panels open: ' + at());
+    P.$('st-mp1').value = P.$('st-mp2').value = '5432'; await P.click({ 'data-st-mp-save': '1' });   // refused: it's Rosslyn's
+    alive('data-st-mp-save', 'Save the manager PIN');
+    await P.answer();
 
     // Edit store and New store, left while they save.
     const type = (attr, k, v) => P.ST.input({ value: v, hasAttribute: () => false, getAttribute: a => (a === attr ? k : null) });
@@ -404,7 +412,9 @@ async function checks(HQS, label) {
     told('Edit store refused', 'Roll Play Rosslyn BOH wasn\'t saved: There\'s already a store called Roll Play Tysons BOH.');
     await edit('address', '1 Lost Ln'); P.go('stores'); P.lose = true; await P.answer();
     told('Edit store\'s answer lost', 'Roll Play Rosslyn BOH: Failed to fetch. It may have saved: reload the page to check.');
-    await make('rpr'); P.go('stores'); await P.answer();
+    await make('rpr'); P.go('stores');
+    told('New store saving', 'Creating Roll Play Ballston BOH…');
+    await P.answer();
     told('New store refused', 'Roll Play Ballston BOH wasn\'t saved: The web address rpr is taken.');
     await edit('address', '2 New Street'); P.go('libraries'); await P.answer(); await P.answer();
     if (P.S.view !== 'libraries' || !K.edited) fail('left', 'Edit store saved: brought back to ' + P.S.view);
@@ -517,6 +527,9 @@ const PLANTS = [
   { name: 'nothing opens again after the reading', where: 'page', bites: 'busy', old: '      K.loading = false;', neu: '' },
   { name: 'Save PIN drawn dead during a save', where: 'page', bites: 'busy',
     old: "data-st-pin-save=\"1\">Save PIN", neu: "data-st-pin-save=\"1\"' + (K.busy ? ' disabled' : '') + '>Save PIN" },
+  { name: 'Save the manager PIN drawn dead during a save', where: 'page', bites: 'busy',
+    old: "data-st-mp-save=\"1\">Save", neu: "data-st-mp-save=\"1\"' + (K.busy ? ' disabled' : '') + '>Save" },
+  { name: 'New store\'s button opens its page by itself', where: 'page', bites: 'busy', old: 'data-st-new="1">New store', neu: 'data-nav="newstore">New store' },
   { name: 'the manager PIN opens over an open Delete', where: 'page', bites: 'busy',
     old: 'K.mpOpen = true; K.pinFor = null; K.delFor = null;', neu: 'K.mpOpen = true; K.pinFor = null;' },
   { name: 'Delete\'s reading shuts the page like a save', where: 'page', bites: 'busy',
@@ -534,6 +547,7 @@ const PLANTS = [
     old: "say('del', String(r.error).replace(/^REJECTED: /, '')", neu: "say('del', String(r.error)" },
   { name: 'Edit store saved pulls the person back', where: 'page', bites: 'left', old: "if (hq.S.view === 'editstore') hq.go('stores');", neu: "hq.go('stores');" },
   { name: 'New store made pulls the person back', where: 'page', bites: 'left', old: "if (hq.S.view === 'newstore') hq.go('stores');", neu: "hq.go('stores');" },
+  { name: 'New store left while it saves: nothing says so', where: 'page', bites: 'left', old: " say('list', 'Creating ' + name + '…', false);", neu: '' },
   { name: 'Edit store refused after Cancel is told nowhere', where: 'page', bites: 'left', old: "        tell('editstore', f.was.location, m);", neu: '' },
   { name: 'New store refused after Cancel is told nowhere', where: 'page', bites: 'left', old: "tell('newstore', name, K.msg.ns); ", neu: '' },
   { name: 'a lost Edit store says to press a button that is gone', where: 'page', bites: 'left',
