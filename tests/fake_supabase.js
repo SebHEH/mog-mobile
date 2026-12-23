@@ -294,9 +294,10 @@ class FakeSupabase {
       const id = String(e.id || '').trim();
       if (!vendor || !id || vendor.length > 100 || id.length > 100) continue;
       if (known && !known.has(id)) continue;
-      const onHand = toOnHand(e.onHand);
-      latest.set(vendor + '\u0001' + id, { vendor, id, onHand: onHand !== null && onHand >= 0 && onHand <= 100000 ? onHand : null });
+      latest.set(vendor + '\u0001' + id, { vendor, id, onHand: toOnHand(e.onHand) });
     }
+    // v44 (audit #119): a number outside 0 to 100000 is skipped, never blanks the one before.
+    for (const [k, v] of latest) if (v.onHand !== null && !(v.onHand >= 0 && v.onHand <= 100000)) latest.delete(k);
     const m = this.countsFor(s, cycle);
     for (const [k, v] of latest) {
       const prev = m.get(k);
@@ -1167,6 +1168,12 @@ function editorApplyOps(tables, ops, ltoIds, productIds, placeIds) {
 }
 function editorApplyOps1(tables, ops, placeIds) {
   const t = clone(tables);
+  // v44 (mog.pick_rows_astray): rows on a vendor the item doesn't list, or of an inactive item.
+  const astray = () => t.pickRows.filter(r => {
+    const it = t.items.find(x => x.id === r.id);
+    return !!it && (it.active !== true || (it.primaryVendor !== r.vendor && (it.eligible || []).indexOf(r.vendor) < 0));
+  });
+  const old = new Set(astray().map(r => r.id));
   for (const op of ops) {
     if (!op || typeof op !== 'object') throw new Error('BAD_OP');
     if ('shift' in op) {
@@ -1208,6 +1215,9 @@ function editorApplyOps1(tables, ops, placeIds) {
       if (a.whPlace != null && a.whPlace !== '' && placeIds && !placeIds.has(Number(a.whPlace))) throw new Error('REJECTED: that place isn\'t in the warehouse any more');
     }
     if (!a) {
+      // v44: what's left on a vendor or in an area came from someone else.
+      if (op.t === 'vendors' && (t.pickRows.some(r => r.vendor === b.name) || t.items.some(it => (it.eligible || []).indexOf(b.name) >= 0))) throw new Error('CONFLICT: vendors ' + b.name + ' has items on it');
+      if (op.t === 'areas' && t.pickRows.some(r => r.area === b.name)) throw new Error('CONFLICT: areas ' + b.name + ' has items in it');
       list.splice(i, 1);
       if (op.t === 'items') t.pickRows = t.pickRows.filter(r => r.id !== b.id);           // on delete cascade
       if (op.t === 'areas') t.pickRows = t.pickRows.filter(r => r.area !== b.name);
@@ -1226,6 +1236,8 @@ function editorApplyOps1(tables, ops, placeIds) {
       list[i] = Object.assign({}, clone(a), op.t === 'items' || op.t === 'pickRows' ? { seq: keep } : {});
     }
   }
+  const bad = astray().find(r => !old.has(r.id));
+  if (bad) throw Object.assign(new Error('CONFLICT: pickRows ' + editorIdent('pickRows', bad) + ' is not on the item any more'), { item: bad.id });
   return checkCatalogTables(t);
 }
 // mog.tables_json; ltos (v14) are the LTOs sent to the store, added only when
@@ -1339,8 +1351,9 @@ FakeSupabase.prototype.hqStores = function (by, p) {
     if (isManager(row.pin)) return rej('that\'s the manager PIN: a store PIN must be different');
     Object.assign(s, { pinSetAt: nowIso, pinSetBy: by, failCount: 0, lockedUntil: 0 });
     s.pins.pin = String(row.pin);
-    const out = s.sessions.size;
-    s.sessions.clear();
+    // v44 (audit #112): the other side's sign-ins end too.
+    let out = 0;
+    for (const x of [s, this.stores.get(this.siblingOf(slug))]) if (x) { out += x.sessions.size; x.sessions.clear(); }
     return ok({ slug, location: s.profile.location, signedOut: out });
   }
   if (p.p_action === 'managerPin') {
@@ -1367,8 +1380,12 @@ FakeSupabase.prototype.hqStores = function (by, p) {
     const was = s.profile.location || null;
     if (!cname) return rej((was || slug) + ' has no concept HQ knows, so its name can\'t be made here');
     if (side !== 'BOH' && side !== 'FOH') return rej((was || slug) + ' has no side (BOH or FOH), so its name can\'t be made here');
-    const site = str('site').trim().replace(/\s+/g, ' ');
-    const abbr = str('abbr').trim().toUpperCase();
+    // v44 (audit #113): a site or a code left out is the store's own.
+    const sent = k => Object.prototype.hasOwnProperty.call(row, k);
+    const own = String(was || '').replace(/\s*\(TEST\)\s*$/i, '').replace(/\s+(BOH|FOH)$/i, '');
+    const bare = own.replace(/[\u2019\u2018]/g, '\'').toLowerCase().indexOf(cname.toLowerCase() + ' ') === 0 ? own.slice(cname.length + 1) : own;
+    const site = (sent('site') ? str('site') : bare).trim().replace(/\s+/g, ' ');
+    const abbr = (sent('abbr') ? str('abbr') : String(s.profile.abbr || '')).trim().toUpperCase();
     const address = Object.prototype.hasOwnProperty.call(row, 'address') ? (str('address').trim() || null) : (s.address || null);
     const isTest = Object.prototype.hasOwnProperty.call(row, 'isTest') && row.isTest != null ? (row.isTest === true || row.isTest === 'true') : !!s.isTest;
     // v42 (audit #106): a store in use never becomes a test store.
@@ -1385,6 +1402,8 @@ FakeSupabase.prototype.hqStores = function (by, p) {
     }
     if (!/^[A-Z0-9]{2,10}$/.test(abbr)) return rej('the store code is 2 to 10 capital letters or digits');
     if (address && address.length > 200) return rej('the address is 200 characters at most');
+    const pairName = () => { const o = this.stores.get(this.siblingOf(slug)); return o ? o.profile.location : null; };
+    const pairWas = pairName();
     const changed = [];
     if (was !== loc) changed.push('name');
     if ((s.profile.abbr || null) !== abbr) changed.push('code');
@@ -1395,8 +1414,10 @@ FakeSupabase.prototype.hqStores = function (by, p) {
       s.editedAt = nowIso; s.editedBy = by;
     }
     if (changed.indexOf('name') >= 0 || changed.indexOf('code') >= 0) this.editorPublish(s);
-    return ok({ slug, location: loc, was, abbr, address, isTest, wasTest: changed.indexOf('test') >= 0 ? !isTest : isTest,
-                changed, web: changed.some(c => c === 'name' || c === 'address' || c === 'test') });
+    const pair = pairName();   // v44 (audit #114): named only when the save ended or made a pair
+    return ok(Object.assign({ slug, location: loc, was, abbr, address, isTest, wasTest: changed.indexOf('test') >= 0 ? !isTest : isTest,
+                changed, web: changed.some(c => c === 'name' || c === 'address' || c === 'test') },
+                pair !== pairWas ? { pairWas, pair } : {}));
   }
   // v39: a test store taken away (mog.store_retire). The preview's counts are
   // mog.store_rows' keys, from what this fake keeps (0 for what it doesn't).
@@ -2721,9 +2742,11 @@ FakeSupabase.prototype.handleEditor = function (fn, p) {
     return ok({ id: e.qid, review: e.review });
   }
 
+  let blocked = null;   // v44: the item a refused count-list row belongs to
   const tryApply = ops => {
     try { s.tables = editorApplyOps(s.tables, ops, new Set(this.hqState().ltos.keys()), this.whProductIds(), this.whPlaceIds()); this.followVendorRenames(slug, s, ops); return null; } catch (e) {
       const m = String(e.message);
+      blocked = e.item || null;
       return m.indexOf('CONFLICT: ') === 0 ? err('CONFLICT', { detail: m.slice(10) }) : err('REJECTED: ' + m);
     }
   };
@@ -2749,7 +2772,10 @@ FakeSupabase.prototype.handleEditor = function (fn, p) {
       const rowOp = op => !('shift' in op) && !('rename' in op);
       const idOf = op => op.t + ' ' + editorIdent(op.t, op.after || op.before);
       const mine = new Set(c.ops.filter(rowOp).map(idOf));
-      const later = s.changeLog.filter(l => l.id > c.id && !l.undoneBy && l.ops.some(op => rowOp(op) && mine.has(idOf(op)))).pop();
+      const card = r => JSON.stringify([(r || {}).eligible, (r || {}).active]);
+      const hit = blocked ? op => op.t === 'items' && (op.after || {}).id === blocked && card(op.before) !== card(op.after)
+                          : op => rowOp(op) && mine.has(idOf(op));
+      const later = s.changeLog.filter(l => l.id > c.id && !l.undoneBy && l.ops.some(hit)).pop();
       bad.laterChange = later ? { id: later.id, label: later.label, by: later.by, at: later.at } : null;
     }
     return bad;
@@ -3061,7 +3087,7 @@ FakeSupabase.prototype.srSigninNewKey = function () {
 
 // mog_sr_signin_new: Store Reports' server asks for a one-time code, with the SQL's
 // refusals in its order. The slug must be mapped (this.sr.map) and not a test; the
-// name is trimmed, each run of whitespace one space, at most 60 characters.
+// name is trimmed, each run of whitespace one space, at most 40 characters.
 FakeSupabase.prototype.handleSrSigninNew = function (p) {
   const err = error => ({ ok: false, error });
   const sr = this.srIn;
@@ -3069,7 +3095,7 @@ FakeSupabase.prototype.handleSrSigninNew = function (p) {
   if (!sr.keyHash || key === '' || sha256hex(key) !== sr.keyHash) return err('BAD_SIGNIN_KEY');
   const slug = String(p.p_slug == null ? '' : p.p_slug).trim().toLowerCase();
   if (!this.sr.map.some(m => m.slug === slug && !m.isTest)) return err('UNKNOWN_STORE');
-  const name = String(p.p_name == null ? '' : p.p_name).replace(/\s+/g, ' ').trim().slice(0, 60).trim();
+  const name = String(p.p_name == null ? '' : p.p_name).replace(/\s+/g, ' ').trim().slice(0, 40).trim();
   const code = require('crypto').randomBytes(32).toString('hex');
   sr.codes.set(sha256hex(code), { slug, name, madeAt: this.nowMs, expiresAt: this.nowMs + 60000, usedAt: null });
   sr.codesMade++;

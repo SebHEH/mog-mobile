@@ -209,6 +209,10 @@ naive rebuild silently loses.*
     `catalog_edit`, `manage_pages` and `editor_host`.)*
   - Off its main vendor's list, the item keeps its vendors and shows as "not on its count list yet".
     While a backup's list still has it, its next edit puts it back. *(Owner 2026-12-22: left as it was.)*
+  - The database holds it when two people edit at once, or an Undo comes after a later change: no
+    save or Undo leaves an item on the list of a vendor it doesn't have, or an inactive item on any,
+    and a storage area or vendor isn't removed while items are still on it. The page asks for a
+    reload, or names the change to undo first. *(Schema v44; `mog.editor_apply_ops`, smoke_v44.)*
 - **R8. Per-vendor on-hand routes multi-vendor ordering.** The same item counted on two vendor tabs
   is two independent on-hand counts, so the user orders from whichever vendor is right that day. The
   system does not pick the vendor; the user does. *(Confirmed: vendor-tab structure; owner-confirmed
@@ -282,7 +286,8 @@ naive rebuild silently loses.*
   that counted one side of a location offline and switched to the other sends both sides' queues
   from whichever page is open once the signal is back, each to its own store (app v0.47.0, audit
   #111); before, the first side's counts waited until its page was opened again. The
-  server takes only the current day and the 7 before it, and the store's own items (schema v32).
+  server takes only the current day and the 7 before it, and the store's own items (schema v32); a
+  number no count can be (below 0, over 100000) is skipped, and the count before it stays (v44).
   *(Confirmed: the queue's `cycleDate` + `mog_save_counts`' `stale` answer, the drain's late warning
   and `dbSaveOnHand_` (2026-10-20); `drainSaveQueue_` awaited by `runStaleReset_`; owner-confirmed
   hard requirement.)*
@@ -352,7 +357,7 @@ naive rebuild silently loses.*
   orders. Two stores are each other's other side when they have the same concept, the same place
   (the name without BOH or FOH) and the same test tick, and neither has a second match. Either
   side's store PIN signs in at both (the app and Manage); the lockout still counts at the store
-  signed in to. The app shows BOH | FOH under the location on Today (in the sidebar on a computer),
+  signed in to. A PIN changed in HQ signs out both sides (schema v44). The app shows BOH | FOH under the location on Today (in the sidebar on a computer),
   each side with its vendors today; tapping the other side opens its page with the same PIN and
   the same "Who's counting?" name. A Store Reports sign-in carries no PIN, so it shows no switch.
   The hub opens a place with both sides on the side this phone used last, else BOH. *(Confirmed:

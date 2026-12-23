@@ -120,9 +120,9 @@ begin
     perform pg_temp.chk('counts: 7 days back still lands, answered late (stale)',
       (r -> 'data' ->> 'saved')::int = 1 and (r -> 'data' ->> 'stale')::boolean and pg_temp.count32('ITEM-0001', c0 - 7) = 6, r);
     r := public.mog_save_counts2(tok, c0, 'Sysco', '[{"id": "ITEM-0001", "onHand": 1e300}, {"id": "ITEM-0002", "onHand": -5}]', 'Smoke');
-    perform pg_temp.chk('counts: on hand above 100000 or below 0 is stored blank',
-      pg_temp.has32('ITEM-0001', c0) and pg_temp.count32('ITEM-0001', c0) is null
-        and pg_temp.has32('ITEM-0002', c0) and pg_temp.count32('ITEM-0002', c0) is null, r);
+    perform pg_temp.chk('counts: on hand above 100000 or below 0 is skipped (v44): the count before stays',
+      (r -> 'data' ->> 'saved')::int = 0 and pg_temp.count32('ITEM-0001', c0) = 3
+        and not pg_temp.has32('ITEM-0002', c0), r);
     r := public.mog_save_counts2(tok, c0, 'Sysco', '[{"id": "ITEM-0001", "onHand": 100000}, {"id": "ITEM-0002", "onHand": 0}]', 'Smoke');
     perform pg_temp.chk('counts: 0 and 100000 are stored',
       pg_temp.count32('ITEM-0001', c0) = 100000 and pg_temp.count32('ITEM-0002', c0) = 0, r);

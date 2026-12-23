@@ -332,6 +332,9 @@ check "v42 helper: unscanned_feed_stale not exposed" 404 ''  -X POST "${J[@]}" -
 
 # schema v43: no new entry point (mog_invoices_sweep replaced, same signature: its v35 probe holds)
 
+# schema v44 (no new entry point: the count-list check on every catalog save and Undo, and five smaller rules)
+check "v44 helper: pick_rows_astray not exposed"    404 ''   -X POST "${J[@]}" -d '{"p_slug":"rpr"}' "$(rpc pick_rows_astray)"
+
 echo "---"
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

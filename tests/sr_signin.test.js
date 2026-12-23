@@ -158,7 +158,7 @@ function fakeProblems(fakeSrc) {
   const row = sb.srIn.codes.get(require('crypto').createHash('sha256').update(String(code)).digest('hex'));
   if (!row || row.name !== NAME_CLEAN || row.expiresAt !== sb.nowMs + 60000 || sb.srIn.codes.has(code)) bad('only its hash is kept, with the name cleaned', row);
   const long = neu(key, SLUG, 'x'.repeat(100));
-  if (Array.from(sb.srIn.codes.values()).pop().name !== 'x'.repeat(60) || !long.ok) bad('a long name is cut to 60 characters');
+  if (Array.from(sb.srIn.codes.values()).pop().name !== 'x'.repeat(40) || !long.ok) bad('a long name is cut to 40 characters');
 
   // The sign-in: the PIN's answer plus srName; the PIN lockout untouched.
   s.failCount = 3; s.lockedUntil = sb.nowMs + 300000;

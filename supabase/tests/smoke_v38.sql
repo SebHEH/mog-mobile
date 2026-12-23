@@ -12,7 +12,7 @@
 --     only its hash is kept, and the key before it stops working;
 --   * the store: unknown, not in the map, or a test store is UNKNOWN_STORE;
 --   * a code: 64 lowercase hex, the slug cleaned, 60 seconds; only its hash
---     is kept, with the name trimmed, its whitespace one space, at most 60
+--     is kept, with the name trimmed, its whitespace one space, at most 40
 --     characters; the key row counts the codes it made;
 --   * the sign-in: the store PIN's answer (snapshot, token, expiresAt) plus
 --     srName, a 'store' session for 12 hours like the PIN's, and the token
@@ -169,9 +169,9 @@ begin
 
     code2 := public.mog_sr_signin_new(key1, 'zz38a', repeat('x', 100)) -> 'data' ->> 'code';
     code3 := public.mog_sr_signin_new(key1, 'zz38a', repeat('Ana ', 30)) -> 'data' ->> 'code';
-    perform pg_temp.chk('code: a long name is cut to 60 characters, with no space left at the end',
-      pg_temp.code38(code2) ->> 'name' = repeat('x', 60)
-        and length(pg_temp.code38(code3) ->> 'name') <= 60
+    perform pg_temp.chk('code: a long name is cut to 40 characters (v44), with no space left at the end',
+      pg_temp.code38(code2) ->> 'name' = repeat('x', 40)
+        and length(pg_temp.code38(code3) ->> 'name') <= 40
         and pg_temp.code38(code3) ->> 'name' = btrim(pg_temp.code38(code3) ->> 'name')
         and pg_temp.code38(code3) ->> 'name' like 'Ana Ana %'
         and code2 <> code and code3 <> code and code3 <> code2,

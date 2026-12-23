@@ -196,7 +196,7 @@ Facts and gotchas every Claude session in this repo needs, whoever is running it
   - `POST https://mnfwqmrstdeuczveyykv.supabase.co/rest/v1/rpc/mog_sr_signin_new`, body `{"p_key":"<sign-in key>","p_slug":"rprfo","p_name":"Ana Pérez"}`;
   - answers HTTP 200 `{"ok":true,"data":{"code":"<64 lowercase hex>","slug":"rprfo","expiresInSec":60}}`;
   - or `{"ok":false,"error":"BAD_SIGNIN_KEY"}` (no key set, blank or wrong; checked first) or `{"ok":false,"error":"UNKNOWN_STORE"}` (not one of the ten stores in `mog.sr_stores`, or a test store);
-  - the slug is trimmed and lowercased; the name is trimmed, each run of whitespace one space, at most 60 characters (the app keeps 40 of it as the counting name, its own limit).
+  - the slug is trimmed and lowercased; the name is trimmed, each run of whitespace one space, at most 40 characters, as People takes (60 before schema v44).
 - **Step 2, the browser opens** `https://sebheh.github.io/mog-mobile/<slug>/#sr=<code>`, right away: the code works once, for 60 seconds, at that store only. It rides in the `#`, never a query parameter, so it never reaches a server log or a `Referer`.
 - **Step 3, the app** (app v0.43.0) takes the code out of the address bar and the history (`history.replaceState`) before anything else at start, then calls `mog_sr_signin(p_slug, p_code)`:
   - the answer is exactly a store-PIN `mog_login`'s (the snapshot, a token for a 12-hour `store` session in `mog.sessions`, `expiresAt`) plus `srName`, so the app runs as after a store PIN: Today, Manage on a computer, Settings, live counting;

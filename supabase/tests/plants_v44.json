@@ -1,0 +1,197 @@
+{
+  "smoke": "smoke_v44.sql",
+  "plants": [
+    {
+      "name": "a row on a vendor the card lacks is allowed",
+      "file": "schema_v44.sql",
+      "old": "(not i.active or not (p.vendor = any (i.eligible_vendors) or p.vendor is not distinct from i.primary_vendor))",
+      "new": "(not i.active)",
+      "count": 1,
+      "row": "two people: a row on a vendor someone just took off the item is refused, nothing written"
+    },
+    {
+      "name": "an inactive item may be on a list",
+      "file": "schema_v44.sql",
+      "old": "(not i.active or not (p.vendor",
+      "new": "(not (p.vendor",
+      "count": 1,
+      "row": "two people: a row of an item someone just made inactive is refused, nothing written"
+    },
+    {
+      "name": "an item with an old stray row is frozen",
+      "file": "schema_v44.sql",
+      "old": "where r.item_id <> all (v_old) limit 1;",
+      "new": "limit 1;",
+      "count": 1,
+      "row": "an item that already holds such a row stays editable; another item's new one is still refused"
+    },
+    {
+      "name": "one old stray row lets every new one through",
+      "file": "schema_v44.sql",
+      "old": "where r.item_id <> all (v_old) limit 1;",
+      "new": "where cardinality(v_old) = 0 limit 1;",
+      "count": 1,
+      "row": "an item that already holds such a row stays editable; another item's new one is still refused"
+    },
+    {
+      "name": "Undo names whatever touched the item last",
+      "file": "schema_v44.sql",
+      "old": "              and (le -> 'before' -> 'eligible', le -> 'before' -> 'active')\n                  is distinct from (le -> 'after' -> 'eligible', le -> 'after' -> 'active'))\n",
+      "new": "              )\n",
+      "count": 1,
+      "row": "Undo that would put the row back is refused and names the change to the item's vendors, not the pack edit after it"
+    },
+    {
+      "name": "Undo looks at the vendors only",
+      "file": "schema_v44.sql",
+      "old": "(le -> 'before' -> 'eligible', le -> 'before' -> 'active')\n                  is distinct from (le -> 'after' -> 'eligible', le -> 'after' -> 'active')",
+      "new": "(le -> 'before' -> 'eligible')\n                  is distinct from (le -> 'after' -> 'eligible')",
+      "count": 1,
+      "row": "Undo that would put an inactive item on a list names the change that made it inactive"
+    },
+    {
+      "name": "Undo never looks at the same rows",
+      "file": "schema_v44.sql",
+      "old": "case when v_item <> '' then exists (",
+      "new": "case when true then exists (",
+      "count": 1,
+      "row": "a row changed since still names the last change that touched it, as before"
+    },
+    {
+      "name": "an area with an item in it is removed",
+      "file": "schema_v44.sql",
+      "old": "if exists (select 1 from mog.pick_rows p where p.slug = p_slug and p.area = v_b ->> 'name') then",
+      "new": "if false then",
+      "count": 1,
+      "row": "Undo of an added area with an item in it is refused, and the item keeps its row"
+    },
+    {
+      "name": "a vendor on a card is removed",
+      "file": "schema_v44.sql",
+      "old": "           or exists (select 1 from mog.items i where i.slug = p_slug and (v_b ->> 'name') = any (i.eligible_vendors)) then",
+      "new": "           then",
+      "count": 1,
+      "row": "Undo of an added vendor still on an item's card is refused"
+    },
+    {
+      "name": "a vendor with a row is removed",
+      "file": "schema_v44.sql",
+      "old": "if exists (select 1 from mog.pick_rows p where p.slug = p_slug and p.vendor = v_b ->> 'name')\n           or exists",
+      "new": "if exists",
+      "count": 1,
+      "row": "and so is one whose count list still has an item its card forgot"
+    },
+    {
+      "name": "a PIN change leaves the other side signed in",
+      "file": "schema_v44.sql",
+      "old": "where slug in (s.slug, mog.store_sibling(s.slug));",
+      "new": "where slug = s.slug;",
+      "count": 1,
+      "row": "a PIN change at FOH signs out everyone at BOH too, and counts both"
+    },
+    {
+      "name": "a PIN change signs out every store",
+      "file": "schema_v44.sql",
+      "old": "where slug in (s.slug, mog.store_sibling(s.slug));",
+      "new": "where true;",
+      "count": 1,
+      "row": "and nobody at another location"
+    },
+    {
+      "name": "a site left out is refused",
+      "file": "schema_v44.sql",
+      "old": "  if not p_row ? 'site' then",
+      "new": "  if false then",
+      "count": 1,
+      "row": "Edit store: the code alone keeps the name, the address and the test tick"
+    },
+    {
+      "name": "an empty site counts as left out",
+      "file": "schema_v44.sql",
+      "old": "  if not p_row ? 'site' then",
+      "new": "  if v_site = '' then",
+      "count": 1,
+      "row": "Edit store: an empty site is still refused"
+    },
+    {
+      "name": "a code left out is refused",
+      "file": "schema_v44.sql",
+      "old": "  if not p_row ? 'abbr' then v_abbr",
+      "new": "  if false then v_abbr",
+      "count": 1,
+      "row": "Edit store: the address alone keeps the name and the code"
+    },
+    {
+      "name": "a curly apostrophe hides the concept",
+      "file": "schema_v44.sql",
+      "old": "lower(translate(v_site, '’‘', ''''''))",
+      "new": "lower(v_site)",
+      "count": 1,
+      "row": "Edit store: a name with a curly apostrophe keeps its site"
+    },
+    {
+      "name": "a pair is always named",
+      "file": "schema_v44.sql",
+      "old": "case when v_pair is distinct from v_was then",
+      "new": "case when true then",
+      "count": 1,
+      "row": "Edit store: a pair left as it is isn't mentioned"
+    },
+    {
+      "name": "a pair that ends is not named",
+      "file": "schema_v44.sql",
+      "old": "case when v_pair is distinct from v_was then",
+      "new": "case when v_pair is not null and v_pair is distinct from v_was then",
+      "count": 1,
+      "row": "Edit store: a new site that ends the pair says whose"
+    },
+    {
+      "name": "an impossible number blanks the count again",
+      "file": "schema_v44.sql",
+      "old": "   where d.on_hand is null or (d.on_hand >= 0 and d.on_hand <= 100000)\n  on conflict (slug, cycle_date, vendor, item_id)\n  do update set on_hand = excluded.on_hand,",
+      "new": "  on conflict (slug, cycle_date, vendor, item_id)\n  do update set on_hand = case when excluded.on_hand between 0 and 100000 then excluded.on_hand end,",
+      "count": 1,
+      "row": "counts: 200000 leaves the 5 before it and who counted it; the other item is saved"
+    },
+    {
+      "name": "a skipped count changes who counted it",
+      "file": "schema_v44.sql",
+      "old": "     and k.updated_at = now()   -- v44: only the rows this save wrote\n",
+      "new": "",
+      "count": 1,
+      "row": "counts: 200000 leaves the 5 before it and who counted it; the other item is saved"
+    },
+    {
+      "name": "a number below 0 is stored",
+      "file": "schema_v44.sql",
+      "old": "(d.on_hand >= 0 and d.on_hand <= 100000)",
+      "new": "d.on_hand <= 100000",
+      "count": 1,
+      "row": "counts: a number below 0 is skipped too"
+    },
+    {
+      "name": "a cleared count is skipped",
+      "file": "schema_v44.sql",
+      "old": "where d.on_hand is null or (",
+      "new": "where (",
+      "count": 1,
+      "row": "counts: a count cleared on the phone is still stored blank"
+    },
+    {
+      "name": "the name is cut at 60 again",
+      "file": "schema_v44.sql",
+      "old": "' ', 'g')), 40));",
+      "new": "' ', 'g')), 60));",
+      "count": 1,
+      "row": "Store Reports: a name of 47 characters is cut at 40, as People takes"
+    },
+    {
+      "name": "the helper is open to everyone",
+      "file": "schema_v44.sql",
+      "old": "revoke all on all functions in schema mog from public, anon, authenticated;\n",
+      "new": "revoke all on all functions in schema mog from public, anon, authenticated;\ngrant execute on function mog.pick_rows_astray(text) to anon;\n",
+      "count": 1,
+      "row": "anon: the new helper isn't open to the public key; the three entry points still are"
+    }
+  ]
+}
