@@ -167,7 +167,8 @@
     .prow:last-child { border-bottom: 0; }
     .prow b { flex: 0 0 210px; }
     .prow span { flex: 1 1 320px; }
-    .scroll { overflow-x: auto; }
+    /* relative: a hidden (.sr) heading past its edge stays in it, and the page keeps a phone's width (audit #141) */
+    .scroll { overflow-x: auto; position: relative; }
     table { width: 100%; border-collapse: collapse; }
     th { text-align: left; font-size: 12px; font-weight: 700; color: var(--label); padding: 0 10px 8px; border-bottom: 1px solid #e6e4dd; white-space: nowrap; }
     td { padding: 12px 10px; border-bottom: 1px solid var(--hair); vertical-align: top; }
@@ -286,6 +287,7 @@
       .prow b { flex-basis: 100%; }
       .ctiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .clist { grid-template-columns: minmax(0, 1fr); }
+      .card > .tag { height: auto; padding: 3px 8px; white-space: normal; } /* a long name wraps (audit #141) */
     }
   </style>
 </head>
@@ -308,6 +310,18 @@
         <div class="status bad" id="si-status" role="status"></div>
       </form>
       <p class="help" id="si-forgot">Forgot it? Ask an HQ admin.</p>
+    </div>
+  </div>
+
+  <!-- Signed in, but an answer HQ opens with was lost (audit #141) -->
+  <div class="signin" id="noload" hidden>
+    <div class="card">
+      <img src="heh-logo.svg" alt="Happy Endings Hospitality">
+      <h1>HQ didn't load</h1>
+      <p class="help">The server's answer didn't arrive. Your sign-in is kept: try again.</p>
+      <div class="status bad" id="nl-status" role="status"></div>
+      <div class="actions" style="align-items:center;margin-top:12px"><button type="button" class="btn primary" id="nl-again">Try again</button>
+        <button type="button" class="linkbtn" id="nl-signout">Sign out</button></div>
     </div>
   </div>
 
@@ -504,7 +518,7 @@
                 pick: { rollout: {}, setup: {}, vendor: {} }, concept: { rollout: null, setup: null, vendor: null },
                 rows: [], map: {}, newDays: {}, daysFrom: {},
                 lib: null, libQ: '', libFilter: 'all', libSel: 0, panel: null, seed: null, setupLib: null,
-                libTick: {}, setupOnly: null,
+                libTick: {}, setupOnly: null, unsure: {},
                 vDays: blankDays(), vAddAnyway: {}, roles: null, remember: false };
     readKept();
 
@@ -559,12 +573,19 @@
       await remember();
       // Someone else than before: a fresh page, so nothing typed is left for them (audit #76).
       if (S.name && S.name !== d.name) { location.reload(); return true; }
-      return load();
+      return load().catch(err => showLost(err, d.token));
     }
     // A kept sign-in carries on, a remembered device's 30 days starting
     // again; otherwise the sign-in screen.
     function resume() {
-      if (S.token) { remember(); load().catch(err => showSignin(err.message)); } else showSignin('');
+      const token = S.token;
+      if (S.token) { remember(); load().catch(err => showLost(err, token)); } else showSignin('');
+    }
+    // Signed in, but an answer was lost: said as that, with a way to try again.
+    // The sign-in form reads as a sign-in that ran out (audit #141).
+    function showLost(err, token) {
+      if (S.token !== token) return;   // signed out meanwhile
+      $('signin').hidden = true; $('noload').hidden = false; $('nl-again').disabled = false; $('nl-status').textContent = err.message;
     }
     // Sign out ends the sign-in on the server too, so a remembered token left
     // anywhere stops working.
@@ -592,7 +613,7 @@
 
     // ---- Sign in ----
     function showSignin(msg) {
-      $('app').hidden = true; $('signin').hidden = false; $('si-status').textContent = msg || '';
+      $('app').hidden = true; $('noload').hidden = true; $('signin').hidden = false; $('si-status').textContent = msg || '';
       document.querySelectorAll('#app .status').forEach(el => { el.textContent = ''; });   // a save cut short said "Saving…"
       $('si-code-f').hidden = !S.invite; $('si-pass2-f').hidden = !S.invite;
       $('si-title').textContent = S.invite ? 'Use your HQ invite' : 'HQ sign in';
@@ -636,6 +657,8 @@
       finally { $('si-go').disabled = false; }
     };
     $('signout').onclick = signOut;
+    $('nl-signout').onclick = signOut;
+    $('nl-again').onclick = () => { $('nl-again').disabled = true; $('nl-status').textContent = 'Loading…'; resume(); };
 
     // HQ's catalog (the hq role) and Happy Supply (the warehouse role): each
     // asked for only when the person has its role; with no roles known, both,
@@ -654,7 +677,7 @@
       S.data = okHq ? h.data : null;
       S.name = okHq ? h.data.name : w.data.name;
       if (okWh) WH.take(w.data);
-      $('signin').hidden = true; $('app').hidden = false;
+      $('signin').hidden = true; $('noload').hidden = true; $('app').hidden = false;
       $('who').textContent = S.name + (okHq ? '' : ' · warehouse');
       $('nav-hq').hidden = !okHq; $('nav-recent').hidden = !okHq;
       $('nav-wh').hidden = !okWh; $('nav-wh-history').hidden = !okWh;
@@ -942,6 +965,9 @@
       return S.data.libraries.find(l => l.concept === concept && l.side === side) ||
         { concept, side, version: 0, seededFrom: null, updatedAt: null, updatedBy: null, items: [] };
     }
+    // Saved to, and HQ couldn't read it again since: until it does, neither
+    // "empty" nor "not saved yet" can be said of it (audit #141).
+    function libUnsure(key) { return S.unsure[key] === S.data; }
     function libName(key) { const [c, s] = key.split('|'); return conceptName(c) + ' ' + s; }
     function libItems(key) { try { return CE.cleanLibrary(libraryOf(key).items); } catch (e) { return libraryOf(key).items; } }
     // The concept's stores of that side that carry an item of this name.
@@ -952,12 +978,14 @@
     function renderLibraries() {
       if (!S.lib) S.lib = conceptKeys().map(k => libKey(k, 'BOH')).find(k => libraryOf(k).items.length) || libKey(conceptKeys()[0], 'BOH');
       const [concept, side] = S.lib.split('|'), lib = libraryOf(S.lib);
+      // Started after all (a lost answer), or by someone else: the list, not the card (audit #141).
+      if (S.seed && S.seed.key === S.lib && lib.items.length) S.seed = null;
       $('lib-bar').innerHTML = '<span class="mark">' + markHtml(concept) + '</span>' +
         '<label class="select"><span class="sr">Concept</span><select id="lib-concept">' + conceptKeys().map(k =>
           '<option value="' + esc(k) + '"' + (k === concept ? ' selected' : '') + '>' + esc(conceptName(k)) + '</option>').join('') + '</select>' + CHEV + '</label>' +
-        '<div class="seg" role="group" aria-label="Side">' + SIDES.map(sd => { const n = libraryOf(libKey(concept, sd)).items.length;
-          return '<button type="button" data-libside="' + sd + '" aria-pressed="' + (sd === side) + '">' + sd + ' · ' + (n || 'empty') + '</button>'; }).join('') + '</div>' +
-        '<div class="meta">' + esc(lib.version
+        '<div class="seg" role="group" aria-label="Side">' + SIDES.map(sd => { const k = libKey(concept, sd), n = libraryOf(k).items.length;
+          return '<button type="button" data-libside="' + sd + '" aria-pressed="' + (sd === side) + '">' + sd + (n ? ' · ' + n : libUnsure(k) ? '' : ' · empty') + '</button>'; }).join('') + '</div>' +
+        '<div class="meta">' + esc(!lib.items.length && libUnsure(S.lib) ? 'HQ couldn\'t reload it after the last save: reload the page to see it.' : lib.version
           ? plural(lib.items.length, 'item') + ' · version ' + lib.version + ' · saved by ' + String(lib.updatedBy || '').replace(/^HQ · /, '') + ', ' +
             new Date(lib.updatedAt).toLocaleDateString() + (lib.seededFrom ? ' · started from ' + lib.seededFrom : '')
           : 'Nothing saved yet.') + '</div>';
@@ -1070,7 +1098,7 @@
       const rank = st => (st.concept === concept ? 2 : 0) + (st.side === side ? 1 : 0) - (st.isTest ? 4 : 0);
       const stores = S.data.stores.filter(st => st.tables && st.tables.items.length)
         .sort((a, b) => rank(b) - rank(a) || storeName(a).localeCompare(storeName(b)));
-      $('lib-body').innerHTML = '<section class="card" aria-labelledby="start-h"><h2 id="start-h">The ' + esc(libName(S.lib)) + ' library is empty</h2>' +
+      $('lib-body').innerHTML = '<section class="card" aria-labelledby="start-h"><h2 id="start-h">The ' + esc(libName(S.lib)) + ' library' + (libUnsure(S.lib) ? '' : ' is empty') + '</h2>' +
         '<p class="help" style="max-width:640px">Start it from one store\'s order guide: its active items that have a vendor come in, in its list order. ' +
         'An item it lists twice (once per vendor) becomes one item, with the other vendor as a backup. Then clean it here, item by item.</p>' +
         (stores.length ? '<div class="actions" style="margin-top:16px;align-items:flex-end"><label class="field">Start from<span class="select"><select id="lib-from">' +
@@ -1081,7 +1109,7 @@
     }
     function renderSeed() {
       const sd = S.seed;
-      $('lib-body').innerHTML = '<section class="card" aria-labelledby="seed-h"><h2 id="seed-h">' + plural(sd.items.length, 'item') + ' from ' + esc(sd.from) + ', not saved yet</h2>' +
+      $('lib-body').innerHTML = '<section class="card" aria-labelledby="seed-h"><h2 id="seed-h">' + plural(sd.items.length, 'item') + ' from ' + esc(sd.from) + (libUnsure(sd.key) ? '' : ', not saved yet') + '</h2>' +
         '<p class="help">' + esc(sd.note) + ' Save them as the ' + esc(libName(S.lib)) + ' library, then clean it item by item.</p>' +
         '<div class="actions" style="margin-top:14px"><button type="button" class="btn primary" id="seed-save">Save as the library</button>' +
         '<button type="button" class="btn" id="seed-discard">Discard</button></div>' +
@@ -1169,6 +1197,7 @@
     // lto: the LTO's action (schema v14), its record kept in the same save.
     async function save(plan, statusId, reset, libraries, lto) {
       if (!plan || S.busy) return false;
+      const had = S.data;
       const changes = plan.filter(p => p.out && p.out.ops.length).map(p => ({ slug: p.st.slug, label: p.out.label, ops: p.out.ops }));
       const links = [].concat.apply([], plan.map(p => p.links || []));
       const params = { p_token: S.token, p_changes: changes, p_links: links };
@@ -1205,7 +1234,10 @@
         const fresh = await load().catch(() => false);
         say('bad', err.message.replace(/\.?$/, '. ') + 'It may have saved: ' + (fresh ? 'check before you save it again.' : 'reload the page and check before you save it again.'));
         return false;
-      } finally { S.busy = false; }
+      } finally {
+        S.busy = false;
+        if (S.data === had) for (const l of libraries || []) S.unsure[libKey(l.concept, l.side)] = had;
+      }
     }
 
     // ---- Vendor names ----
@@ -1305,9 +1337,11 @@
         return renderLibraries();
       }
       if (t.id === 'seed-discard') { S.seed = null; return renderLibraries(); }
-      if (t.id === 'seed-save') {
+      if (t.id === 'seed-save' && !S.busy) {
         const sd = S.seed;
-        if (await saveLibrary(sd.key, sd.items, 'Started from ' + sd.from + ' (' + plural(sd.items.length, 'item') + ')', { seededFrom: sd.from })) { S.seed = null; resetLibView(true); renderLibraries(); }
+        const done = await saveLibrary(sd.key, sd.items, 'Started from ' + sd.from + ' (' + plural(sd.items.length, 'item') + ')', { seededFrom: sd.from });
+        if (libUnsure(sd.key)) { if (S.lib === sd.key) renderLibraries(); }
+        else if (done) { S.seed = null; resetLibView(true); renderLibraries(); }
         return;
       }
       if (t.id === 'lib-setup-btn' || t.id === 'lib-send-ticked') {

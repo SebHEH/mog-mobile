@@ -147,7 +147,7 @@
 
   function create(hq) {
     const { $, esc } = hq;
-    const fresh = () => ({ form: blank(), created: null, edit: null, edited: null, pinFor: null, mpOpen: false, busy: false, msg: {},
+    const fresh = () => ({ form: blank(), created: null, edit: null, edited: null, pinFor: null, mpOpen: false, busy: false, loading: false, msg: {},
                            delFor: null, delPreview: null, delTyped: '', deleted: null });
     const K = fresh();
     // Sign out: no typed PIN, form or open Delete stays (audit #76).
@@ -208,7 +208,7 @@
         '<div class="warnbox">Saving signs out every phone and computer at this store, and at its other side (BOH or FOH) if it has one. KMs sign in again with the new PIN.</div>' +
         status('pin', m.text, m.bad) +
         '<div class="actions" style="justify-content:flex-end"><button type="button" class="btn" data-st-pin-cancel="1">Cancel</button>' +
-        '<button type="button" class="btn primary" data-st-pin-save="1"' + (K.busy ? ' disabled' : '') + '>Save PIN</button></div></div>';
+        '<button type="button" class="btn primary" data-st-pin-save="1">Save PIN</button></div></div>';
     }
     function tableHtml(list) {
       return '<div class="scroll" style="margin-top:14px"><table><thead><tr><th>Store</th><th class="num">Items</th><th class="num">Recap to</th>' +
@@ -232,7 +232,7 @@
         '<div class="warnbox">Saving signs out manager mode everywhere. Managers sign in again from the hub with the new PIN.</div>' +
         status('mp', m.text, m.bad) +
         '<div class="actions" style="justify-content:flex-end"><button type="button" class="btn" data-st-mp-cancel="1">Cancel</button>' +
-        '<button type="button" class="btn primary" data-st-mp-save="1"' + (K.busy ? ' disabled' : '') + '>Save the manager PIN</button></div></div>';
+        '<button type="button" class="btn primary" data-st-mp-save="1">Save the manager PIN</button></div></div>';
       return '<section class="card" aria-labelledby="st-mph" style="display:flex;flex-wrap:wrap;align-items:center;gap:16px">' +
         '<span style="color:var(--ink)">' + LOCK + '</span>' +
         '<div style="flex:1 1 420px;min-width:0"><h2 id="st-mph">Manager PIN</h2>' +
@@ -302,7 +302,7 @@
       if (!data()) return;   // signed out while Delete read what the store holds
       const head = '<div class="page-head"><div><h1 id="st-h">Stores</h1>' +
         '<p>Every store, its PIN and its nightly close. A new store is made here.</p></div>' +
-        '<div class="actions"><button type="button" class="btn primary big" data-nav="newstore">New store</button></div></div>';
+        '<div class="actions"><button type="button" class="btn primary big" data-st-new="1">New store</button></div></div>';
       const all = data().stores, real = all.filter(st => !st.isTest), tests = all.filter(st => st.isTest);
       const keys = ORDER.concat(Array.from(new Set(real.map(st => st.concept))).filter(k => ORDER.indexOf(k) < 0));
       const groups = keys.map(k => [k, real.filter(st => st.concept === k)]).filter(g => g[1].length);
@@ -452,7 +452,7 @@
     // No answer isn't "not saved": what to do, so the "Tell Claude" card isn't
     // lost with it (audit #116).
     const LOST = {
-      edit: () => ' It may have saved: press Save changes again to be sure.',
+      edit: () => ' It may have saved: ' + (hq.S.view === 'editstore' ? 'press Save changes again to be sure.' : 'reload the page to check.'),
       pin: () => ' The PIN may have changed: save it again to be sure.',
       managerPin: () => ' The PIN may have changed: save it again to be sure.',
       create: slug => ' The store may have been made: reload the page first. If it\'s listed, tell Claude "Publish ' + slug + '".',
@@ -468,22 +468,27 @@
       } catch (err) { K.lost = true; say(key, err.message.replace(/\.?$/, '.') + (LOST[action] ? LOST[action](row.slug) : ''), true); return null; }
       finally { K.busy = false; }
     }
+    // A form left while it saved (Cancel, another page): what came of it goes
+    // on the Stores page, by the store's name (audit #136).
+    function tell(view, name, m) {
+      say('list', m && hq.S.view !== view ? name + (K.lost ? ': ' : ' wasn\'t saved: ') + m.text : '', true);
+    }
     async function saveNew() {
-      const f = K.form;
+      const f = K.form, name = locationOf(f);
       if (missing(f) || K.busy) return;
       const btn = $('ns-create'); if (btn) btn.disabled = true;
-      say('ns', 'Creating the store…', false);
+      say('ns', 'Creating the store…', false); say('list', 'Creating ' + name + '…', false);
       const d = await send('create', createRow(f), 'ns');
-      if (!d) { derivedButton(); return; }
+      if (!d) { derivedButton(); tell('newstore', name, K.msg.ns); return; }
       K.created = d; K.form = blank(); K.msg = {}; K.pinFor = null;
-      hq.S.view = 'stores';
       await reloadAfterSave();
-      root.scrollTo && root.scrollTo(0, 0);
+      if (hq.S.view === 'newstore') hq.go('stores');
     }
     // After a save the server took: HQ's reload. One that fails must not leave
     // "Saving…" on screen, or the boxes filled as if nothing happened (audit
     // #75): the saved text stays, with what to do.
     async function reloadAfterSave() {
+      K.loading = true;
       try { await hq.load(); }
       catch (err) {
         const was = K.msg.list ? K.msg.list.text + ' ' : K.deleted ? 'Deleted ' + K.deleted.location + '. ' :
@@ -491,17 +496,19 @@
         K.msg = { list: { text: was + 'HQ couldn\'t reload (' + err.message + '): reload the page to see it.', bad: true } };
         try { renderStores(); } catch (e) { /* the page's reload shows it */ }
       }
+      K.loading = false;
     }
     function derivedButton() { const btn = $('ns-create'); if (btn) btn.disabled = !!missing(K.form) || K.busy; }
     async function saveEdit() {
       const f = K.edit;
       if (!f || editMissing(f) || !editChanges(f).length || K.busy) return;
       const btn = $('es-save'); if (btn) btn.disabled = true;
-      say('es', 'Saving…', false);
+      say('es', 'Saving…', false); say('list', 'Saving ' + f.was.location + '…', false);
       const row = editRow(f), d = await send('edit', row, 'es');
       if (!d) {
         if (K.lost) f.sent = Object.assign({}, f.sent, row);
         const m = K.msg.es;
+        tell('editstore', f.was.location, m);
         editDerived(); if (m) say('es', m.text, m.bad); return;
       }
       // After a lost answer the server may say "nothing to change": the card
@@ -511,9 +518,8 @@
         d.was = f.was.location; d.web = d.changed.some(k => k !== 'code');
       }
       K.edited = d; K.edit = null; K.created = null; K.msg = {}; K.pinFor = null;
-      hq.S.view = 'stores';
       await reloadAfterSave();
-      root.scrollTo && root.scrollTo(0, 0);
+      if (hq.S.view === 'editstore') hq.go('stores');
     }
     async function savePin() {
       const st = hq.storeBy(K.pinFor), a = ($('st-pin1') || {}).value || '', b = ($('st-pin2') || {}).value || '';
@@ -542,9 +548,15 @@
       K.delFor = K.delFor === slug ? null : slug; K.delPreview = null; K.delTyped = ''; K.msg.del = null; K.pinFor = null; K.mpOpen = false;
       renderStores();
       if (!K.delFor) return;
-      const d = await send('retirePreview', { slug }, 'del');
-      if (K.delFor !== slug) return;
-      if (d) { K.delPreview = d; K.msg.del = null; }
+      // A read, not a save: nothing waits for it, and what comes of it counts
+      // only while its own panel waits for it (audit #136).
+      let r;
+      try { r = await hq.rpc('mog_hq_stores', { p_token: hq.S.token, p_action: 'retirePreview', p_row: { slug } }); }
+      catch (err) { r = { error: err.message }; }
+      if (K.delFor !== slug || K.delPreview) return;
+      if (r.error === 'SESSION_EXPIRED') { K.delFor = null; hq.signedOut('Your sign-in ran out. Sign in again.'); return; }
+      if (r.ok) { K.delPreview = r.data; K.msg.del = null; }
+      else say('del', String(r.error).replace(/^REJECTED: /, '').replace(/^./, c => c.toUpperCase()).replace(/\.?$/, '.'), true);
       renderStores();
       const el = $('st-del-confirm'); if (el && el.focus) el.focus();
     }
@@ -561,11 +573,15 @@
       if (!d) { delButton(); return; }
       K.deleted = d; K.created = null; K.delFor = null; K.delPreview = null; K.delTyped = ''; K.msg = {};
       await reloadAfterSave();
-      root.scrollTo && root.scrollTo(0, 0);
+      if (hq.S.view === 'stores' && root.scrollTo) root.scrollTo(0, 0);
     }
 
     // ---- Events (index.html passes each one here first) ----
     function click(t) {
+      // One panel at a time, and none opens or closes until the last save's
+      // answer is in and HQ has read the stores again, 30 seconds each at most:
+      // the answer would land on the panel opened after it (audit #136).
+      if ((K.busy || K.loading) && hq.S.view === 'stores') return true;
       if (t.hasAttribute('data-st-concept')) { K.form.concept = t.getAttribute('data-st-concept'); derivedSilent(); renderNew(); return true; }
       if (t.hasAttribute('data-st-side')) { K.form.side = t.getAttribute('data-st-side'); derivedSilent(); renderNew(); return true; }
       if (t.hasAttribute('data-st-create')) { saveNew(); return true; }
@@ -576,10 +592,11 @@
       if (t.hasAttribute('data-st-deleted-close')) { K.deleted = null; renderStores(); return true; }
       if (t.hasAttribute('data-st-pin-cancel')) { K.pinFor = null; renderStores(); return true; }
       if (t.hasAttribute('data-st-pin-save')) { savePin(); return true; }
-      if (t.hasAttribute('data-st-mp-open')) { K.mpOpen = true; K.pinFor = null; K.msg.mp = null; renderStores(); const el = $('st-mp1'); if (el && el.focus) el.focus(); return true; }
+      if (t.hasAttribute('data-st-mp-open')) { K.mpOpen = true; K.pinFor = null; K.delFor = null; K.msg.mp = null; renderStores(); const el = $('st-mp1'); if (el && el.focus) el.focus(); return true; }
       if (t.hasAttribute('data-st-mp-cancel')) { K.mpOpen = false; renderStores(); return true; }
       if (t.hasAttribute('data-st-mp-save')) { saveManager(); return true; }
       if (t.hasAttribute('data-st-created-close')) { K.created = null; renderStores(); return true; }
+      if (t.hasAttribute('data-st-new')) { K.pinFor = null; K.mpOpen = false; K.delFor = null; hq.go('newstore'); return true; }
       if (t.hasAttribute('data-st-edit')) {
         const st = hq.storeBy(t.getAttribute('data-st-edit'));
         if (!st) return true;

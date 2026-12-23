@@ -225,6 +225,12 @@
     const yy = Number(ym.slice(0, 4)), mm = Number(ym.slice(5, 7)), iso = d => d.toISOString().slice(0, 10);
     return { from: iso(new Date(Date.UTC(yy, mm - 1, 0))), to: iso(new Date(Date.UTC(yy, mm, 0))) };
   }
+  // The 12 months it offers, this one first: New York's, as the server counts
+  // the days. By UTC the next one was first from 7 PM on the last day (audit #140).
+  function monthKeys(now) {
+    const [mm, yy] = now.toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'numeric', year: 'numeric' }).split('/').map(Number);
+    return Array.from({ length: 12 }, (x, i) => new Date(Date.UTC(yy, mm - 1 - i, 1)).toISOString().slice(0, 7));
+  }
   // Who took what as CSV, one row per store, place and item.
   function takenCsv(t) {
     const q = v => { const x = String(v == null ? '' : v); return /[",\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
@@ -237,7 +243,7 @@
 
   const logic = { round, avgAfter, storePrice, stockAt, owned, value, num, cs, money, countPayload, receivePayload, transferProblems,
                   shipPrefill, shipPayload, fits, heldStock, beyondSinceCount, heldPayload,
-                  placeKind, lowAt, isLow, itemRow, itemCounts, placeRow, routeStatus, routesStopped, moveInPayload, monthSpan, takenCsv };
+                  placeKind, lowAt, isLow, itemRow, itemCounts, placeRow, routeStatus, routesStopped, moveInPayload, monthSpan, monthKeys, takenCsv };
 
   // ---- The page ----
   const VIEWS = ['wh-stock', 'wh-items', 'wh-places', 'wh-incoming', 'wh-orders', 'wh-taken', 'wh-history'];
@@ -1285,11 +1291,6 @@
     }
 
     // ---- Who took what (schema v20) ----
-    function monthKeys() {
-      const out = [], now = new Date();
-      for (let i = 0; i < 12; i++) out.push(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1)).toISOString().slice(0, 7));
-      return out;
-    }
     const monthName = ym => new Date(ym + '-15T12:00:00Z').toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
     function takenTable(title, id, cols, rows, empty) {
       return '<section class="card" aria-labelledby="' + id + '"><h2 id="' + id + '" style="font-size:16px">' + title + '</h2>' +
@@ -1298,7 +1299,7 @@
           : '<p class="muted" style="margin:8px 0 0">' + empty + '</p>') + '</section>';
     }
     async function renderTaken() {
-      const t = W.taken, keys = monthKeys();
+      const t = W.taken, keys = monthKeys(new Date());
       say('wht-status', '', '');
       if (!t.month) t.month = keys[1];
       const head = '<div class="card toolbar"><label class="field" style="flex-direction:row;align-items:center;gap:10px">Month' +
@@ -1660,7 +1661,9 @@
       if (sh) { W.ord.rows[sh] = W.ord.rows[sh] || {}; W.ord.rows[sh].cases = t.value; return updateShip(); }
     });
 
-    return { views: VIEWS, fetch: fetchData, take, render, badges, clear: () => { W.data = null; } };
+    // take: HQ's reload, after a save on another page too. The order on screen
+    // stays, as after refresh() (audit #136).
+    return { views: VIEWS, fetch: fetchData, take: d => { take(d); stayOn(); }, render, badges, clear: () => { W.data = null; } };
   }
 
   root.HQWarehouse = { logic: logic, create: create };
