@@ -31,6 +31,11 @@
 //     a Dismiss too, with no PIN card (audit #68); a save whose answer was lost,
 //     sent again, lands once (#69); a server's or a browser's own words reach
 //     the console, never the person (#70)
+//   - a session the app can't renew (its PIN screen is up, or no connection): a
+//     tool call fails in words, with the edit still there to save, and a page's
+//     first check says why its PIN card is up; signed in again over unsaved
+//     edits, the tables they were made on stay (audit #138, #141); an Apply or a
+//     Dismiss that fails is titled for itself, not Undo (#141)
 //   - an editor link hands on its filter and nothing else, to the page or to
 //     the app: an old link's session token (?t=) stops there (audit #72)
 // Planted-defect controls in host.js (and catalogEdit.js's save order) must
@@ -283,7 +288,7 @@ async function runSuite(srcOf) {
     const page = async () => {
       const shell = { lang: () => 'en', open() {}, token: async () => own.handle('mog_editor_login', { p_slug: 'zzedit', p_pin: '4321' }).data.token };
       const t = makeTab(own, 'zzedit', srcOf, { search: '?embed=1', globals: { parent: { MOG_SHELL: shell },
-        mgeReshowGate_: () => { cards++; }, mgeConfirm_: o => { said.push(o.msg.en); if (o.onConfirm) o.onConfirm(); } } });
+        mgeReshowGate_: () => { cards++; }, mgeConfirm_: o => { said.push(o.title.en + '/' + o.title.es + ': ' + o.msg.en); if (o.onConfirm) o.onConfirm(); } } });
       await t.run('editorAuth', '4321');
       return { t, host: t.ctx.__MOG_EDITOR_HOST__ };
     };
@@ -308,11 +313,54 @@ async function runSuite(srcOf) {
     await setPar(9);
     st.sessions.clear(); said.length = 0;
     await u.host.doReview(u.t.H().reviews[0], 'applied');
-    if (par() !== 9 || !/changed just now/.test(said.join())) fail('expired', 'Apply over their change: par ' + par() + ', said ' + said.join());
+    if (par() !== 9 || !/Apply\/Aplicar: .*changed just now/.test(said.join())) fail('expired', 'Apply over their change: par ' + par() + ', said ' + said.join());
+    own.down = true; said.length = 0;
+    await u.host.doReview(u.t.H().reviews[0], 'dismissed');
+    own.down = false;
+    if (!/^Dismiss\/Descartar: The server did not answer/.test(said.join())) fail('expired', 'a Dismiss with no connection said ' + said.join());
     st.sessions.clear(); said.length = 0;
     u.host.overview.undo(u.t.H().changes[0].id); await settle();
-    if (par() !== 9 || !/has changed since/.test(said.join())) fail('expired', 'Undo over their change: par ' + par() + ', said ' + said.join());
+    if (par() !== 9 || !/Undo\/Deshacer: .*has changed since/.test(said.join())) fail('expired', 'Undo over their change: par ' + par() + ', said ' + said.join());
   } catch (e) { fail('expired', 'threw: ' + (e.stack || e)); }
+
+  // ---- A session the app can't renew: its PIN screen is up, or there's no
+  // connection (audit #138, #141) ----
+  try {
+    const signIn = (own, opts) => { const t = makeTab(own, 'zzedit', srcOf, opts); return t.run('editorAuth', '4321').then(a => ({ t, tok: a.token })); };
+    const says = async p => { try { await p; return 'done'; } catch (e) { return e.message; } };
+    const tape = tb => clone(tb.items.find(i => i.id === 'ITEM-0002'));
+    for (const es of [false, true]) {
+      const own = makeServer(), st = own.stores.get('zzedit');
+      let renews = false;
+      const shell = { lang: () => (es ? 'es' : 'en'), open() {}, token: async () => (renews ? own.handle('mog_editor_login', { p_slug: 'zzedit', p_pin: '4321' }).data.token : null) };
+      const inApp = { search: '?embed=1', globals: { parent: { MOG_SHELL: shell } } };
+      const a = await signIn(own, inApp), b = await signIn(own);
+      const edit = pagePayload(tape(st.tables), { name: 'Wide tape' });
+      await b.t.tool(b.tok, 'commitUpsertItem', pagePayload(tape(st.tables), { par: 7 }));   // theirs, meanwhile
+      st.sessions.clear();
+      const first = await says(a.t.tool(a.tok, 'commitUpsertItem', edit));
+      if (first !== (es ? 'No se pudo completar: la sesión terminó. Inténtalo de nuevo.' : 'That didn’t go through: the session ended. Try again.')) fail('kept', (es ? 'es' : 'en') + ' a save the app has no session for says: ' + first);
+      const late = await says(makeTab(own, 'zzedit', srcOf, inApp).run('editorPing', 'ran-out'));
+      if (late !== (es ? 'No se pudo renovar la sesión. Revisa la conexión e inténtalo de nuevo.' : 'The session couldn’t be renewed. Check the connection and try again.')) fail('kept', (es ? 'es' : 'en') + ' a page opened then says: ' + late);
+      renews = true;   // the new PIN is in
+      const again = await says(a.t.tool(a.tok, 'commitUpsertItem', edit)), now = tape(st.tables);
+      if (again !== 'done' || now.name !== 'Wide tape' || now.par !== 7) fail('kept', 'the same edit saved after the new PIN: ' + again + ', ' + JSON.stringify(now));
+    }
+    // By itself, the page asks for the PIN: over an unsaved edit the tables it
+    // was made on stay, so their change isn't put back; with none, fresh ones.
+    for (const unsaved of [true, false]) {
+      const own = makeServer(), st = own.stores.get('zzedit');
+      const a = await signIn(own), b = await signIn(own);
+      const edit = pagePayload(tape(st.tables), { name: 'Wide tape' });
+      await b.t.tool(b.tok, 'commitUpsertItem', pagePayload(tape(st.tables), { par: 7 }));
+      st.sessions.clear();
+      a.t.ctx.MGE_LEAVE_GUARD = unsaved ? () => {} : null;
+      const tok = (await a.t.run('editorAuth', '4321')).token, held = tape(a.t.H().tables).par;
+      if (held !== (unsaved ? 1 : 7)) fail('kept', 'signed in again ' + (unsaved ? 'over' : 'with no') + ' unsaved edits, the page holds par ' + held);
+      if (unsaved) await a.t.tool(tok, 'commitUpsertItem', edit);
+      if (unsaved && (tape(st.tables).name !== 'Wide tape' || tape(st.tables).par !== 7)) fail('kept', 'saved after the page\'s own PIN card: ' + JSON.stringify(tape(st.tables)));
+    }
+  } catch (e) { fail('kept', 'threw: ' + (e.stack || e)); }
 
   // ---- A save that landed, its answer lost, sent again (audit #69) ----
   try {
@@ -645,7 +693,7 @@ async function runSuite(srcOf) {
     if (emb.ctx.MOG_EMBED !== true) fail('embed', 'the page did not see the app');
     if (emb.store.get('mog_edit_lang') !== 'es') fail('embed', 'the page did not open in the app\'s language');
     // The session the page was handed ran out: the app renews it.
-    if (!(await emb.run('editorPing', 'ran-out')).ok) fail('embed', 'a run-out session was not renewed through the app');
+    if (!(await emb.run('editorPing', 'ran-out').catch(() => ({}))).ok) fail('embed', 'a run-out session was not renewed through the app');
     if (asked[0] !== 'ran-out' || emb.H().token !== token) fail('embed', 'renewed with ' + JSON.stringify(asked) + ', holding ' + emb.H().token);
     // The page still sends the session it was handed; the renewed one is used, with no second check.
     try { await emb.tool('ran-out', 'getManageItemsBootstrap'); } catch (e) { fail('embed', 'a call with the page\'s first session failed: ' + e.message); }
@@ -693,6 +741,16 @@ const CONTROLS = [
     find: '    H.token = fresh;\n    return post(', replace: '    H.token = fresh;\n    await refresh();\n    return post(' },
   { name: 'a session that ran out is not renewed under an Undo or an Apply (#68)', scenario: 'expired',
     find: '    const fresh = await SHELL.token(params.p_token);', replace: '    const fresh = null;' },
+  { name: 'a session the app can\'t renew puts the page\'s own PIN card up (#138)', scenario: 'kept',
+    find: "    if (!fresh) throw new Error(tr('That didn", replace: "    if (!fresh) return r;\n    if (!fresh) throw new Error(tr('That didn" },
+  { name: 'signed in again, fresh tables go under unsaved edits (#138)', scenario: 'kept',
+    find: 'Object.assign(H, drawn, { token: r.data.token });', replace: 'Object.assign(H, { token: r.data.token });' },
+  { name: 'signed in again with nothing unsaved, the page keeps old tables (#138)', scenario: 'kept',
+    find: "typeof window.MGE_LEAVE_GUARD === 'function' ? { tables", replace: 'H.tables ? { tables' },
+  { name: 'a page opened with no session to be had doesn\'t say why (#141)', scenario: 'kept',
+    find: "        if (!fresh) throw new Error(tr('The session", replace: "        if (false) throw new Error(tr('The session" },
+  { name: 'an Apply or a Dismiss that fails is titled Undo (#141)', scenario: 'expired',
+    find: "say(e.message, e.message, status === 'applied' ? { en: 'Apply', es: 'Aplicar' } : { en: 'Dismiss', es: 'Descartar' });", replace: 'say(e.message, e.message);' },
   { name: 'a save whose answer was lost is sent as a new one (#69)', scenario: 'lost',
     find: '      if (pass === 1 && landed(first.ops)) return first.result;\n', replace: '' },
   { name: 'an add corrected after a lost answer lands twice (#69)', scenario: 'lost', file: CE_FILE,

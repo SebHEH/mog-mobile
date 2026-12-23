@@ -4273,6 +4273,9 @@
   }
 
   function showMainApp() {
+    // A Manage page with unsaved edits is still open behind the PIN screen, and
+    // stays as it is (audit #138); any other loads fresh.
+    if (!manageGuard_()) state.managePage = null;
     // A list still open from before the PIN screen (a PIN changed in HQ, a
     // session that ended): its unsaved counts go now if it's still their day.
     // On a later day they stay that day's draft, never in the new day's order.
@@ -9156,10 +9159,7 @@
     token: async function (failed) {
       if (direct.token && direct.token !== failed) return direct.token;
       try { direct.token = null; await directLogin_(); return direct.token; }
-      catch (e) {
-        if (!directSignedIn_()) state.managePage = null;   // the PIN screen asks: the page loads fresh after it, not with a second PIN card
-        return null;
-      }
+      catch (e) { return null; }
     },
     lang: function () { return state.lang; },
     open: function (page, query) { if (MANAGE_PAGES_[page]) leaveManage_(() => openManage_(page, query)); },
@@ -9360,7 +9360,7 @@
   // no session to restore, so reloading there is completely invisible.
   function safeToAutoReload_() {
     if (countsAreDirty_()) return false;
-    if (state.recipientsDirty) return false;
+    if (state.recipientsDirty || manageGuard_()) return false;   // Manage edits can wait behind the PIN screen
     const pinVisible = $('screen-pin') && $('screen-pin').style.display !== 'none';
     if (pinVisible) return true;
     return state.currentView === 'today';

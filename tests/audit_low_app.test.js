@@ -25,6 +25,11 @@
 //   - #137: on a browser's first visit the worker finishes activating and
 //     reloads nothing (the reload it asked for waited for it to finish), and a
 //     page left open since then still takes the next version.
+//   - #138: a PIN changed in HQ while a Manage page is open: after the new PIN
+//     its unsaved edits are still there, a page with none loads fresh, and an
+//     app update doesn't reload the PIN screen over them;
+//   - #141: Manage's PIN card says why it's up when there was no answer, and
+//     Editor Home uses no CSS token nobody sets.
 // Each has a planted-defect control.
 //
 // Run bare: node tests/audit_low_app.test.js. A passing run ends with "audit_low_app: ALL PASS".
@@ -39,6 +44,7 @@ const T = 'template/index.html';
 const SW = 'template/sw.js';
 const HUBSW = 'sw.js';
 const ES = 'apps-script/EditorShell.html';
+const EH = 'apps-script/EditorHome.html';
 const SRC = file => F.source(null, file);
 
 function store(init) {
@@ -138,16 +144,17 @@ function typeCase(template, raw, was) {
   return JSON.stringify([input.value, kept]);
 }
 
-// ---- #132 ---- Manage's own PIN card (EditorShell.html): the PINs sent
+// ---- #132, #141 ---- Manage's own PIN card (EditorShell.html): the PINs sent, what it says
 function pinCard(shell) {
   const els = {}, sent = [];
   const el = id => els[id] || (els[id] = { id, value: '', textContent: '', disabled: false, hidden: true, focus() {},
     removeAttribute() {}, setAttribute() {}, classList: { toggle() {}, remove() {} } });
-  const run = { withSuccessHandler(f) { run.ok = f; return run; }, withFailureHandler() { return run; }, editorAuth(pin) { sent.push(pin); } };
+  const run = { withSuccessHandler(f) { run.ok = f; return run; }, withFailureHandler(f) { run.fail = f; return run; }, editorAuth(pin) { sent.push(pin); }, editorPing() {} };
   const ctx = { window: {}, document: { documentElement: { classList: { remove() {} } } }, google: { script: { run } }, MOG_TOKEN: null,
-    mgeEl_: el, mgeGetLang_: () => 'en', mgeStoreToken_() {}, mgeRunCb_() {}, mgeOnAuthFail_() {} };
+    mgeEl_: el, mgeGetLang_: () => 'en', mgeStoreToken_() {}, mgeRunCb_() {},
+    mgeApplyConcept_() {}, mgeApplyLang_() {}, mgeIsPhone_: () => false, mgeStoredToken_: () => 'old', mgeClearToken_() {} };
   vm.createContext(ctx);
-  vm.runInContext(slices(shell, ['mgeShow_', 'mgeHide_', 'mgeErr_', 'mgeSubmit_', 'mgeOnAuth_']), ctx);
+  vm.runInContext(slices(shell, ['mgeShow_', 'mgeHide_', 'mgeErr_', 'mgeSubmit_', 'mgeOnAuth_', 'mgeOnAuthFail_', 'mgeStartGate_', 'mgeTryToken_']), ctx);
   const enter = pin => { el('mge-pin').value = pin; el('mge-pin').onkeydown({ keyCode: 13 }); };
   return { ctx, el, sent, run, enter };
 }
@@ -172,6 +179,32 @@ async function guardCase(template, unsaved, recipients) {
   const before = calls.reloads;
   if (calls.go) { calls.go(); await tick(); }
   return [busy, before, calls.reloads, calls.asked].join();
+}
+// ---- #138 ---- a PIN changed in HQ while a Manage page is open, found by the
+// page's own call (asked) or by the app's read: how often the page loads again
+// once the new PIN is in, and whether an app update may reload before that.
+async function newPinCase(template, unsaved, asked) {
+  let loads = 0;
+  const load = () => { loads++; };
+  const frame = { src: 'https://x/rprfo/editor/items.html?embed=1', getAttribute: () => 'editor/items.html?embed=1', setAttribute: load,
+    contentWindow: { MGE_LEAVE_GUARD: unsaved ? () => {} : null, location: { replace: load } } };
+  const ctx = {
+    console, URLSearchParams, localStorage: store(), setTimeout() {}, history: { replaceState() {} },
+    window: { location: { hash: '#items', pathname: '/rprfo/', search: '' } },
+    document: { documentElement: { classList: { add() {}, remove() {} } }, querySelectorAll: () => [] },
+    $: id => (id === 'manage-frame' ? frame : { style: {} }),
+    state: { currentView: 'manage', managePage: 'items', lang: 'en' }, direct: { token: 'old' },
+    directLogin_: async () => { throw new Error('Invalid PIN'); }, directSignedIn_: () => false,
+    updateRail_() {}, stopCutoffTick_() {}, markManage_() {}, openNamePickerIfNeeded_() {}, editorAvailable_: () => true,
+    switchTab: async tab => { ctx.state.currentView = tab; }, showView: view => { ctx.state.currentView = view; }
+  };
+  vm.createContext(ctx);
+  vm.runInContext(/const MANAGE_PAGES_ = \{[^}]*\};/.exec(template)[0] + /\n {2}window\.MOG_SHELL = \{[\s\S]*?\n {2}\};/.exec(template)[0] + '\n' +
+    slices(template, ['showMainApp', 'countsAreDirty_', 'managePageFor_', 'manageQuery_', 'manageGuard_', 'leaveAppScreen_', 'openManage_', 'safeToAutoReload_']), ctx);
+  if (asked) await ctx.window.MOG_SHELL.token('old');
+  const mayReload = ctx.safeToAutoReload_();
+  await ctx.showMainApp();
+  return [loads, ctx.state.currentView, mayReload].join();
 }
 // Today tapped over recipients not saved: it asks, and a yes drops them for
 // good, so the browser doesn't ask about them later on.
@@ -376,6 +409,34 @@ async function suite(src) {
     if (c.el('mge-btn').disabled) bad('#132 Unlock works when the card comes back for an ended session');
   } catch (e) { bad('#132 threw: ' + e.message); }
 
+  // #138
+  try {
+    for (const asked of [true, false]) {
+      const kept = await newPinCase(template, true, asked), clean = await newPinCase(template, false, asked);
+      if (kept !== '0,manage,false') bad('#138 after a new PIN, unsaved Manage edits are still there, and no app update reloaded over them', [asked, kept]);
+      if (clean !== '1,manage,true') bad('#138 after a new PIN, a Manage page with nothing unsaved loads fresh', [asked, clean]);
+    }
+  } catch (e) { bad('#138 threw: ' + e.message); }
+
+  // #141
+  try {
+    const why = 'The server did not answer. Check the connection and try again.';
+    const c = pinCard(src[ES]), says = () => c.el('mge-err').textContent;
+    c.ctx.mgeStartGate_(null);
+    c.run.fail(new Error(why));
+    if (c.el('mge-pin-card').hidden || says() !== why) bad('#141 a Manage page opened with no connection says so on its PIN card', says());
+    c.enter('1234');
+    if (says()) bad('#141 the next PIN clears it', says());
+    c.run.fail(new Error(why));
+    if (says() !== why || c.el('mge-btn').disabled) bad('#141 a PIN typed with no connection: the card says so, and Unlock works', says());
+    const over = pinCard(src[ES]);
+    over.ctx.mgeStartGate_(null);
+    over.run.ok({ ok: false });
+    if (over.el('mge-pin-card').hidden || over.el('mge-err').textContent) bad('#141 a session that is simply over: the PIN card, with no reason', over.el('mge-err').textContent);
+    const home = src[EH] + src[ES], unset = src[EH].match(/var\(--[\w-]+\)/g).filter(v => home.indexOf(v.slice(4, -1) + ':') < 0);
+    if (unset.length) bad('#141 Editor Home uses a CSS token nobody sets', unset);
+  } catch (e) { bad('#141 threw: ' + e.message); }
+
   // #73
   try {
     const open = await guardCase(template, true), clean = await guardCase(template, false), rec = await guardCase(template, false, true);
@@ -451,6 +512,13 @@ const CONTROLS = [
   { name: '#119 a count over 100000 is kept', file: T, find: '    if (val > 100000) {', replace: '    if (false) {' },
   { name: '#132 Enter twice sends the PIN twice', file: ES, find: '    if (btn && btn.disabled) return;', replace: '    ' },
   { name: '#132 Unlock stays off when the card is back', file: ES, find: '      if (b) b.disabled = false;', replace: '      ' },
+  { name: '#138 the page a PIN screen covered loads again over unsaved edits', file: T, find: '    if (!manageGuard_()) state.managePage = null;\n', replace: '    state.managePage = null;\n' },
+  { name: '#138 the app forgets the open page when its PIN is refused', file: T, find: '      catch (e) { return null; }\n    },\n    lang:', replace: '      catch (e) { if (!directSignedIn_()) state.managePage = null; return null; }\n    },\n    lang:' },
+  { name: '#138 a page with nothing unsaved stays as it was', file: T, find: '    if (!manageGuard_()) state.managePage = null;\n', replace: '' },
+  { name: '#138 an app update reloads over unsaved edits', file: T, find: 'if (state.recipientsDirty || manageGuard_()) return false;', replace: 'if (state.recipientsDirty) return false;' },
+  { name: '#141 a page opened with no connection: a bare PIN card', file: ES, find: '      .withFailureHandler(onFail)\n', replace: '      .withFailureHandler(function () { onFail(); })\n' },
+  { name: '#141 a PIN typed with no connection: "Something went wrong"', file: ES, find: "var why = (e && e.message) || '';", replace: "var why = '';" },
+  { name: '#141 Editor Home\'s Help banner loses its margin', file: EH, find: 'margin-bottom: var(--sp-5); font-family', replace: 'margin-bottom: var(--sp-4); font-family' },
   { name: '#73 the worker isn\'t told of an unsaved Manage edit', file: T, find: ' || !!manageGuard_();', replace: ';' },
   { name: '#73 the update pill reloads over it', file: T, find: 'leaveManage_(async function () { if (await leaveAppScreen_()) location.reload(); });', replace: 'location.reload();' },
   { name: '#73 the pill reloads over recipients not saved', file: T, find: 'if (await leaveAppScreen_()) location.reload();', replace: 'location.reload();' },
@@ -469,7 +537,7 @@ const CONTROLS = [
 
 (async () => {
   try {
-    const plain = { [T]: SRC(T), [SW]: SRC(SW), [HUBSW]: SRC(HUBSW), [ES]: SRC(ES), 'index.html': SRC('index.html'),
+    const plain = { [T]: SRC(T), [SW]: SRC(SW), [HUBSW]: SRC(HUBSW), [ES]: SRC(ES), [EH]: SRC(EH), 'index.html': SRC('index.html'),
                     'template/hq/index.html': SRC('template/hq/index.html'), 'build.py': SRC('build.py') };
     const fails = await suite(plain);
     if (fails.length) {
@@ -482,6 +550,7 @@ const CONTROLS = [
     console.log('PASS  #54 Sign out forgets the name, a PIN kept by another store is never tried; #55 labels follow the language; #56 the favicon');
     console.log('PASS  #73 an unsaved Manage edit asks before a reload; #118 the other side\'s name; #119 a count over 100000; #121, #131 what a store update clears; #122 a failed icon file; #132 Manage\'s PIN card');
     console.log('PASS  #137 a first visit\'s worker finishes and reloads nothing, and the page left open takes the next version');
+    console.log('PASS  #138 unsaved Manage edits are still there after a new PIN; #141 the PIN card says why, Editor Home\'s CSS tokens');
     let missed = 0;
     for (const c of CONTROLS) {
       const planted = Object.assign({}, plain, { [c.file]: F.plant(plain[c.file], c.find, c.replace) });

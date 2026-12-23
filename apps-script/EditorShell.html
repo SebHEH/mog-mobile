@@ -1190,14 +1190,15 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
     mgeApplyConcept_(); mgeApplyLang_();
     if (mgeIsPhone_()) { mgeShow_('device'); return; }
     mgeShow_('checking');
-    var toPin = function () { mgeClearToken_(); MOG_TOKEN = null; mgeShow_('pin'); };
+    var toPin = function (e) { mgeClearToken_(); MOG_TOKEN = null; mgeShow_('pin'); if (e) mgeOnAuthFail_(e); };
     var stored = mgeStoredToken_();
     if (stored) mgeTryToken_(stored, toPin);
     else toPin();
   }
 
   // Validate a candidate token server-side (editorPing). On success: adopt it,
-  // cache it (best-effort), reveal the page. On any failure: call onFail.
+  // cache it (best-effort), reveal the page. On any failure: call onFail, with
+  // the error when there was no answer (audit #141).
   function mgeTryToken_(tok, onFail) {
     MOG_TOKEN = tok;
     google.script.run
@@ -1205,14 +1206,13 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
         if (res && res.ok) { mgeStoreToken_(tok); mgeHide_(); mgeRunCb_(); }
         else onFail();
       })
-      .withFailureHandler(function () { onFail(); })
+      .withFailureHandler(onFail)
       .editorPing(tok);
   }
 
   // Reprompt after a mid-session token expiry. Clear the dead token first.
   function mgeReshowGate_() {
     mgeClearToken_(); MOG_TOKEN = null;
-    if (window.MOG_EMBED) mgeSetLeaveGuard_(null);   // the app's PIN screen loads this page fresh
     mgeApplyConcept_(); mgeApplyLang_();
     if (mgeIsPhone_()) { mgeShow_('device'); return; }
     mgeShow_('pin');
@@ -1370,9 +1370,10 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
     // reprompt left an empty table).
     mgeRunCb_();
   }
-  function mgeOnAuthFail_() {
+  function mgeOnAuthFail_(e) {
     var btn = mgeEl_('mge-btn'); if (btn) btn.disabled = false;
-    mgeErr_('Something went wrong. Try again.', 'Algo salió mal. Inténtalo de nuevo.');
+    var why = (e && e.message) || '';   // host.js words it for the person, in their language
+    mgeErr_(why || 'Something went wrong. Try again.', why || 'Algo salió mal. Inténtalo de nuevo.');
   }
 
   // ── Leave guard (A3) ───────────────────────────────────────────────────────

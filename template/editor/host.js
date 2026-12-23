@@ -116,12 +116,14 @@
   // Inside the app, a session that ran out mid-page is the app's to renew (the
   // PIN it holds): the same request goes once more. The tables on screen stay,
   // so a save, an Undo or an Apply still meets what someone else changed
-  // meanwhile (audit #68, #105).
+  // meanwhile (audit #68, #105). Not renewed (the app's PIN screen is up, or no
+  // connection): an error like any other, not this page's PIN card, so what was
+  // typed stays and the next try asks the app again (audit #138).
   async function rpc(fn, params) {
     const r = await post(fn, params);
     if (r.error !== 'SESSION_EXPIRED' || !SHELL || !H.token) return r;   // no H.token yet: editorPing
     const fresh = await SHELL.token(params.p_token);
-    if (!fresh || fresh === params.p_token) return r;
+    if (!fresh) throw new Error(tr('That didn’t go through: the session ended. Try again.', 'No se pudo completar: la sesión terminó. Inténtalo de nuevo.'));
     H.token = fresh;
     return post(fn, Object.assign({}, params, { p_token: fresh }));
   }
@@ -343,7 +345,10 @@
   const SERVER = {
     editorAuth: async function (pin) {
       const r = await rpc('mog_editor_login', { p_slug: cfg.slug, p_pin: String(pin == null ? '' : pin) });
-      if (r.ok && adopt(r.data)) { H.token = r.data.token; return { ok: true, token: r.data.token }; }
+      // Signed in again over unsaved edits: the tables they were made on stay, so
+      // their save still meets what someone else changed meanwhile (audit #105, #138).
+      const drawn = typeof window.MGE_LEAVE_GUARD === 'function' ? { tables: H.tables, version: H.version } : null;
+      if (r.ok && adopt(r.data)) { Object.assign(H, drawn, { token: r.data.token }); return { ok: true, token: r.data.token }; }
       return { ok: false, lockout: !!r.lockout, retryAfterMs: r.retryAfterMs };
     },
     editorPing: async function (token) {
@@ -353,7 +358,8 @@
       // signs in again with the PIN it holds, so this page never asks.
       if (SHELL) {
         const fresh = await SHELL.token(String(token || ''));
-        if (fresh && fresh !== token) {
+        if (!fresh) throw new Error(tr('The session couldn’t be renewed. Check the connection and try again.', 'No se pudo renovar la sesión. Revisa la conexión e inténtalo de nuevo.'));
+        if (fresh !== token) {
           const again = await rpc('mog_editor_get', { p_token: fresh });
           if (again.ok && adopt(again.data)) {
             H.token = fresh;
@@ -771,7 +777,7 @@
       if (!m.ok && m.error !== 'Not waiting for review') throw refused(m);
     } catch (e) {
       if (e.message === 'SESSION_EXPIRED' && typeof window.mgeReshowGate_ === 'function') window.mgeReshowGate_();
-      else say(e.message, e.message);
+      else say(e.message, e.message, status === 'applied' ? { en: 'Apply', es: 'Aplicar' } : { en: 'Dismiss', es: 'Descartar' });
       return;
     }
     if (status === 'applied') { window.location.reload(); return; }
@@ -780,9 +786,9 @@
     if (typeof window.MOG_OVERVIEW_REFRESH === 'function') window.MOG_OVERVIEW_REFRESH();
   }
 
-  function say(en, es) {
+  function say(en, es, title) {   // title: what was tried, Undo unless given
     if (typeof window.mgeConfirm_ === 'function') {
-      window.mgeConfirm_({ title: { en: 'Undo', es: 'Deshacer' }, msg: { en: en, es: es }, confirmLabel: { en: 'OK', es: 'OK' } });
+      window.mgeConfirm_({ title: title || { en: 'Undo', es: 'Deshacer' }, msg: { en: en, es: es }, confirmLabel: { en: 'OK', es: 'OK' } });
     } else {
       window.alert(tr(en, es));
     }

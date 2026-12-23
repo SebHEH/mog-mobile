@@ -25,6 +25,9 @@
 //     Health check entry, sends #healthcheck to the Overview and passes a
 //     link's filter (only its own keys) to the page; host.js does the same;
 //     Items opens on a link's filter; the Overview uses healthRows
+//   - kept: signed in again on their own PIN card, the two pages keep unsaved
+//     edits with Save drawn on, and load fresh with none; a half-typed rename
+//     counts as unsaved (audit #138)
 // Each has a planted-defect control.
 //
 // Run bare: node tests/manage_pages.test.js
@@ -284,6 +287,28 @@ function problems(srcOf) {
     if (lists(undone) !== lists(t) || cardOf(undone, 'Lime') !== 'Sysco,Amazon') fail('drafts', 'one Undo gives back lists ' + lists(undone) + ', card ' + cardOf(undone, 'Lime'));
   }
 
+  // ---- kept (#138) ----
+  for (const [file, fn] of [[AREAS, 'startAreas_'], [SHELF, 'startShelf_']]) {
+    const start = guard => {
+      const c = pageFns(srcOf(file), [fn], "var S = { busy: true, vendor: 'Sysco' }, BASE_URL = '', did = [], MGE_LEAVE_GUARD = " + guard + ";\n" +
+        'var document = { documentElement: { classList: { add: function () {} } } };\n' +
+        'function mgeMountWebChrome_() {} function setBreadcrumb_() {} function wire() {} function renderNote() {}\n' +
+        "function renderBar() { did.push('Save ' + (S.busy ? 'off' : 'on')); }\n" +
+        "function load_() { did.push('load'); return new Promise(function () {}); } var reload = load_, call = load_;");
+      c[fn]();
+      return vm.runInContext('did.join()', c);
+    };
+    if (start('function () {}') !== 'Save on') fail('kept', file + ' signed in again over unsaved edits: ' + start('function () {}'));
+    if (start('null') !== 'load') fail('kept', file + ' signed in again with nothing unsaved: ' + start('null'));
+  }
+  {
+    const c = pageFns(srcOf(AREAS), ['wire'], 'var marked = 0, on = {};\nfunction markDirty() { marked++; } function renderBar() {}\n' +
+      'var document = { getElementById: function (id) { return { addEventListener: function (t, f) { on[id + " " + t] = f; } }; } };');
+    c.wire();
+    vm.runInContext("on['ar-list input']({ target: { id: 'ar-rename-input' } });", c);
+    if (vm.runInContext('marked', c) !== 1) fail('kept', AREAS + ': a half-typed rename is not unsaved');
+  }
+
   // ---- wiring ----
   {
     const build = srcOf(BUILD);
@@ -427,6 +452,16 @@ const CONTROLS = [
     find: '      S.busy = false;   // a save the PIN card stopped never answers\n', replace: '' },
   { name: 'the open vendor is not redrawn after the PIN card (#139)', scenario: 'wiring', file: VENDORS,
     find: '      if (S.panel) renderPanelKeep();   // its Save was drawn off\n', replace: '' },
+  { name: 'Storage areas loads over what was typed, after its PIN card (#138)', scenario: 'kept', file: AREAS,
+    find: '      if (MGE_LEAVE_GUARD) { renderBar(); return; }', replace: '' },
+  { name: 'Shelf to Sheet loads over what was moved, after its PIN card (#138)', scenario: 'kept', file: SHELF,
+    find: '      if (MGE_LEAVE_GUARD) { renderBar(); return; }', replace: '' },
+  { name: 'Save stays drawn off over what was kept (#138)', scenario: 'kept', file: AREAS,
+    find: '      if (MGE_LEAVE_GUARD) { renderBar(); return; }', replace: '      if (MGE_LEAVE_GUARD) return;' },
+  { name: 'a page with nothing unsaved is not loaded fresh (#138)', scenario: 'kept', file: SHELF,
+    find: '      if (MGE_LEAVE_GUARD) { renderBar(); return; }', replace: '      renderBar(); return;' },
+  { name: 'a half-typed rename doesn\'t count as unsaved (#138)', scenario: 'kept', file: AREAS,
+    find: "if (e.target.id === 'ar-rename-input') markDirty();", replace: "if (e.target.id === 'ar-rename-input') renderBar();" },
   { name: 'the vendor panel outgrows a narrow window (#143)', scenario: 'wiring', file: VENDORS,
     find: 'inset: 0; align-self: stretch; z-index: 40;', replace: 'inset: 0; z-index: 40;' },
   { name: 'Items takes any view', scenario: 'wiring', file: ITEMS,

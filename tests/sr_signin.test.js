@@ -615,7 +615,7 @@ async function appProblems(srcOf) {
   for (const [dateStr, sent] of [['2026-12-09', 1], ['2026-12-08', 0]]) {
     const cx = { window: { location: { hash: '' } }, state: { countContext: { dateStr, dirty: { A: 7 } } }, sent: 0, directCycleDate_: () => '2026-12-09',
       flushDirtyToServer() { cx.sent += cx.state.countContext ? 1 : 0; return new Promise(y => { cx.landed = y; }); }, $: () => ({ style: {} }), document: { documentElement: { classList: { add() {}, remove() {} } } },
-      updateRail_() {}, managePageFor_: () => '', tabs: 0, switchTab: async () => { cx.tabs++; }, MANAGE_PAGES_: {}, setTimeout() {}, openNamePickerIfNeeded_() {} };
+      updateRail_() {}, manageGuard_: () => null, managePageFor_: () => '', tabs: 0, switchTab: async () => { cx.tabs++; }, MANAGE_PAGES_: {}, setTimeout() {}, openNamePickerIfNeeded_() {} };
     vm.createContext(cx);
     vm.runInContext(slices(html, ['showMainApp', 'countsAreDirty_']), cx);
     cx.showMainApp();

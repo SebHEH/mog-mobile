@@ -20,6 +20,9 @@
 //     new vendors have no delivery days; no existing row changes; the tables
 //     keep every database rule; Undo restores them exactly; the same import
 //     twice is refused; whatever the screen allows, the write accepts
+//   - the sheet: from the moment a file is chosen it's unsaved work (leaving
+//     asks, a PIN changed in HQ keeps it), and no longer once it's closed or
+//     imported (audit #138)
 // Planted-defect controls in both files must each be caught.
 //
 // Run bare: node tests/me_import.test.js [stores]   (default 300)
@@ -352,6 +355,36 @@ function randomChecks(L, stores, fail, stats) {
   }
 }
 
+// open() on a stub page: the page's leave guard before a file, after one, once
+// the sheet is closed on the way to another page, and once the import landed.
+function sheetChecks(ceText, miText, fail) {
+  const run = imported => {
+    const els = {}, on = {}, asked = [], did = [];
+    const el = () => ({ appendChild() {}, addEventListener(t, f) { on[t] = f; }, querySelector: s => get(s), querySelectorAll: () => [], remove() { did.push('gone'); } });
+    const get = k => els[k] || (els[k] = el());
+    const ctx = { console, guard: null, mgeSetLeaveGuard_: f => { ctx.guard = f; }, mgeConfirm_: o => { asked.push(o); },
+      document: { getElementById: id => (id === 'mei-ov' ? null : get(id)), createElement: el, head: el(), body: el() },
+      FileReader: function () { this.readAsText = text => { this.result = text; this.onload(); }; },
+      Promise: { resolve: v => ({ then: ok => ok(v) }) } };
+    ctx.window = ctx;
+    vm.createContext(ctx);
+    vm.runInContext(ceText, ctx);
+    vm.runInContext(miText, ctx);
+    ctx.MeImport.open({ tables: () => ({ vendors: [], areas: [], items: [], pickRows: [] }), tr: en => en, call: () => ({}), done: () => { did.push('done'); } });
+    if (ctx.guard) fail('the sheet is unsaved work before a file is chosen');
+    const act = (what, files) => ({ files, closest: () => act(what), getAttribute: k => (k === 'data-act' ? what : null) });
+    on.change({ target: act('file', [csvOf([['Costco', 'Mint', 'Mint', 'Produce', 'M1', '2026-10-01', '5', 'Yes']])]) });
+    if (!ctx.guard) { fail('a chosen file is not unsaved work'); return; }
+    if (imported) { on.click({ target: act('go') }); on.click({ target: act('go') }); }
+    else ctx.guard(() => { did.push('left'); });
+    if (did.length || asked.length !== 1) fail('it did not ask first: ' + did);
+    asked[0].onConfirm();
+    if (did.join() !== (imported ? 'gone,done' : 'gone,left') || ctx.guard) fail((imported ? 'imported: ' : 'left: ') + did + (ctx.guard ? ', still unsaved' : ''));
+  };
+  run(false);
+  run(true);
+}
+
 function runSuite(ceText, miText, stores) {
   const failures = [];
   const stats = { imports: 0, items: 0, vendors: 0, blocked: 0, empty: 0, undos: 0 };
@@ -359,6 +392,7 @@ function runSuite(ceText, miText, stores) {
   try { L = load(ceText, miText); } catch (e) { return { failures: ['load: ' + e.message], stats }; }
   const fail = m => failures.push(m);
   try { fixedChecks(L, fail); } catch (e) { fail('fixed checks crashed: ' + e.message); }
+  try { sheetChecks(ceText, miText, fail); } catch (e) { fail('sheet checks crashed: ' + e.message); }
   try { randomChecks(L, stores, fail, stats); } catch (e) { fail('random checks crashed: ' + e.message); }
   return { failures, stats };
 }
@@ -379,7 +413,11 @@ const CONTROLS = [
   { file: 'mi', name: 'a repeated name passes', find: '      else if (seen.has(low))', replace: '      else if (false)' },
   { file: 'mi', name: 'an unticked vendor is still added', find: '      if (!v.use || v.target) continue;', replace: '      if (v.target) continue;' },
   { file: 'mi', name: 'a skipped vendor still sells', find: '    if (!v || !v.use) return null;', replace: '    if (!v) return null;' },
-  { file: 'mi', name: 'a new name matching a store vendor adds a second one', find: '    return known.get(n.toLowerCase()) || n;', replace: '    return n;' }
+  { file: 'mi', name: 'a new name matching a store vendor adds a second one', find: '    return known.get(n.toLowerCase()) || n;', replace: '    return n;' },
+  { file: 'mi', name: 'a chosen file is not unsaved work (#138)', find: '        window.mgeSetLeaveGuard_(close);\n', replace: '' },
+  { file: 'mi', name: 'closed on the way to another page, it stays there (#138)', find: ' if (proceed) proceed();', replace: '' },
+  { file: 'mi', name: 'closed, it is still unsaved work (#138)', find: 'ov.remove(); window.mgeSetLeaveGuard_(null);', replace: 'ov.remove();' },
+  { file: 'mi', name: 'imported, it is still unsaved work (#138)', find: '          window.mgeSetLeaveGuard_(null);\n          host.done(res);', replace: '          host.done(res);' }
 ];
 
 const live = runSuite(SRC(CE_FILE), SRC(MI_FILE), STORES);
@@ -395,7 +433,7 @@ if (live.failures.length) {
   failed++;
   console.log('FAIL  a case was never exercised');
 } else {
-  console.log('PASS  the CSV reads, the starting choices and each item\'s vendors are right, the write adds exactly the ticked items, and Undo restores');
+  console.log('PASS  the CSV reads, the starting choices and each item\'s vendors are right, the write adds exactly the ticked items, and Undo restores; a chosen file is unsaved work until the sheet closes');
 }
 // A control's anchor in the file's own line endings.
 const planted = (file, c) => {

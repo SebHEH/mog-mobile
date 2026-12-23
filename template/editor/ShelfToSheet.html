@@ -502,6 +502,7 @@
       );
       var first = !startShelf_.wired;
       if (!startShelf_.wired) { wire(); startShelf_.wired = true; }
+      if (MGE_LEAVE_GUARD) { renderBar(); return; }   // signed in again: what was moved stays (audit #138)
       var want = S.vendor;
       if (first) { try { want = new URLSearchParams(location.search).get('vendor') || ''; } catch (e) { want = ''; } }
       call('getShelfPage', '').then(function (page) {
