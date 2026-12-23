@@ -24,9 +24,10 @@
 //
 //   - Tabler Icons CDN (CSS + woff2 font): cache-first runtime
 //     caching. These are immutable enough that the first cached
-//     copy is the only one we'll ever need. The CSS <link> has no
-//     crossorigin, so its answer is opaque: it's cached anyway
-//     (audit #51), or an offline cold start shows no icons.
+//     copy is the only one we'll ever need (audit #51), so only a good
+//     answer is kept: the worker asks by address (CORS), since the CSS
+//     <link> has no crossorigin and its own answer would hide its status
+//     (audit #122).
 //   - Everything else (Supabase above all): passthrough. The page's
 //     own offline-aware code handles it.
 //
@@ -34,7 +35,7 @@
 // or service-worker behavior that needs old caches evicted. Old
 // caches are deleted in the `activate` handler.
 
-const CACHE_VERSION = 'v94';
+const CACHE_VERSION = 'v95';
 const SHELL_CACHE   = 'mog-shell-' + CACHE_VERSION;
 const RUNTIME_CACHE = 'mog-runtime-' + CACHE_VERSION;
 
@@ -209,8 +210,18 @@ self.addEventListener('activate', (event) => {
   const allow = new Set([SHELL_CACHE, RUNTIME_CACHE, MIGRATION_CACHE]);
   event.waitUntil(
     caches.keys().then(keys => Promise.all(
-      keys.filter(k => k.indexOf('mog-') === 0 && !allow.has(k))
-          .map(k => caches.delete(k))
+      keys.filter(k => k.indexOf('mog-') === 0 && k.indexOf('mog-hub-') !== 0 && !allow.has(k)).map(async k => {
+        // Every store shares these names (one origin): another store's page stays
+        // until its own worker updates.
+        const c = await caches.open(k);
+        if (k.indexOf('mog-shell-') === 0) {
+          // The new page didn't come down at install: the old one is better than none.
+          const shell = await caches.open(SHELL_CACHE), old = await c.match('./index.html');
+          if (old && !(await shell.match('./index.html'))) await shell.put('./index.html', old);
+          await Promise.all(PRECACHE_URLS.map(u => c.delete(u)));
+        }
+        if (k.indexOf('mog-shell-') !== 0 || !(await c.keys()).length) await caches.delete(k);
+      })
     ))
     .then(() => self.clients.claim())
     // Must run AFTER claim(): an unclaimed client isn't ours to navigate, and
@@ -289,12 +300,11 @@ async function handleCdnAsset_(req) {
   const cached = await cache.match(req);
   if (cached) return cached;
   try {
-    const resp = await fetch(req);
-    if (resp && (resp.ok || resp.type === 'opaque')) {
-      // CDN responses are often opaque (no-cors: the CSS <link> has no
-      // crossorigin), and an opaque answer's ok is always false. Cache
-      // them anyway (audit #51); they render correctly even though we
-      // can't read their contents in JS.
+    // By address, so it's a CORS request: the CSS <link> has no crossorigin,
+    // and its own answer would be opaque, a failed one looking like a good
+    // one (audits #51, #122). jsdelivr allows every origin.
+    const resp = await fetch(req.url);
+    if (resp && resp.ok) {
       cache.put(req, resp.clone()).catch(() => {});
     }
     return resp;

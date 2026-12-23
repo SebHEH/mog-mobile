@@ -1298,7 +1298,8 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
     var chk = mgeEl_('mge-checking'); if (chk) chk.hidden = (which !== 'checking');
     mgeEl_('mge-pin-card').hidden = (which !== 'pin');
     if (which === 'pin') {
-      var p = mgeEl_('mge-pin');
+      var p = mgeEl_('mge-pin'), b = mgeEl_('mge-btn');
+      if (b) b.disabled = false;   // the last sign-in left it off
       if (p) { p.value = ''; p.focus(); p.onkeydown = function (e) { if (e.keyCode === 13) mgeSubmit_(); }; }
     }
   }
@@ -1554,6 +1555,7 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
   function mgeSubmit_() {
     var inp = mgeEl_('mge-pin'), btn = mgeEl_('mge-btn');
     var pin = inp ? inp.value : '';
+    if (btn && btn.disabled) return;   // Enter again while a try is out (audit #132)
     mgeErr_('', '');
     if (btn) btn.disabled = true;
     google.script.run
