@@ -35,7 +35,9 @@
 //   - one save at a time (audit #136): until its answer is in and HQ has read
 //     the stores again no panel opens or closes, so a refusal stays under its
 //     own store; Edit store and New store, left while they save, don't pull
-//     anyone back, and the Stores page says what came of it
+//     anyone back, and the Stores page says what came of it. Delete's first
+//     step only reads: nothing waits for it, and what comes of it stays in its
+//     own panel
 // Each has a planted-defect control.
 //
 // Run bare: node tests/hq_stores.test.js
@@ -299,7 +301,7 @@ async function checks(HQS, label) {
     const W = sb.whState();
     W.locations.push({ id: 991, name: 'HQ Shelf', heldBy: 'Ana', heldStore: 'rphqtest', active: true, ord: 0 });
     await P.click({ 'data-st-del': 'rphqtest' });
-    if (!/Happy Supply place HQ Shelf is held at/.test(del()) || /st-del-confirm/.test(del()) || !sb.stores.has('rphqtest')) fail('delete', 'a held place: ' + del().slice(0, 200));
+    if (!/>The Happy Supply place HQ Shelf is held at Roll Play HQ Test BOH \(TEST\): move it to another store first\.</.test(del()) || /st-del-confirm/.test(del()) || !sb.stores.has('rphqtest')) fail('delete', 'a held place: ' + del().slice(0, 200));
     W.locations.pop();
     await P.click({ 'data-st-del': 'rphqtest' });   // closes
     await P.click({ 'data-st-del': 'rphqtest' });   // opens again
@@ -411,6 +413,21 @@ async function checks(HQS, label) {
     // Not left, and HQ's reading after the save lost: the Stores page, saying so.
     await edit('address', '3 New Street'); await P.answer(); P.lose = true; await P.answer();
     if (P.S.view !== 'stores' || !/^Saved Roll Play Rosslyn BOH\. HQ couldn't reload/.test(list())) fail('left', 'a reading that was lost: ' + P.S.view + ' ' + list());
+
+    // Delete's first step, what the store holds, is a reading: two test stores.
+    P.hold = null; sb.stores.get('rpr').isTest = true; await P.load(); P.hold = [];
+    await P.click({ 'data-st-del': 'tnyt' }); await P.click({ 'data-st-pin': 'rpr' });
+    if (K.pinFor !== 'rpr') fail('busy', 'nothing opens while Delete reads: ' + at());
+    await pin('6543'); await P.answer();   // the reading in, the save still out
+    await shut('a PIN save out and Delete\'s reading in');
+    await P.answer(); await P.answer();
+    const under = [], lost = async () => { P.lose = true; await P.answer(); under.push((K.msg.del || {}).text || ''); };
+    for (const s of ['tnyt', 'rpr', 'rpr', 'rpr']) await P.click({ 'data-st-del': s });   // Tysons, then Rosslyn: opened, closed, opened
+    await lost(); await P.answer(); await lost();   // Tysons' reading, Rosslyn's first (what it holds), its second
+    if (under.join('') || !/st-del-confirm/.test(P.els['v-stores'].innerHTML)) fail('busy', 'a reading that was lost, said where it doesn\'t belong: ' + JSON.stringify(under));
+    sb.hq.sessions.clear();
+    await P.click({ 'data-st-del': 'tnyt' }); await P.answer();
+    if (P.signedOut == null || K.delFor) fail('busy', 'the sign-in ran out as Delete read: ' + P.signedOut + ' ' + at());
   } catch (e) { fail('busy', String(e && e.stack || e).split('\n').slice(0, 2).join(' ')); }
   // A warehouse-only person (the fake as the SQL).
   {
@@ -502,6 +519,19 @@ const PLANTS = [
     old: "data-st-pin-save=\"1\">Save PIN", neu: "data-st-pin-save=\"1\"' + (K.busy ? ' disabled' : '') + '>Save PIN" },
   { name: 'the manager PIN opens over an open Delete', where: 'page', bites: 'busy',
     old: 'K.mpOpen = true; K.pinFor = null; K.delFor = null;', neu: 'K.mpOpen = true; K.pinFor = null;' },
+  { name: 'Delete\'s reading shuts the page like a save', where: 'page', bites: 'busy',
+    old: "try { r = await hq.rpc('mog_hq_stores', { p_token: hq.S.token, p_action: 'retirePreview', p_row: { slug } }); }",
+    neu: "try { K.busy = true; r = await hq.rpc('mog_hq_stores', { p_token: hq.S.token, p_action: 'retirePreview', p_row: { slug } }).finally(() => { K.busy = false; }); }" },
+  { name: 'Delete\'s reading, once in, opens the page during a save', where: 'page', bites: 'busy',
+    old: 'if (K.delFor !== slug || K.delPreview) return;', neu: 'K.busy = false; if (K.delFor !== slug || K.delPreview) return;' },
+  { name: 'a lost reading is said under another store', where: 'page', bites: 'busy',
+    old: 'if (K.delFor !== slug || K.delPreview) return;', neu: 'if (K.delPreview) return;' },
+  { name: 'a lost reading is said over what the store holds', where: 'page', bites: 'busy',
+    old: 'if (K.delFor !== slug || K.delPreview) return;', neu: 'if (K.delFor !== slug) return;' },
+  { name: 'a sign-in that ran out as Delete reads stays on the page', where: 'page', bites: 'busy',
+    old: "if (r.error === 'SESSION_EXPIRED') { K.delFor = null; hq.signedOut('Your sign-in ran out. Sign in again.'); return; }", neu: '' },
+  { name: 'Delete refused in the server\'s own words', where: 'page', bites: 'delete',
+    old: "say('del', String(r.error).replace(/^REJECTED: /, '')", neu: "say('del', String(r.error)" },
   { name: 'Edit store saved pulls the person back', where: 'page', bites: 'left', old: "if (hq.S.view === 'editstore') hq.go('stores');", neu: "hq.go('stores');" },
   { name: 'New store made pulls the person back', where: 'page', bites: 'left', old: "if (hq.S.view === 'newstore') hq.go('stores');", neu: "hq.go('stores');" },
   { name: 'Edit store refused after Cancel is told nowhere', where: 'page', bites: 'left', old: "        tell('editstore', f.was.location, m);", neu: '' },

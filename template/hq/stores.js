@@ -548,9 +548,15 @@
       K.delFor = K.delFor === slug ? null : slug; K.delPreview = null; K.delTyped = ''; K.msg.del = null; K.pinFor = null; K.mpOpen = false;
       renderStores();
       if (!K.delFor) return;
-      const d = await send('retirePreview', { slug }, 'del');
-      if (K.delFor !== slug) return;
-      if (d) { K.delPreview = d; K.msg.del = null; }
+      // A read, not a save: nothing waits for it, and what comes of it counts
+      // only while its own panel waits for it (audit #136).
+      let r;
+      try { r = await hq.rpc('mog_hq_stores', { p_token: hq.S.token, p_action: 'retirePreview', p_row: { slug } }); }
+      catch (err) { r = { error: err.message }; }
+      if (K.delFor !== slug || K.delPreview) return;
+      if (r.error === 'SESSION_EXPIRED') { K.delFor = null; hq.signedOut('Your sign-in ran out. Sign in again.'); return; }
+      if (r.ok) { K.delPreview = r.data; K.msg.del = null; }
+      else say('del', String(r.error).replace(/^REJECTED: /, '').replace(/^./, c => c.toUpperCase()).replace(/\.?$/, '.'), true);
       renderStores();
       const el = $('st-del-confirm'); if (el && el.focus) el.focus();
     }
