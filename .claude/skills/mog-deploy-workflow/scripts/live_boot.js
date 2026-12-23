@@ -43,7 +43,7 @@ function playwright() {
   const browser = await chromium.launch({ executablePath: EDGE });
   let bad = 0;
   for (const url of urls) {
-    // serviceWorkers 'block': the worker's first-load reload would race the check.
+    // serviceWorkers 'block': each page straight from the server, never one a worker kept.
     const ctx = await browser.newContext(Object.assign({ serviceWorkers: 'block' },
       phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 900 } }));
     const page = await ctx.newPage();

@@ -10,8 +10,8 @@
 // "before" runs while the store still serves the old build, "after" once it
 // serves the new one (wait_live.py). The browser's profile waits between the two
 // in the temp folder. Chrome is driven over its debug port: under Playwright these
-// pages crashed once their service worker ran (2026-12-23). On a first visit the
-// page can stop answering (audit #137), so a second tab reads what is held.
+// pages crashed once their service worker ran (2026-12-23). Before v0.48.2 a first visit's
+// page could stop answering (audit #137), so a second tab reads what is held.
 // Exit 0: before, the served version is held; after, the newer one took its place,
 // on its PIN screen, with no page error.
 const { spawn } = require('child_process'), fs = require('fs'), os = require('os'), path = require('path');
