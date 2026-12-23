@@ -51,6 +51,8 @@ The canary store is **`rprfo`** (it moved from `rpr` on 2026-05-27 — rprfo is 
 
 **A change to how a location's two sides work together** (the BOH | FOH switch, a shared PIN or queue) needs both on the new version: the canary is `rpr` and `rprfo` (2026-12-21 and 2026-12-22; one side alone can't show it).
 
+**A change to sign-in or to saving counts gets an independent review before its canary** (2026-12-22, app v0.48.0): a helper that didn't write it, given the diff and what each part is meant to do, not your conclusions, and told to drive the built pages against `tests/fake_supabase.js`. The drafts had passed every gate; the review found six problems, one of which saved yesterday's count into today's order. Each finding gets a gate or a browser check with its fix.
+
 For an app change (`build.py` regenerating every store folder), do the canary first, then fan out:
 
 1. **Canary one store.** `build.py` regenerates every store folder, so: run it, then `git checkout -- <every other store folder>`, and commit the `template/` source plus only the canary's `<slug>/index.html` and `<slug>/sw.js`. The other stores keep serving their old page until the fan-out. Afterwards, check the canary's live `sw.js` shows the new `CACHE_VERSION` and another store's still shows the old one.
