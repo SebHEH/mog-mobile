@@ -64,31 +64,31 @@ Carry these across every session:
 9. **The mail relay keeps its one deployment.** `python deploy.py --relay` always redeploys the deployment in `mail-relay/relay-target.json`, so `RELAY_URL` in `supabase/functions/close/index.ts` never changes; a new deployment (a `clasp deploy` without that id) would leave the close mailing through an old version. The `mail_relay` gate holds the two IDs equal.
 10. **The mail relay answers only with its secret.** Its web app runs as the deployer for anonymous callers, so `Relay.gs`'s `doPost` checks `MOG_RELAY_SECRET` before anything else, and `doPost` and `setupRelay` are its only public functions (gate `mail_relay`). The stores' `/exec` web apps, where D18's private-function rule mattered, are archived; `tests/public_surface.test.js` still holds `apps-script/` to that rule while the code is kept.
 
-## Two maintainers (Sebastian and Donny)
+## Two maintainers
 
-Sebastian owns the accounts; Donny is a collaborator. Both edit, deploy and run SQL. Whoever continues pulls the latest first; the repo doesn't track who is working on it, and nobody has to be told before a deploy or SQL (Sebastian, 2026-11-12). Donny's setup and his session prompts: [ONBOARDING.md](ONBOARDING.md).
+Sebastian owns the accounts; Donny is a collaborator. Both edit, deploy and run SQL. Whoever continues pulls the latest first; the repo doesn't track who is working on it, and nobody has to be told before a deploy or SQL (Sebastian, 2026-11-12). The collaborator's setup and session prompts: [ONBOARDING.md](ONBOARDING.md).
 
-| Surface | Sebastian | Donny |
+| Surface | Owner (Sebastian) | Collaborator (Donny) |
 |---|---|---|
-| GitHub `SebHEH/mog-mobile` | Owner. May push to `main`; merges pull requests. | Collaborator. Works on a branch (`donny/<topic>`) and opens a pull request. |
+| GitHub `SebHEH/mog-mobile` | Owner. May push to `main`; merges pull requests. | Collaborator. Works on a branch (`<name>/<topic>`) and opens a pull request. |
 | Apps Script: the mail relay (standalone); the 11 Sheet projects, retired | Owner. | Editor on the retired Sheets. Deploying the relay needs edit access to its project and his own `clasp login` (rule 5). |
 | Supabase org "HEH" (free plan) | Owner. | Developer: runs SQL in the SQL Editor, can't change settings. |
 | Claude's Supabase connector | Full access: runs as `postgres` (measured 2026-11-06). Writes only to run a schema or smoke file on his go, to flip a store's switch (Working conventions 2), or to deploy the Edge Function `close`; Pause project is blocked in claude.ai. | Read-only URL (ONBOARDING step 6), so his schema files are pasted in the SQL Editor. |
 
 Where this file or a repo skill says "Sebastian" about testing, approving, running SQL or committing, read "the maintainer running this session". Account ownership stays Sebastian's.
 
-1. **Start every session with `git pull`.** Donny's session-start prompt does it.
-2. **Donny's changes go through a pull request, and Sebastian merges.**
+1. **Start every session with `git pull`.** ONBOARDING.md's session-start prompt does it.
+2. **The collaborator's changes go through a pull request, and the owner merges.**
    - Branch protection on `main` requires a pull request and the `gates` check.
    - CI (`.github/workflows/gates.yml`) runs `node tests/run_all.js` on every push and pull request.
 3. **Generated store folders are never hand-merged.** After a merge or rebase that touches `template/` or `stores.json`, run `python build.py` and commit what it writes.
 4. **Deploys:**
-   - An app or HQ change reaches the stores only from `main` (GitHub Pages), so Donny's goes live when its pull request merges.
+   - An app or HQ change reaches the stores only from `main` (GitHub Pages), so the collaborator's goes live when its pull request merges.
    - `deploy.py --relay` fetches `origin/main` and refuses unless this copy is exactly it (missing commits, commits not on main, or GitHub unreachable), or when `mail-relay/` has uncommitted changes.
 5. **Who the mail relay runs as.** `mail-relay/appsscript.json` has `executeAs: USER_DEPLOYING`, so after `deploy.py --relay` the relay likely runs as whoever deployed it, and every recap is sent from that account (its MailApp quota, its `noReply` sender). That isn't measured. After a first relay deploy from another account, send a test (`select mog.backup_watch_test();`, which mails through the relay) and read the next morning's `recap` rows in `mog.night_log`.
 6. **Nothing at the stores runs on a trigger or as a person.** The nightly close and recap run in Supabase (`pg_cron` job `mog-night` every 15 minutes → the Edge Function `close` → the relay). Each Sheet's 3:30 AM trigger retired itself on 2026-11-16 (`sheet_trigger_off_at` at all 10). One put back from a Sheet's Health check does nothing: schema v30 closed every call it makes.
 7. **Supabase SQL:** runs on either maintainer's go for that file, through `mog-supabase-schema`: Claude runs it through a connector that can write, or the maintainer pastes it in the SQL Editor. Pull before writing the next `schema_vN.sql`.
-8. **Global skill lessons.** The proposal mailbox (`~/.claude/skills/_global-skill-proposals/`) is local to each computer, so only Sebastian's sessions file proposals. Donny's sessions write the lesson under the handoff's *Process lessons*, tagged `[→ global proposal]`, and Sebastian files it.
+8. **Global skill lessons.** The proposal mailbox (`~/.claude/skills/_global-skill-proposals/`) is local to each computer, so only the owner's sessions file proposals. The collaborator's write the lesson under the handoff's *Process lessons*, tagged `[→ global proposal]`, and the owner's next session files it.
 9. **Claude's memory is per computer.** Project facts go in the repo ([docs/MOG_ProjectNotes.md](docs/MOG_ProjectNotes.md), this file, the handoffs), never only in one person's memory.
 
 ## Skills
@@ -132,14 +132,14 @@ Repo-local skills in `./.claude/skills/` ARE owned by this repo — edit those i
 ## Working conventions
 
 1. **Architectural walkthrough only for genuinely architectural changes** (a new structure or data flow, a schema change, a new system). Everything else: state the plan in a line or two and do it (Sebastian, 2026-11-12).
-2. **Canary first, fan out second.** For an app change (`build.py` to every store dir), push to one canary, run the changed behaviour on it in a real browser, then push to the rest without asking once CI is green; a change to how a screen looks, or one that couldn't be run, waits for Sebastian to open the canary (2026-12-22; `mog-deploy-workflow`). **Cutovers need no question either** (Sebastian, 2026-11-15, matching his global rule of 2026-11-13): turning on a store's `close_direct` or another switch that changes what a live store does runs once its gates pass, one store first (the canary's nights clean before the rest), then report what ran, the gate line and the rollback. Claude flips such a switch through the Supabase connector. A deploy that changes nothing a live store does was already question-free (2026-11-12).
-3. **Verification is opening the live URL or running the function** — not "no errors in tooling output." Sebastian validates by using the thing.
+2. **Canary first, fan out second.** For an app change (`build.py` to every store dir), push to one canary, run the changed behaviour on it in a real browser, then push to the rest without asking once CI is green; a change to how a screen looks, or one that couldn't be run, waits for the maintainer to open the canary (2026-12-22; `mog-deploy-workflow`). **Cutovers need no question either** (Sebastian, 2026-11-15, matching his global rule of 2026-11-13): turning on a store's `close_direct` or another switch that changes what a live store does runs once its gates pass, one store first (the canary's nights clean before the rest), then report what ran, the gate line and the rollback. Claude flips such a switch through the Supabase connector. A deploy that changes nothing a live store does was already question-free (2026-11-12).
+3. **Verification is opening the live URL or running the function** — not "no errors in tooling output." The maintainer validates by using the thing.
 4. Read the actual file before editing — assume it may have drifted since the last session.
 5. No "🤖 Generated with Claude Code" footers on commit messages.
 6. **Commit and push when the work is done and the gates pass.** Don't ask first and don't print the message for approval; report the hash. A session handoff also commits and pushes (Sebastian, 2026-11-12; skill `mog-session-handoff`). Never `--no-verify`.
 7. PowerShell PATH may be stale after a fresh tooling install on Windows. If `node`, `npm`, `clasp`, or `python` returns "not found" right after `winget install`, prefix the next command with `$env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User");`.
 8. **Every request to run a function in an Apps Script editor names its file and links its project.** Since step 5 that's only the mail relay: `mail-relay/Relay.gs`, the function, and https://script.google.com/home/projects/1zuYd1_f2iXIgbZY-w19mVcqFEneCnwbwlUngTBLafU0RDT-rorc3gLki/edit (global skill `appsscript-editor-action`). Never a bare function name. Sebastian's standing rule, 2026-10-15.
-9. **Every next step that involves a file links that file.** Whenever a suggestion, a hand-off, or a "next, do X" names a file Sebastian has to open, run, paste, or check (a SQL file to run in the Supabase SQL Editor, a smoke test, a doc, a generated page), give it as a clickable repo-relative Markdown link, e.g. [supabase/schema_v3.sql](supabase/schema_v3.sql), right where the step says to use it, with what to do with it. The links go in the turn's final message: the app collapses text written above a next-step question box into a one-line summary, so links placed there disappear. Never a bare file name. Sebastian's standing rule, 2026-10-16.
+9. **Every next step that involves a file links that file.** Whenever a suggestion, a hand-off, or a "next, do X" names a file the maintainer has to open, run, paste, or check (a SQL file to run in the Supabase SQL Editor, a smoke test, a doc, a generated page), give it as a clickable repo-relative Markdown link, e.g. [supabase/schema_v3.sql](supabase/schema_v3.sql), right where the step says to use it, with what to do with it. The links go in the turn's final message: the app collapses text written above a next-step question box into a one-line summary, so links placed there disappear. Never a bare file name. Sebastian's standing rule, 2026-10-16.
 
 ## Common pitfalls
 

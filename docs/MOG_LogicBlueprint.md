@@ -300,7 +300,7 @@ naive rebuild silently loses.*
   validated against the server, never assumed from stored state. **Every server action goes through
   the PIN-checked door, or (since 2026-12-09, schema v38, Donny) a second door: a one-time code that
   Store Reports asks for, with a key of its own, for a person Store Reports has signed in; there is
-  no other way in.** Store Reports decides who gets a code (shift leads and up) and for which store
+  no other way into a store's app.** Store Reports decides who gets a code (shift leads and up) and for which store
   and side; MOG trusts only the key. The code buys the same store-level session the store PIN buys
   (never manager mode), lives 60 seconds and is used once; it is not a PIN guess, so it never counts
   toward the lockout or clears it. With no PIN behind it, its session also survives a reload, and when
