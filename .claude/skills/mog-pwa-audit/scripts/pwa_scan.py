@@ -56,15 +56,17 @@ _VAR_USE_RE = re.compile(r"var\(\s*(--[A-Za-z0-9_-]+)\s*(,?)")
 _VAR_DEF_RE = re.compile(r"(--[A-Za-z0-9_-]+)\s*:")
 # console.log / .debug / .info (leave .warn/.error alone — usually intentional).
 _CONSOLE_RE = re.compile(r"console\.(log|debug|info)\s*\(")
+# build.py puts apps-script/X.html where a page says include('X'), so its ids and tokens are defined.
+_INCLUDE_RE = re.compile(r"include\('(\w+)'\)")
 
 
-def scan(text):
-    """Return a dict of the three candidate lists."""
+def scan(text, included=""):
+    """Return a dict of the three candidate lists; included: what the page's includes define."""
     id_refs = set(_ID_REF_RE.findall(text))
-    id_defs = set(_ID_DEF_RE.findall(text))
+    id_defs = set(_ID_DEF_RE.findall(text + included))
     dangling_ids = sorted(id_refs - id_defs)
 
-    var_defs = set(_VAR_DEF_RE.findall(text))
+    var_defs = set(_VAR_DEF_RE.findall(text + included))
     # Track, per used var name, whether EVERY usage supplied a fallback.
     undef_no_fallback = {}   # name -> True if at least one usage had no fallback
     for name, comma in _VAR_USE_RE.findall(text):
@@ -90,7 +92,8 @@ def scan(text):
 
 def report(target):
     text = target.read_text(encoding="utf-8", errors="replace")
-    r = scan(text)
+    r = scan(text, "".join((REPO_ROOT / "apps-script" / (n + ".html")).read_text(encoding="utf-8")
+                           for n in _INCLUDE_RE.findall(text)))
     print("Scanned: " + str(target))
     print("")
 
