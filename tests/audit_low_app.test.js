@@ -27,7 +27,8 @@
 //     page left open since then still takes the next version.
 //   - #138: a PIN changed in HQ while a Manage page is open: after the new PIN
 //     its unsaved edits are still there, a page with none loads fresh, and an
-//     app update doesn't reload the PIN screen over them;
+//     app update doesn't reload the PIN screen over them; the page's own PIN
+//     card leaves them there too;
 //   - #141: Manage's PIN card says why it's up when there was no answer, in
 //     the language its EN / ES switch is on, and Editor Home uses no CSS token
 //     nobody sets.
@@ -145,7 +146,7 @@ function typeCase(template, raw, was) {
   return JSON.stringify([input.value, kept]);
 }
 
-// ---- #132, #141 ---- Manage's own PIN card (EditorShell.html): the PINs sent, what it says
+// ---- #132, #138, #141 ---- Manage's own PIN card (EditorShell.html): the PINs sent, what it says
 // (in English / in Spanish: the card's language switch shows one of the two)
 function pinCard(shell) {
   const els = {}, sent = [];
@@ -156,7 +157,7 @@ function pinCard(shell) {
     mgeEl_: el, mgeGetLang_: () => 'en', mgeStoreToken_() {}, mgeRunCb_() {},
     mgeApplyConcept_() {}, mgeApplyLang_() {}, mgeIsPhone_: () => false, mgeStoredToken_: () => 'old', mgeClearToken_() {} };
   vm.createContext(ctx);
-  vm.runInContext(slices(shell, ['mgeEsc_', 'mgeShow_', 'mgeHide_', 'mgeErr_', 'mgeSubmit_', 'mgeOnAuth_', 'mgeOnAuthFail_', 'mgeStartGate_', 'mgeTryToken_']), ctx);
+  vm.runInContext(slices(shell, ['mgeEsc_', 'mgeShow_', 'mgeHide_', 'mgeErr_', 'mgeSubmit_', 'mgeOnAuth_', 'mgeOnAuthFail_', 'mgeStartGate_', 'mgeTryToken_', 'mgeReshowGate_', 'mgeSetLeaveGuard_']), ctx);
   const enter = pin => { el('mge-pin').value = pin; el('mge-pin').onkeydown({ keyCode: 13 }); };
   const says = () => ['en', 'es'].map(l => (new RegExp('<span class="mge-' + l + '">(.*?)</span>').exec(el('mge-err').innerHTML) || [])[1]).filter(Boolean).join(' / ');
   return { ctx, el, sent, run, enter, says };
@@ -419,6 +420,13 @@ async function suite(src) {
       if (kept !== '0,manage,false') bad('#138 after a new PIN, unsaved Manage edits are still there, and no app update reloaded over them', [asked, kept]);
       if (clean !== '1,manage,true') bad('#138 after a new PIN, a Manage page with nothing unsaved loads fresh', [asked, clean]);
     }
+    for (const inApp of [true, false]) {
+      const c = pinCard(src[ES]), guard = () => {};
+      c.ctx.window.MOG_EMBED = inApp;
+      c.ctx.mgeSetLeaveGuard_(guard);
+      c.ctx.mgeReshowGate_();
+      if (c.el('mge-pin-card').hidden || c.ctx.MGE_LEAVE_GUARD !== guard) bad('#138 the page\'s own PIN card, over unsaved edits, leaves them there', [inApp, typeof c.ctx.MGE_LEAVE_GUARD]);
+    }
   } catch (e) { bad('#138 threw: ' + e.message); }
 
   // #141
@@ -524,6 +532,7 @@ const CONTROLS = [
   { name: '#138 the app forgets the open page when its PIN is refused', file: T, find: '      catch (e) { return null; }\n    },\n    lang:', replace: '      catch (e) { if (!directSignedIn_()) state.managePage = null; return null; }\n    },\n    lang:' },
   { name: '#138 a page with nothing unsaved stays as it was', file: T, find: '    if (!manageGuard_()) state.managePage = null;\n', replace: '' },
   { name: '#138 an app update reloads over unsaved edits', file: T, find: 'if (state.recipientsDirty || manageGuard_()) return false;', replace: 'if (state.recipientsDirty) return false;' },
+  { name: '#138 the page\'s own PIN card drops the unsaved edits', file: ES, find: '  function mgeReshowGate_() {\n    mgeClearToken_(); MOG_TOKEN = null;\n', replace: '  function mgeReshowGate_() {\n    mgeClearToken_(); MOG_TOKEN = null;\n    if (window.MOG_EMBED) mgeSetLeaveGuard_(null);\n' },
   { name: '#141 a page opened with no connection: a bare PIN card', file: ES, find: '      .withFailureHandler(onFail)\n', replace: '      .withFailureHandler(function () { onFail(); })\n' },
   { name: '#141 a PIN typed with no connection: "Something went wrong"', file: ES, find: 'if (!e || !e.en) e = {', replace: 'e = {' },
   { name: '#141 a failure nobody worded: an empty reason', file: ES, find: 'if (!e || !e.en) e = {', replace: 'if (!e) e = {' },
