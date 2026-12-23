@@ -14,7 +14,10 @@
 //     "Syncing" for it), tried again at the next app start or reconnect;
 //     any other failure (an expired session, no signal) stops and keeps the
 //     entry in order; a direct save that went through drops a refused
-//     entry's older values for the same items.
+//     entry's older values for the same items;
+//   - a count that went through is in the phone's copy of the list too, which
+//     the count screen opens from (2026-12-23: it opened on the old number, and
+//     a tap on + saved from that).
 // Each has a planted-defect control.
 //
 // Run bare: node tests/offline_queue.test.js. A passing run ends with "offline_queue: ALL PASS".
@@ -87,7 +90,8 @@ function app(template, srv) {
       return srv.save(payload.vendor, payload.items);
     },
     setDashboardFetchedAt_() {}, saveDraft() {}, clearDraft() {}, getReviewedSet: () => ({}), setReviewed() {},
-    writeOfflineCache_() {}, readVendorOfflineCache_: () => null, writeVendorOfflineCache_() {}, cacheTargetPars() {},
+    writeOfflineCache_() {}, cacheTargetPars() {},
+    kept: {}, readVendorOfflineCache_: v => (ctx.kept[v] ? JSON.parse(ctx.kept[v]) : null), writeVendorOfflineCache_: (v, d) => { ctx.kept[v] = JSON.stringify(d); },
     fetchVendorItems_: async () => ({ items: [] }),
     pulseSaved_() {}   // the saved-count flash (gate ui_pass)
   };
@@ -205,6 +209,14 @@ async function problems(template) {
   ctx.retryRefusedSaves_();
   await ctx.drainSaveQueue_();
   if (!r7.ok || (srv.values.Sysco || {}).A !== 8 || (srv.values.Sysco || {}).B !== 3) bad('a refused entry sent its older value over a newer direct save: ' + JSON.stringify(srv.values.Sysco));
+
+  // ---- The phone's own copy of the list takes a count that went through ----
+  fresh();
+  ctx.writeVendorOfflineCache_('Sysco', { items: [{ id: 'A', onHand: 12 }, { id: 'B', onHand: 2 }] });
+  ctx.state.countContext = count('Sysco', { A: 30 });
+  await ctx.flushDirtyToServer({ quiet: true });
+  const kept = ctx.readVendorOfflineCache_('Sysco').items.map(i => i.id + '=' + i.onHand).join(' ');
+  if (kept !== 'A=30 B=2') bad('the phone\'s copy of the list kept the old count after a save: ' + kept);
   return out;
 }
 
@@ -219,6 +231,7 @@ const CONTROLS = [
   { name: 'any failure is taken as a refusal (#46)', find: '          if (!isNetworkError_(err) && isSaveRefusal_(msg)) {', replace: '          if (!isNetworkError_(err)) {' },
   { name: 'a refused entry is never tried again (#46)', find: '    queue.forEach(e => { delete e.failed; });\n', replace: '' },
   { name: 'a refused entry keeps values older than a direct save (#46)', find: '            dropRefusedItems_(ctx.vendor, directCycleDate_(), items);\n', replace: '' },
+  { name: 'only a count saved offline reaches the phone\'s copy of the list', find: '        if (vCacheData && vCacheData.items) {', replace: '        if (queuedOffline && vCacheData && vCacheData.items) {' },
   { name: 'the strip hides a refusal (#46)', find: '    } else if (refused.length) {', replace: '    } else if (false) {' }
 ];
 
@@ -236,6 +249,7 @@ const CONTROLS = [
     }
     console.log('PASS  #45: a newer count lands after an older queued one; merged counts go again; a live save waits behind the queue; no signal is "saved offline"');
     console.log('PASS  #46: a refused list is set aside and named, the rest still go, retried at the next start; other failures stop in order');
+    console.log('PASS  a count that went through is in the phone\'s copy of the list, which the count screen opens from');
     let missed = 0;
     for (const c of CONTROLS) {
       const planted = F.plant(template, c.find, c.replace);

@@ -7305,26 +7305,22 @@
             queuedOffline = true;
           }
         }
-        if (queuedOffline) {
-          // Patch the vendor's localStorage cache so reopening the
-          // vendor (even after a full app close) shows the saved
-          // counts. The in-memory cache slot is dropped below
-          // alongside the online path's drop.
-          const vCacheData = readVendorOfflineCache_(ctx.vendor) ||
-            (state.cache.vendorItems[ctx.vendor] ? JSON.parse(JSON.stringify(state.cache.vendorItems[ctx.vendor])) : null);
-          if (vCacheData && vCacheData.items) {
-            const byId = {};
-            for (const it of items) byId[it.id] = it.onHand;
-            for (const it of vCacheData.items) {
-              if (Object.prototype.hasOwnProperty.call(byId, it.id)) it.onHand = byId[it.id];
-            }
-            writeVendorOfflineCache_(ctx.vendor, vCacheData);
-            state.cache.vendorItems[ctx.vendor] = vCacheData;
+        // Patch the vendor's localStorage cache so reopening the vendor
+        // (even after a full app close) shows the saved counts, sent or
+        // queued: openCount paints from it, and + and - step from what it
+        // shows. The in-memory cache slot is dropped below.
+        const vCacheData = readVendorOfflineCache_(ctx.vendor) ||
+          (state.cache.vendorItems[ctx.vendor] ? JSON.parse(JSON.stringify(state.cache.vendorItems[ctx.vendor])) : null);
+        if (vCacheData && vCacheData.items) {
+          const byId = {};
+          for (const it of items) byId[it.id] = it.onHand;
+          for (const it of vCacheData.items) {
+            if (Object.prototype.hasOwnProperty.call(byId, it.id)) it.onHand = byId[it.id];
           }
-          if (!quiet) showToast(t('savedOffline'), 'success');
-          // Fall through to the success path below so the dashboard
-          // patch, dirty clear, etc. happen identically.
+          writeVendorOfflineCache_(ctx.vendor, vCacheData);
+          state.cache.vendorItems[ctx.vendor] = vCacheData;
         }
+        if (queuedOffline && !quiet) showToast(t('savedOffline'), 'success');
         // Only what was sent, unchanged since, stops being unsaved: a count
         // typed while this save was in flight stays dirty for the next one.
         ctx.dirty = clearSentDirty_(ctx.dirty, sent);
@@ -9163,7 +9159,7 @@
   function renderSettings() {
     const view = $('view-settings');
     const initials = (state.location || 'L').split(' ').map(s => s[0]).join('').slice(0, 2).toUpperCase();
-    const versionStr = '0.48.0';
+    const versionStr = '0.48.1';
     const langLabel = state.lang === 'en' ? 'English' : 'Español';
 
     view.innerHTML =
