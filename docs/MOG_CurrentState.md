@@ -330,3 +330,5 @@ Most recent first. Keep about five; older rows move to the archive.
 | 2026-12-22 | Full audit; the two data-loss fixes | Every area since its last sweep, the open items and the live system: #105 to #126, daily ordering healthy. Fixed: #105 (a Manage save after an expired session overwrote someone else's change; `host.js`, gate `editor_host`), canary rprfo then every store; schema v42 live (smoke 23/23, probe 215/215): #106 (HQ could delete a live store by ticking Test first), #108 and #109 (the Sunday invoices email waits for the feed and tells the maintainer when it fails), and a switch per store, off everywhere; the Edge Function `close` version 9. Left: Sebastian's yes or no on that email. Detail: `docs/MOG_SessionHandoff_2026_12_22.md`. |
 
 Older rows (2026-12-21 back to 2026-11-05): [docs/archive/MOG_CurrentState_history_2026_12_22.md](archive/MOG_CurrentState_history_2026_12_22.md).
+
+<!-- Automation smoke test verified Dec 23, 2026 -->
