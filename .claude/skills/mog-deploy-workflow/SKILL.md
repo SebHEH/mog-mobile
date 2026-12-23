@@ -51,7 +51,7 @@ The canary store is **`rprfo`** (it moved from `rpr` on 2026-05-27 — rprfo is 
 
 **A change to how a location's two sides work together** (the BOH | FOH switch, a shared PIN or queue) needs both on the new version: the canary is `rpr` and `rprfo` (2026-12-21 and 2026-12-22; one side alone can't show it).
 
-**A change to sign-in or to saving counts gets an independent review before its canary** (2026-12-22, app v0.48.0): a helper that didn't write it, given the diff and what each part is meant to do, not your conclusions, and told to drive the built pages against `tests/fake_supabase.js`. The drafts had passed every gate; the review found six problems, one of which saved yesterday's count into today's order. Each finding gets a gate or a browser check with its fix.
+**A change to sign-in, to saving counts or to a save in HQ (live on push, no canary) gets an independent review before it ships** (2026-12-22, app v0.48.0; HQ since 2026-12-23): a helper that didn't write it, given the diff and what each part is meant to do, not your conclusions, and told to drive the built pages against `tests/fake_supabase.js`. The drafts had passed every gate; the review found six problems, one of which saved yesterday's count into today's order. On 2026-12-23 it found that an HQ fix moved the page to the next order after a lost Receive, so a second press would have received that one. Each finding gets a gate or a browser check with its fix.
 
 For an app change (`build.py` regenerating every store folder), do the canary first, then fan out:
 
@@ -65,6 +65,7 @@ For an app change (`build.py` regenerating every store folder), do the canary fi
    A change to the HQ page: `scripts/live_hq.js`, the same for HQ, right after the push (HQ has no canary). Its scenario is Edit store's and Change PIN's of 2026-12-22; a passing run ends `live_hq: OK`.
    **Prove the check can fail** (2026-12-23): while the canary runs, run the same scenario on a store still on the old build; it must fail there. Give the fake server's answers a delay too (about 1.5 s, what a phone waits): with instant answers, the check for a count that reopened on its old number (audit #134) passed on the old build as well.
 3. **Fan out:** `python build.py` again with all store folders committed. Check it with `wait_live.py --marker "{store}/sw.js=CACHE_VERSION = 'vN'" --skip rprfo`: the canary's old file already has the marker, so without `--skip` the check refuses (2026-11-15).
+   **Watch the update itself, as a phone gets it:** `node .claude/skills/mog-deploy-workflow/scripts/live_update.js rpr before` while that store still serves the old build, then `... rpr after` once it serves the new one. A browser that holds the old version has to move to the new one by itself; a passing run ends `live_update: OK` (2026-12-23; needs Chrome).
 
 **Two maintainers (since 2026-10-29):**
 - Nobody is told before a deploy: whoever continues pulls the latest (CLAUDE.md, Two maintainers).
