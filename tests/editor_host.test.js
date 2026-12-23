@@ -33,9 +33,10 @@
 //     the console, never the person (#70)
 //   - a session the app can't renew (its PIN screen is up, or no connection): a
 //     tool call fails in words, with the edit still there to save, and a page's
-//     first check says why its PIN card is up; signed in again over unsaved
-//     edits, the tables they were made on stay (audit #138, #141); an Apply or a
-//     Dismiss that fails is titled for itself, not Undo (#141)
+//     first check says why its PIN card is up; one the app holds that's over
+//     too is renewed as well, never this page's PIN card; signed in again over
+//     unsaved edits, the tables they were made on stay (audit #138, #141); an
+//     Apply or a Dismiss that fails is titled for itself, not Undo (#141)
 //   - an editor link hands on its filter and nothing else, to the page or to
 //     the app: an old link's session token (?t=) stops there (audit #72)
 // Planted-defect controls in host.js (and catalogEdit.js's save order) must
@@ -345,6 +346,27 @@ async function runSuite(srcOf) {
       renews = true;   // the new PIN is in
       const again = await says(a.t.tool(a.tok, 'commitUpsertItem', edit)), now = tape(st.tables);
       if (again !== 'done' || now.name !== 'Wide tape' || now.par !== 7) fail('kept', 'the same edit saved after the new PIN: ' + again + ', ' + JSON.stringify(now));
+    }
+    // The session the app holds is over too (it renewed by itself, and that one
+    // ended as well): it signs in once more and the save lands. When it can't,
+    // or no session is ever good, the same words: this page's PIN card in the
+    // app would hide "Save your changes?" when the person leaves.
+    for (const how of ['renewed', 'new PIN', 'never']) {
+      const own = makeServer(), st = own.stores.get('zzedit');
+      const login = () => own.handle('mog_editor_login', { p_slug: 'zzedit', p_pin: '4321' }).data.token;
+      let held = login(), asks = 0;
+      const shell = { lang: () => 'en', open() {}, token: async failed => {   // as MOG_SHELL.token
+        if (++asks > 5) return null;
+        if (held !== failed) return held;
+        held = how === 'new PIN' ? null : login();
+        if (how === 'never') st.sessions.clear();
+        return held;
+      } };
+      const a = await signIn(own, { search: '?embed=1', globals: { parent: { MOG_SHELL: shell } } });
+      st.sessions.clear();
+      const got = await says(a.t.tool(a.tok, 'commitUpsertItem', pagePayload(tape(st.tables), { par: 8 })));
+      const want = how === 'renewed' ? 'done, 8' : 'That didn’t go through: the session ended. Try again., 1';
+      if (got + ', ' + tape(st.tables).par !== want || asks !== 2) fail('kept', 'the app\'s session over too (' + how + '): ' + got + ', par ' + tape(st.tables).par + ', ' + asks + ' asks');
     }
     // By itself, the page asks for the PIN: over an unsaved edit the tables it
     // was made on stay, so their change isn't put back; with none, fresh ones.
@@ -738,11 +760,15 @@ const CONTROLS = [
   { name: 'the same draft saved again overwrites theirs (#66)', scenario: 'merge',
     find: '      H.tables = drawn.tables; H.version = drawn.version;\n', replace: '' },
   { name: 'a renewed session loads fresh tables under the page\'s draft (#105)', scenario: 'expired',
-    find: '    H.token = fresh;\n    return post(', replace: '    H.token = fresh;\n    await refresh();\n    return post(' },
+    find: '    H.token = fresh;\n    return rpc(', replace: '    H.token = fresh;\n    await refresh();\n    return rpc(' },
   { name: 'a session that ran out is not renewed under an Undo or an Apply (#68)', scenario: 'expired',
-    find: '    const fresh = await SHELL.token(params.p_token);', replace: '    const fresh = null;' },
+    find: '    const fresh = asks ? await SHELL.token(params.p_token) : null;', replace: '    const fresh = null;' },
   { name: 'a session the app can\'t renew puts the page\'s own PIN card up (#138)', scenario: 'kept',
     find: "    if (!fresh) throw new Error(tr('That didn", replace: "    if (!fresh) return r;\n    if (!fresh) throw new Error(tr('That didn" },
+  { name: 'the app\'s own session over too: the page\'s PIN card, over the app\'s question (#138)', scenario: 'kept',
+    find: '    return rpc(fn, Object.assign({}, params, { p_token: fresh }), asks - 1);', replace: '    return post(fn, Object.assign({}, params, { p_token: fresh }));' },
+  { name: 'a server that takes no session is asked for ever (#138)', scenario: 'kept',
+    find: 'p_token: fresh }), asks - 1);', replace: 'p_token: fresh }), asks);' },
   { name: 'signed in again, fresh tables go under unsaved edits (#138)', scenario: 'kept',
     find: 'Object.assign(H, drawn, { token: r.data.token });', replace: 'Object.assign(H, { token: r.data.token });' },
   { name: 'signed in again with nothing unsaved, the page keeps old tables (#138)', scenario: 'kept',

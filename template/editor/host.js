@@ -114,18 +114,19 @@
   const timings = [];
 
   // Inside the app, a session that ran out mid-page is the app's to renew (the
-  // PIN it holds): the same request goes once more. The tables on screen stay,
-  // so a save, an Undo or an Apply still meets what someone else changed
-  // meanwhile (audit #68, #105). Not renewed (the app's PIN screen is up, or no
-  // connection): an error like any other, not this page's PIN card, so what was
-  // typed stays and the next try asks the app again (audit #138).
-  async function rpc(fn, params) {
+  // PIN it holds): the same request goes once more, and again when the session
+  // the app had is over too. The tables on screen stay, so a save, an Undo or an
+  // Apply still meets what someone else changed meanwhile (audit #68, #105). Not
+  // renewed (the app's PIN screen is up, or no connection): an error like any
+  // other, not this page's PIN card, so what was typed stays and the next try
+  // asks the app again (audit #138).
+  async function rpc(fn, params, asks = 2) {
     const r = await post(fn, params);
     if (r.error !== 'SESSION_EXPIRED' || !SHELL || !H.token) return r;   // no H.token yet: editorPing
-    const fresh = await SHELL.token(params.p_token);
+    const fresh = asks ? await SHELL.token(params.p_token) : null;
     if (!fresh) throw new Error(tr('That didn’t go through: the session ended. Try again.', 'No se pudo completar: la sesión terminó. Inténtalo de nuevo.'));
     H.token = fresh;
-    return post(fn, Object.assign({}, params, { p_token: fresh }));
+    return rpc(fn, Object.assign({}, params, { p_token: fresh }), asks - 1);
   }
   async function post(fn, params) {
     const controller = new AbortController();
