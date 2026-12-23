@@ -264,6 +264,8 @@ Still waiting on me: the TnY Rockville pick sheet (https://claude.ai/artifact/Te
 
 ### Ready on the branch `next/v44-hq-gates` (four commits on top of the fan-out, not live)
 
+**Shipped later the same night (about 10:40 PM ET): schema v44 and the HQ page are live and the branch is merged, so skip the steps below and the opening prompt's "Then ship the branch". Still open: Outstanding 1 to 7. Detail: `docs/MOG_CurrentState.md`.**
+
 `run_all: ALL PASS (63 gates)`, `run_pglite: ALL PASS`, both other PGlite scripts pass, all on the branch as pushed.
 
 1. **`supabase/schema_v44.sql`**, generated with `sqlgen.py` from the live definitions and compared with the drafts: #112, #113, #114, #119, #125, #129, #130; its header says what each does. `smoke_v44.sql` 33/33, 24 planted defects caught, the fake and the docs done.
