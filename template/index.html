@@ -10245,12 +10245,15 @@
       .then(() => proceedAfterAuth())
       .catch(err => {
         // The splash ends at 20 s, before the last try on a hanging network
-        // does: a PIN typed since then goes on (Sign in is off from the tap).
+        // does: a PIN typed since then goes on (Sign in is off from the tap),
+        // and half a PIN, or the answer a typed one got, stays.
         if ($('pin-submit').disabled) return;
         if (err.message !== 'Invalid PIN') {
           state.pin = '';   // nothing signs in behind the PIN screen
+          const typed = $('pin-input').value, said = $('pin-error').textContent;
           showPinScreen();
-          $('pin-error').textContent = pinErrorText_(err);
+          $('pin-input').value = typed;
+          $('pin-error').textContent = said || pinErrorText_(err);
           return;
         }
         try {

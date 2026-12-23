@@ -575,15 +575,27 @@ async function appProblems(srcOf) {
         if (now !== want || later !== want) bad('#135 ' + typed + ' typed over a kept ' + kept + ': that sign-in, after a reload too', { now, later });
       }
       // The kept PIN's last try still out (a network that hangs) when a PIN typed meanwhile signs in.
-      for (const typed of [PIN, MGR]) {
+      const hanging = () => {
         let n = 0;
         giveUp = null;
-        p = await open(shop(), new Map(KEPT), 'en', send => (++n < 3 ? Promise.reject(new TypeError('Failed to fetch')) : n === 3 ? new Promise((yes, no) => { giveUp = no; }) : send()));
+        return open(shop(), new Map(KEPT), 'en', send => (++n < 3 ? Promise.reject(new TypeError('Failed to fetch')) : n === 3 ? new Promise((yes, no) => { giveUp = no; }) : send()));
+      };
+      for (const typed of [PIN, MGR]) {
+        p = await hanging();
         await p.type(typed);
         const now = p.is();
         giveUp(new TypeError('Failed to fetch'));
         await settle();
         if (now.indexOf('app') !== 0 || p.is() !== now || p.run('state.pin') !== typed) bad('#135 the kept PIN\'s last try ends the sign-in typed meanwhile', { now, after: p.is() });
+      }
+      // The same with half a PIN in the box, then with a wrong one just answered.
+      for (const [typed, tap, want] of [['99', false, '99 | ' + T.msg.pinNetworkError.en], ['7777', true, ' | ' + T.msg.pinError.en]]) {
+        p = await hanging();
+        if (tap) await p.type(typed); else p.el('pin-input').value = typed;
+        giveUp(new TypeError('Failed to fetch'));
+        await settle();
+        const now = p.is() + ' | ' + p.el('pin-input').value + ' | ' + p.el('pin-error').textContent;
+        if (now !== 'PIN screen, store, kept: 9999 1 - | ' + want) bad('#135 what was typed or answered stays when the kept PIN\'s last try ends', now);
       }
     }
     const w = makePhone(script, sb, {});
@@ -703,7 +715,7 @@ const APP_CONTROLS = [
   { name: 'the old PIN kept for a reload (#128)', find: "    try {\n      sessionStorage.removeItem('mog_pin_session');\n      sessionStorage.removeItem('mog_master_pin');\n      sessionStorage.removeItem('mog_master_active');\n    } catch (e) { /* non-fatal */ }\n    showPinScreen(note",
     replace: '    showPinScreen(note' },
   { name: 'a manager with no signal is told the code was wrong (#135)', find: "        if (err.message !== 'Invalid PIN') {\n          state.pin = '';", replace: "        if (false) {\n          state.pin = '';" },
-  { name: 'the PIN screen doesn\'t say why (#135)', find: "          $('pin-error').textContent = pinErrorText_(err);\n          return;", replace: '          return;' },
+  { name: 'the PIN screen doesn\'t say why (#135)', find: "          $('pin-error').textContent = said || pinErrorText_(err);\n", replace: '' },
   { name: 'the kept manager PIN signs in behind the PIN screen (#135)', find: "          state.pin = '';   // nothing signs in behind the PIN screen\n", replace: '' },
   { name: 'a store PIN typed over a kept manager PIN reloads as the manager (#135)',
     find: "        sessionStorage.removeItem('mog_master_pin');\n        sessionStorage.removeItem('mog_master_active');\n        sessionStorage.setItem('mog_pin_session', pin);",
@@ -711,6 +723,8 @@ const APP_CONTROLS = [
   { name: 'a manager PIN typed over a wrong kept one is lost at a reload (#135)',
     find: "if (sessionStorage.getItem('mog_master_pin')) sessionStorage.setItem('mog_master_pin', pin);", replace: '' },
   { name: 'the kept PIN\'s last try ends a sign-in typed meanwhile (#135)', find: "        if ($('pin-submit').disabled) return;\n", replace: '' },
+  { name: 'the kept PIN\'s last try wipes half a PIN typed (#135)', find: "          $('pin-input').value = typed;\n", replace: '' },
+  { name: 'the kept PIN\'s last try hides the answer a typed PIN got (#135)', find: 'said || pinErrorText_(err)', replace: 'pinErrorText_(err)' },
   { name: 'the PIN screen\'s line in English only',
     find: "'</span><span class=\"lang-es\">' + escapeHtml(m.es) + '</span>'", replace: "'</span>'" }
 ];
