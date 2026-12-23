@@ -277,9 +277,11 @@
     document.body.appendChild(ov);
     const $ = id => document.getElementById(id);
 
-    function close() {
+    // Also the page's leave guard once a file is chosen: leaving asks, and a new
+    // PIN keeps the sheet (audit #138).
+    function close(proceed) {
       if (busy) return;
-      const go = () => ov.remove();
+      const go = () => { ov.remove(); window.mgeSetLeaveGuard_(null); if (proceed) proceed(); };
       if (!state || typeof window.mgeConfirm_ !== 'function') { go(); return; }
       window.mgeConfirm_({ title: { en: 'Close without importing?', es: '¿Cerrar sin importar?' },
                            msg: { en: 'Nothing has been saved yet.', es: 'Todavía no se ha guardado nada.' },
@@ -296,6 +298,7 @@
           $('mei-err').textContent = tr(e.message, e.es || e.message);
           return;
         }
+        window.mgeSetLeaveGuard_(close);
         $('mei-since').textContent = state.since || '—';
         show(1);
       };
@@ -441,6 +444,7 @@
         Promise.resolve(host.call('commitImportItems', [out.payload])).then(function (res) {
           busy = false;
           ov.remove();
+          window.mgeSetLeaveGuard_(null);
           host.done(res);
         }, function (e) {
           busy = false;

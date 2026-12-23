@@ -1295,14 +1295,15 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
     mgeApplyConcept_(); mgeApplyLang_();
     if (mgeIsPhone_()) { mgeShow_('device'); return; }
     mgeShow_('checking');
-    var toPin = function () { mgeClearToken_(); MOG_TOKEN = null; mgeShow_('pin'); };
+    var toPin = function (e) { mgeClearToken_(); MOG_TOKEN = null; mgeShow_('pin'); if (e) mgeOnAuthFail_(e); };
     var stored = mgeStoredToken_();
     if (stored) mgeTryToken_(stored, toPin);
     else toPin();
   }
 
   // Validate a candidate token server-side (editorPing). On success: adopt it,
-  // cache it (best-effort), reveal the page. On any failure: call onFail.
+  // cache it (best-effort), reveal the page. On any failure: call onFail, with
+  // the error when there was no answer (audit #141).
   function mgeTryToken_(tok, onFail) {
     MOG_TOKEN = tok;
     google.script.run
@@ -1310,14 +1311,13 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
         if (res && res.ok) { mgeStoreToken_(tok); mgeHide_(); mgeRunCb_(); }
         else onFail();
       })
-      .withFailureHandler(function () { onFail(); })
+      .withFailureHandler(onFail)
       .editorPing(tok);
   }
 
   // Reprompt after a mid-session token expiry. Clear the dead token first.
   function mgeReshowGate_() {
     mgeClearToken_(); MOG_TOKEN = null;
-    if (window.MOG_EMBED) mgeSetLeaveGuard_(null);   // the app's PIN screen loads this page fresh
     mgeApplyConcept_(); mgeApplyLang_();
     if (mgeIsPhone_()) { mgeShow_('device'); return; }
     mgeShow_('pin');
@@ -1440,7 +1440,11 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
     mgeEl_('mge-dlg-overlay').classList.add('open');
   }
 
-  function mgeErr_(en, es) { var e = mgeEl_('mge-err'); if (e) e.textContent = (mgeGetLang_() === 'es') ? es : en; }
+  // In both languages, like the rest of the card: its EN / ES switch changes it too.
+  function mgeErr_(en, es) {
+    var e = mgeEl_('mge-err');
+    if (e) e.innerHTML = '<span class="mge-en">' + mgeEsc_(en) + '</span><span class="mge-es">' + mgeEsc_(es) + '</span>';
+  }
 
   function mgeSubmit_() {
     var inp = mgeEl_('mge-pin'), btn = mgeEl_('mge-btn');
@@ -1475,9 +1479,10 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
     // reprompt left an empty table).
     mgeRunCb_();
   }
-  function mgeOnAuthFail_() {
+  function mgeOnAuthFail_(e) {
     var btn = mgeEl_('mge-btn'); if (btn) btn.disabled = false;
-    mgeErr_('Something went wrong. Try again.', 'Algo salió mal. Inténtalo de nuevo.');
+    if (!e || !e.en) e = { en: 'Something went wrong. Try again.', es: 'Algo salió mal. Inténtalo de nuevo.' };
+    mgeErr_(e.en, e.es);   // why, when host.js worded it
   }
 
   // ── Leave guard (A3) ───────────────────────────────────────────────────────
@@ -2062,7 +2067,7 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
         if (e.key === 'Enter') { e.preventDefault(); finishRename(); }
         else if (e.key === 'Escape') { e.preventDefault(); cancelRename(); }
       });
-      list.addEventListener('input', function (e) { if (e.target.id === 'ar-rename-input') renderBar(); });
+      list.addEventListener('input', function (e) { if (e.target.id === 'ar-rename-input') markDirty(); });
       var add = document.getElementById('ar-new');
       add.placeholder = T('New area, like Dry storage', 'Área nueva, como Almacén seco');
       add.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); if (!S.busy) addArea(); } });
@@ -2081,6 +2086,7 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
         { en: 'Storage areas', es: 'Áreas de almacenamiento' }
       );
       if (!startAreas_.wired) { wire(); renderNote(); startAreas_.wired = true; }
+      if (MGE_LEAVE_GUARD) { renderBar(); return; }   // signed in again: what was typed stays (audit #138)
       reload().then(null, function (err) {
         document.getElementById('ar-list').innerHTML = '<li class="ar-empty">' +
           esc(T('Couldn’t load the storage areas: ', 'No se pudieron cargar las áreas: ') + errText(err)) + '</li>';

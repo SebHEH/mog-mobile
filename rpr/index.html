@@ -4122,7 +4122,7 @@ function parFlagCutoff_(today) {
       pinNetworkError:  { en: "Couldn't reach the server. Check your connection.", es: 'Sin conexión. Revisa tu internet.' },
       pinConfigError:   { en: 'App not configured. Contact your GM.', es: 'App no configurada. Contacta tu gerente.' },
       pinLockedError:   { en: 'Too many attempts. Try again in {minutes} minute(s).', es: 'Demasiados intentos. Espera {minutes} minuto(s).' },
-      pinServerHiccup:  { en: 'The server hiccupped. Tap Sign in again.', es: 'El servidor falló. Toca Iniciar sesión otra vez.' },
+      pinServerHiccup:  { en: 'The server hiccupped. Tap Sign in again.', es: 'El servidor falló. Toca Entrar otra vez.' },
       pinChanged:       { en: 'The store PIN was changed. Enter the new one.', es: 'El PIN de la tienda cambió. Escribe el nuevo.' },
       // Store Reports' sign-in (schema v38): its link expired, or the session it gave ended.
       srLinkExpired:    { en: 'This Store Reports link has expired. Enter the store PIN, or open it from Store Reports again.',
@@ -5125,11 +5125,17 @@ function parFlagCutoff_(today) {
     // removal of the localStorage 'mog_pin', which survived app restarts and
     // device reboots; that value is still proactively wiped at boot.
     //
-    // Master mode is excluded: it has its own sessionStorage restore path.
+    // Master mode is excluded: it has its own sessionStorage restore path, the
+    // code the hub kept. A code kept with no signal is still there under the
+    // PIN screen (BOOT, audit #135), so the last sign-in wins over it too: a
+    // store PIN lets it go, and a manager PIN typed by hand replaces it (also
+    // when another PIN typed first had emptied it, handlePinSubmit).
     if (!state.isManagerMode) {
       localStorage.setItem('mog_location', state.location);
       localStorage.setItem('mog_loc_abbr', state.locAbbr);
       try {
+        sessionStorage.removeItem('mog_master_pin');
+        sessionStorage.removeItem('mog_master_active');
         sessionStorage.setItem('mog_pin_session', pin);
         // Whose PIN it is: every store shares sessionStorage (one origin),
         // and another store must not try it (audit #54; pinSessionHere_).
@@ -5140,6 +5146,13 @@ function parFlagCutoff_(today) {
         if (sib) localStorage.setItem('mog_last_side', sib.side === 'BOH' ? 'FOH' : 'BOH');
       }
       catch (e) { /* non-fatal — reload just falls back to the PIN screen */ }
+    } else {
+      try {
+        if (sessionStorage.getItem('mog_master_pin') !== null) {
+          sessionStorage.setItem('mog_master_pin', pin);
+          sessionStorage.setItem('mog_master_active', '1');
+        }
+      } catch (e) { /* non-fatal */ }
     }
     refreshManagerBanner_();
     return data;
@@ -5167,6 +5180,9 @@ function parFlagCutoff_(today) {
   }
 
   function showMainApp() {
+    // A Manage page with unsaved edits is still open behind the PIN screen, and
+    // stays as it is (audit #138); any other loads fresh.
+    if (!manageGuard_()) state.managePage = null;
     // A list still open from before the PIN screen (a PIN changed in HQ, a
     // session that ended): its unsaved counts go now if it's still their day.
     // On a later day they stay that day's draft, never in the new day's order.
@@ -5486,14 +5502,65 @@ function parFlagCutoff_(today) {
     showPinScreen(note || 'srLinkExpired');
   }
 
+  // What the PIN screen says about a sign-in that failed: a PIN typed there
+  // (handlePinSubmit) or the manager PIN the tab kept (BOOT, audit #135).
+  function pinErrorText_(err) {
+    const m = String(err.message || '');
+    if (err.lockout) {
+      // Round up so '90 seconds remaining' shows as '2 minutes' rather
+      // than '1' — overestimating retry time is friendlier than
+      // underestimating and having the user retry too early.
+      const mins = Math.max(1, Math.ceil((err.retryAfterMs || 0) / 60000));
+      return t('pinLockedError').replace('{minutes}', mins);
+    }
+    if (m === 'CONFIG_MISSING') return t('pinConfigError');
+    if (m === 'Invalid PIN') return t('pinError');
+    if (isNetworkError_(err)) return t('pinNetworkError');
+    // A BAD_JSON here means all three attempts got a page instead of the JSON
+    // body — Google's serving layer, not our code. The raw text used to land
+    // in this element verbatim, so a KM at Rosslyn BOH was shown ~200 chars of
+    // Google's error-page markup ("BAD_JSON: <!DOCTYPE html>…window['ppConfig']
+    // = {productName: '…'") under the PIN box with no idea what to do. Say
+    // what to do instead. The detail still goes to the console for us.
+    if (m.indexOf('BAD_JSON') === 0) {
+      console.warn('PIN sign-in got a non-JSON response:', m);
+      return t('pinServerHiccup');
+    }
+    // Backstop: never render an unrecognized server string raw. Anything that
+    // looks like markup or runs long is a transport/infra artifact, not a
+    // message written for a KM.
+    if (m.indexOf('<') >= 0 || m.length > 120) {
+      console.warn('PIN sign-in unexpected error:', m);
+      return t('pinServerHiccup');
+    }
+    // A short server message is English: in Spanish, say what to do first
+    // and keep the message for whoever helps (audit #55).
+    return state.lang === 'es' ? t('pinServerHiccup') + ' (' + m + ')' : m;
+  }
+
   async function handlePinSubmit() {
     const pin = $('pin-input').value.trim();
     const errEl = $('pin-error');
     const btn = $('pin-submit');
+    // Nothing typed under "Tap Sign in again": a reload tries again what this tab
+    // kept (the hub's manager PIN, or Store Reports' session; audit #135).
+    try {
+      if (!pin && errEl.textContent && (sessionStorage.getItem('mog_master_pin') || srSessionHere_())) location.reload();
+    } catch (e) { /* nothing kept */ }
     if (!pin || btn.disabled) return;   // Enter again while a try is out (audit #123)
     btn.disabled = true;
     errEl.textContent = '';
     $('pin-input').classList.remove('error');
+    // Any other PIN typed here lets the hub's go at once: until it's answered, a
+    // reload would open manager mode (audit #135). Emptied, not removed, so
+    // tryPin still keeps a manager PIN typed here.
+    try {
+      const kept = sessionStorage.getItem('mog_master_pin');
+      if (kept && kept !== pin) {
+        sessionStorage.setItem('mog_master_pin', '');
+        sessionStorage.removeItem('mog_master_active');
+      }
+    } catch (e) { /* non-fatal */ }
 
     // Step 1: authenticate first (no overlay yet). We don't know the store
     // name until the ping comes back, and a wrong PIN shouldn't flash a
@@ -5503,42 +5570,12 @@ function parFlagCutoff_(today) {
     } catch (err) {
       btn.disabled = false;
       $('pin-input').classList.add('error');
-      const m = String(err.message || '');
-      if (err.lockout) {
-        // Round up so '90 seconds remaining' shows as '2 minutes' rather
-        // than '1' — overestimating retry time is friendlier than
-        // underestimating and having the user retry too early.
-        const mins = Math.max(1, Math.ceil((err.retryAfterMs || 0) / 60000));
-        errEl.textContent = t('pinLockedError').replace('{minutes}', mins);
-      }
-      else if (m === 'CONFIG_MISSING') errEl.textContent = t('pinConfigError');
-      else if (m === 'Invalid PIN') {
+      errEl.textContent = pinErrorText_(err);
+      if (err.message === 'Invalid PIN') {
         // Empty and ready for the next try; the line stays under the field.
-        errEl.textContent = t('pinError');
         $('pin-input').value = '';
         $('pin-input').focus();
       }
-      else if (isNetworkError_(err)) errEl.textContent = t('pinNetworkError');
-      // A BAD_JSON here means all three attempts got a page instead of the JSON
-      // body — Google's serving layer, not our code. The raw text used to land
-      // in this element verbatim, so a KM at Rosslyn BOH was shown ~200 chars of
-      // Google's error-page markup ("BAD_JSON: <!DOCTYPE html>…window['ppConfig']
-      // = {productName: '…'") under the PIN box with no idea what to do. Say
-      // what to do instead. The detail still goes to the console for us.
-      else if (m.indexOf('BAD_JSON') === 0) {
-        console.warn('PIN sign-in got a non-JSON response:', m);
-        errEl.textContent = t('pinServerHiccup');
-      }
-      // Backstop: never render an unrecognized server string raw. Anything that
-      // looks like markup or runs long is a transport/infra artifact, not a
-      // message written for a KM.
-      else if (m.indexOf('<') >= 0 || m.length > 120) {
-        console.warn('PIN sign-in unexpected error:', m);
-        errEl.textContent = t('pinServerHiccup');
-      }
-      // A short server message is English: in Spanish, say what to do first
-      // and keep the message for whoever helps (audit #55).
-      else errEl.textContent = state.lang === 'es' ? t('pinServerHiccup') + ' (' + m + ')' : m;
       // (The refresh button at the top is always visible: no reveal
       // needed here. See the PIN GATE markup comment.)
       return;
@@ -10044,10 +10081,7 @@ function parFlagCutoff_(today) {
     token: async function (failed) {
       if (direct.token && direct.token !== failed) return direct.token;
       try { direct.token = null; await directLogin_(); return direct.token; }
-      catch (e) {
-        if (!directSignedIn_()) state.managePage = null;   // the PIN screen asks: the page loads fresh after it, not with a second PIN card
-        return null;
-      }
+      catch (e) { return null; }
     },
     lang: function () { return state.lang; },
     open: function (page, query) { if (MANAGE_PAGES_[page]) leaveManage_(() => openManage_(page, query)); },
@@ -10063,7 +10097,7 @@ function parFlagCutoff_(today) {
   function renderSettings() {
     const view = $('view-settings');
     const initials = (state.location || 'L').split(' ').map(s => s[0]).join('').slice(0, 2).toUpperCase();
-    const versionStr = '0.48.1';
+    const versionStr = '0.48.2';
     const langLabel = state.lang === 'en' ? 'English' : 'Español';
 
     view.innerHTML =
@@ -10232,10 +10266,10 @@ function parFlagCutoff_(today) {
   // Never auto-reload: doing that mid-count would destroy in-progress work.
   // The pill is an explicit tap, and it stays hidden while counts are dirty.
   let appUpdateReady = false;
-  // Captured at boot: if the page loaded with no controller, the imminent
+  // False when the page loaded with no controller (a first visit): the imminent
   // clients.claim() fires controllerchange for the FIRST install, which is not
-  // an update. Only a controller swap on an already-controlled page is.
-  const hadControllerAtBoot = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
+  // an update. The next swap on that page is (audit #137).
+  let hadController = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
 
   function countsAreDirty_() {
     const ctx = state.countContext;
@@ -10248,7 +10282,7 @@ function parFlagCutoff_(today) {
   // no session to restore, so reloading there is completely invisible.
   function safeToAutoReload_() {
     if (countsAreDirty_()) return false;
-    if (state.recipientsDirty) return false;
+    if (state.recipientsDirty || manageGuard_()) return false;   // Manage edits can wait behind the PIN screen
     const pinVisible = $('screen-pin') && $('screen-pin').style.display !== 'none';
     if (pinVisible) return true;
     return state.currentView === 'today';
@@ -10292,8 +10326,8 @@ function parFlagCutoff_(today) {
     navigator.serviceWorker.addEventListener('message', function (e) {
       const d = e.data || {};
       // Busy too while a code from Store Reports' link is being traded
-      // (srSignIn_): the reload this worker gives a device on its first visit
-      // would land after the code is used up and before the session is kept.
+      // (srSignIn_): a reload then would land after the code is used up and
+      // before the session is kept.
       const busy = countsAreDirty_() || !!state.recipientsDirty || !!state.srSigningIn || !!manageGuard_();
       if (d.type === 'mog-busy-check') {
         // The SW reads silence as "not busy", so always answer when a port is
@@ -10308,7 +10342,7 @@ function parFlagCutoff_(today) {
   function wireAppUpdateWatch_() {
     if (!('serviceWorker' in navigator)) return;
     navigator.serviceWorker.addEventListener('controllerchange', function () {
-      if (!hadControllerAtBoot) return;   // first install, not an update
+      if (!hadController) { hadController = true; return; }   // first install, not an update
       appUpdateReady = true;
       showAppUpdatePill_();
     });
@@ -11104,7 +11138,9 @@ function parFlagCutoff_(today) {
   // sessionStorage before redirecting us here. On rejection (server
   // doesn't accept the master PIN), bounce back to the hub with a failure
   // flag so the hub can show a clear "wrong code" message instead of
-  // falling through to a confusing per-store PIN gate.
+  // falling through to a confusing per-store PIN gate. Any other failure (no
+  // signal, a lockout, a garbled answer) says nothing about the code: it
+  // stays kept for a reload, and the PIN screen says what happened (audit #135).
   let masterPin = '';
   try { masterPin = sessionStorage.getItem('mog_master_pin') || ''; }
   catch (e) { masterPin = ''; }
@@ -11129,7 +11165,19 @@ function parFlagCutoff_(today) {
   } else if (masterPin) {
     tryPin(masterPin)
       .then(() => proceedAfterAuth())
-      .catch(() => {
+      .catch(err => {
+        // The splash ends at 20 s, before the last try on a hanging network
+        // does: a PIN typed since then goes on (Sign in is off from the tap),
+        // and half a PIN, or the answer a typed one got, stays.
+        if ($('pin-submit').disabled) return;
+        if (err.message !== 'Invalid PIN') {
+          state.pin = '';   // nothing signs in behind the PIN screen
+          const typed = $('pin-input').value, said = $('pin-error').textContent;
+          showPinScreen();
+          $('pin-input').value = typed;
+          $('pin-error').textContent = said || pinErrorText_(err);
+          return;
+        }
         try {
           sessionStorage.removeItem('mog_master_pin');
           sessionStorage.removeItem('mog_master_active');

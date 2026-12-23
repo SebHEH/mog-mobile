@@ -35,55 +35,31 @@
 // or service-worker behavior that needs old caches evicted. Old
 // caches are deleted in the `activate` handler.
 
-const CACHE_VERSION = 'v96';
+const CACHE_VERSION = 'v97';
 const SHELL_CACHE   = 'mog-shell-' + CACHE_VERSION;
 const RUNTIME_CACHE = 'mog-runtime-' + CACHE_VERSION;
 
 // ===========================================================================
-// FORCE_CLIENT_RELOAD — one-shot migration hammer. ARMED.
+// FORCE_CLIENT_RELOAD — one-shot migration hammer. OFF since 2026-12-23.
 // ===========================================================================
-// SET THIS BACK TO false IMMEDIATELY AFTER THE MIGRATION DEPLOY.
+// For an app too old to look for a new version by itself (before v47): the
+// browser updates this file however old the page is, so from here the page can
+// be reloaded onto current code with no tap and no force-close.
 //
-// The problem it solves: the graceful auto-update in index.html only exists in
-// v47+. A KM whose app is still running v43/v44 has no version check at all,
-// and an iOS home-screen install RESUMES from memory instead of re-navigating,
-// so that session can run launch-time code until iOS evicts it -- potentially
-// weeks. They cannot be reached by page code, because the page code is the
-// thing that's stale.
+// Off because of audit #137: `activate` waits for client.navigate(), and that
+// navigation waits for this worker to finish activating (measured in Chrome).
+// On a browser's first visit the worker stayed "activating" until the first tap
+// on a Manage page, which then reloaded the app to Today.
 //
-// Why the service worker CAN reach them: sw.js is fetched and updated by the
-// browser on its own schedule, independent of how old the page's HTML/JS is.
-// So new worker code runs on a v43 client. From here, client.navigate() forces
-// that page to re-navigate, and because handleNavigation_ is network-first it
-// lands on current code. No tap, no force-close.
-//
-// Cost, stated plainly: any client that does not answer the busy-check below
-// gets reloaded whether or not someone is mid-count. The busy-check listener
-// ships in v48, i.e. alongside this code -- so on the FIRST migration nothing
-// out there can answer, and every open client is reloaded unconditionally.
-// That is the entire point, and it is the price of the migration.
-//
-// What that costs each population:
-//   - pre-v47: typed counts survive (drafts are written per keystroke and
-//     re-seeded into ctx.dirty since fb89ac5), but they land on the PIN screen,
-//     since pre-v47 never wrote the sessionStorage mirror that carries a
-//     session across a reload.
-//   - v47: reloaded too, but keeps its session -- nearly invisible.
-//   - v48+: can answer the busy-check, so future uses of the hammer skip
-//     anyone mid-task. This is what makes the mechanism safe to reuse.
-//
-// DEPLOY AT A QUIET HOUR. Not during an ordering window.
-const FORCE_CLIENT_RELOAD = true;
+// To use it again: first keep `activate` from waiting for navigate(). Then a
+// new FORCE_RELOAD_ID, the flag on, a deploy at a quiet hour (a page older than
+// v48 can't answer the busy check below and is reloaded even mid-count), and
+// the flag off again right after.
+const FORCE_CLIENT_RELOAD = false;
 
-// Identity of THIS migration. A client that has already been dragged forward
-// records this id and is never force-reloaded for it again — so leaving the
-// flag armed cannot double-reload anyone, and forgetting to disarm is
-// harmless. To run a genuinely new migration later, change this id (that is
-// the deliberate act; the boolean alone is no longer enough).
-//
-// This also makes leaving it armed the SAFER choice for a while: stragglers
-// still on old code convert whenever their browser finally fetches this
-// worker, while everyone already migrated is skipped.
+// Identity of the last migration. A client that went through it keeps this id
+// (MIGRATION_CACHE) and is never reloaded for it again; only a new migration
+// changes it.
 const FORCE_RELOAD_ID = '2026-08-05-v48-stale-install-migration';
 
 // Survives the activate cleanup below via the allow-list — if this cache were
