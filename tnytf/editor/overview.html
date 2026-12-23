@@ -63,7 +63,7 @@
     .ov-icon { width: 38px; height: 38px; flex: none; border-radius: 10px; display: flex; align-items: center; justify-content: center; }
     .ov-icon svg { width: 20px; height: 20px; }
     .ov-icon.warn { background: #fef6e0; color: #7a5a13; }
-    .ov-icon.bad { background: #fde4e4; color: #8a2020; }
+    .ov-icon.bad { background: var(--danger-bg); color: var(--danger-dark); }
     .ov-icon.ok { background: #e2f6ee; color: #1a6b48; }
     .ov-icon.plain { background: #f2f1ec; color: #4a4a4a; }
     .ov-two { display: flex; flex-wrap: wrap; gap: 22px; align-items: flex-start; }
@@ -81,19 +81,18 @@
     .ov-store span { display: inline-flex; align-items: center; gap: 6px; }
     .ov-store svg { width: 16px; height: 16px; flex: none; }
     .ov-store .ov-when { color: #6b6a65; margin-left: auto; }
-    .ov-store.err { background: #fde4e4; }
-    .ov-store.err b { color: #8a2020; }
+    .ov-store.err { background: var(--danger-bg); }
+    .ov-store.err b { color: var(--danger-dark); }
     #ov-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: min(560px, calc(100% - 32px)); z-index: 50;
                 background: #1f1e1b; color: #fff; border-radius: 12px; padding: 12px 16px; font-size: 14px; box-shadow: 0 10px 28px rgba(0,0,0,0.25); }
     #ov-toast[hidden] { display: none; }
-    #ov-toast.err { background: #8a2020; }
+    #ov-toast.err { background: var(--danger-dark); }
   </style>
 </head>
 <body class="lang-en">
-  <!-- Boot vars FIRST — EditorShell (included below) reads WEB_BOOT/MOG_WEB. -->
+  <!-- Boot vars FIRST — EditorShell (included below) reads them. -->
   <script>
-    var WEB_BOOT  = {"web": true, "store": "Tysons FOH", "abbr": "TNYTF", "base": "index.html", "theme": {"accent": "#D4A574", "bannerFont": "#1a1a1a", "ink": "#1a1a1a"}, "concept": "teasnyou"};
-    var MOG_WEB   = !!(WEB_BOOT && WEB_BOOT.web);
+    var WEB_BOOT  = {"store": "Tysons FOH", "abbr": "TNYTF", "base": "index.html", "theme": {"accent": "#D4A574", "bannerFont": "#1a1a1a", "ink": "#1a1a1a"}, "concept": "teasnyou"};
     var MOG_STORE = (WEB_BOOT && WEB_BOOT.store)   || '';
     var MOG_ABBR  = (WEB_BOOT && WEB_BOOT.abbr)    || '';
     var BASE_URL  = (WEB_BOOT && WEB_BOOT.base)    || '';
@@ -113,8 +112,7 @@
   /* Web-editor shared tokens — defined ONCE here (EditorShell loads on every
      editor page) so no tool can drift or omit one. The accent shades are also
      set live per-concept by mgeApplyWebAccent_; these are the fallbacks. Names
-     are web-only (no collision with Styles.html's --line/--card/--ink/etc.),
-     and unused by the Sheet dialog. */
+     don't collide with Styles.html's --line/--card/--ink/etc. */
   :root {
     --web-accent: #2d8c6b; --web-accent-text: #fff; --web-accent-dark: #216b51;
     --web-accent-soft: #e9f4ef; --web-accent-line: #cfe6dc;
@@ -123,7 +121,10 @@
     --r: 10px; --r-sm: 7px;       /* tool / form scale (dense pages) */
     --r-lg: 12px; --r-lg-sm: 9px; /* large scale — dashboard tiles, wizard cards */
     --muted: #6b6f6b; --faint: #9aa3ad;
-    --danger: #c0392b;            /* one danger red across the web editor (matches Styles.html) */
+    --danger: #c0392b;            /* a destructive button's fill, the PIN card's error */
+    --danger-ink: #a3261a;        /* red text and outlines on white */
+    --danger-dark: #8a2020;       /* an error toast's fill, text on --danger-bg */
+    --danger-bg: #fde4e4;
   }
 
   .mge-overlay { position: fixed; inset: 0; z-index: 9999; background: #f3f3ee; display: flex; align-items: center; justify-content: center; padding: 24px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; }
@@ -272,26 +273,21 @@
   .mge-tour-pop.arrow-up::before, .mge-tour-pop.arrow-down::before { content: ''; position: absolute; left: var(--arrow-left, 50%); width: 0; height: 0; border-left: 9px solid transparent; border-right: 9px solid transparent; margin-left: -9px; }
   .mge-tour-pop.arrow-up::before { top: -9px; border-bottom: 9px solid var(--card, #fff); }
   .mge-tour-pop.arrow-down::before { bottom: -9px; border-top: 9px solid var(--card, #fff); }
-  /* Replay-walkthrough button (lives at the bottom of each tool's help popup) —
-     web only, so the Sheet dialog's help is unchanged. Shared so every tool's
-     mini-tour reuses it without a per-tool copy. */
+  /* Replay-walkthrough button (lives at the bottom of each tool's help popup).
+     Shared so every tool's mini-tour reuses it without a per-tool copy. */
   .tour-replay-wrap { display: none; margin-top: 14px; }
   body.mge-web .tour-replay-wrap { display: block; }
 
   /* Persistent page title + one-line subtitle above each tool's content (web only).
      Centralized here so every tool reads the same; self-centers to the tool's column
-     via --shell-width. The Sheet dialog never shows it (.web-titlebar hidden by default). */
+     via --shell-width. */
   .web-titlebar { display: none; }
   body.mge-web .web-titlebar { display: block; max-width: var(--shell-width, 1000px); margin: 0 auto; padding: 16px 24px 2px; }
   body.mge-web .web-title { font-size: 22px; font-weight: 800; color: #1d1f1d; margin: 0; }
   body.mge-web .web-subtitle { font-size: 13.5px; color: var(--muted, #6b7280); margin: 4px 0 0; line-height: 1.45; max-width: 72ch; }
 
   /* ── Shared confirm / unsaved-changes dialog (A3) ──────────────────────────
-     One dialog for the whole editor, replacing the per-tool copies (ManageItems
-     .ig-*, ReorderPickPath .rpp-guard-*) and the sandbox-unreliable
-     window.confirm (StorageAreas, HealthCheck). Namespaced + self-contained so
-     it renders identically in the Sheet dialog (no Styles.html reliance) and the
-     web app. Sits below the gate overlay (z-9999) so a re-PIN can't be masked. */
+     One dialog for the whole editor. Sits below the gate overlay (z-9999) so a re-PIN can't be masked. */
   .mge-dlg-overlay { display: none; position: fixed; inset: 0; z-index: 9000; background: rgba(20,22,28,0.45); align-items: center; justify-content: center; padding: 20px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; }
   .mge-dlg-overlay.open { display: flex; }
   .mge-dlg-card { background: #fff; border-radius: 12px; max-width: 400px; width: 100%; padding: 22px 24px; box-shadow: 0 12px 40px rgba(0,0,0,0.28); }
@@ -343,8 +339,7 @@
 
 
     <!-- Shared web-app header band: brand logo -> location -> Master Ordering
-         Guide. Hidden until a tool calls mgeMountWebChrome_(); never shown in
-         the Sheet dialog or on the home (which keeps its own header). -->
+         Guide. Hidden until a page calls mgeMountWebChrome_(). -->
     <div id="mge-web-hd" class="mge-web-hd" hidden>
       <div class="mge-web-hd-in">
         <div class="mge-web-brand">
@@ -1157,30 +1152,11 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
     if (eb) eb.className = 'mge-lang' + (es ? ' on' : '');
   }
 
-  /* Session token cache. localStorage works for same-page reloads, but the
-     HtmlService sandbox does NOT reliably keep it across a ?page= navigation —
-     so it is only a cache, not the cross-page carrier. The reliable cross-page
-     handoff is the URL (?t=…), appended to internal links by mgeDecorateLinks_
-     and read back by mgeTokenFromUrl_. A stale token just fails editorPing and
-     reprompts. */
+  /* The session token goes from page to page here, never in an address (audit
+     #72). A stale one just fails editorPing and reprompts. */
   function mgeStoredToken_() { try { return localStorage.getItem('mog_edit_token') || ''; } catch (e) { return ''; } }
   function mgeStoreToken_(t) { try { localStorage.setItem('mog_edit_token', t); } catch (e) {} }
   function mgeClearToken_() { try { localStorage.removeItem('mog_edit_token'); } catch (e) {} }
-
-  // Carry the validated session token onto internal editor links (?page=…) so the
-  // NEXT page authenticates from the URL — the sandbox doesn't reliably keep
-  // localStorage across a ?page= navigation, so this is the reliable handoff.
-  // Idempotent (skips links that already carry &t=); no-op until MOG_TOKEN is set.
-  function mgeDecorateLinks_() {
-    if (!MOG_TOKEN) return;
-    var as = document.querySelectorAll('a[href]');
-    for (var i = 0; i < as.length; i++) {
-      var h = as[i].getAttribute('href') || '';
-      if (h.indexOf('page=') === -1) continue;     // editor page links only
-      if (/[?&]t=/.test(h)) continue;              // already carries a token
-      as[i].setAttribute('href', h + (h.indexOf('?') === -1 ? '?' : '&') + 't=' + encodeURIComponent(MOG_TOKEN));
-    }
-  }
 
   // Mix a #rrggbb (or #rgb) toward black/white, keeping `keep` (0..1) of the
   // source color. Pure JS so the derived shades need no color-mix support and
@@ -1307,60 +1283,20 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
 
   // Runs the page's init callback (kept on MGE_CB so a later reauth can re-run
   // it — reloading the tool cleanly instead of leaving a blank/stale page).
-  function mgeRunCb_() { if (typeof MGE_CB === 'function') MGE_CB(); mgeDecorateLinks_(); }
+  function mgeRunCb_() { if (typeof MGE_CB === 'function') MGE_CB(); }
 
-  // Each page's init calls this. The gate is the ONLY door: device → block;
-  // then two token paths with different trust levels (2026-07-29 slowness fix):
-  //
-  //   URL token (?t=…, appended by mgeDecorateLinks_ on the PREVIOUS page) —
-  //   adopted OPTIMISTICALLY: the tool init runs immediately and editorPing
-  //   validates in the background. Safe because the token was validated (and
-  //   its sliding TTL refreshed) seconds ago by the page that wrote the link,
-  //   the page's baked template data is served pre-PIN anyway, and every real
-  //   RPC still hard-validates server-side (webedit_call). If the background
-  //   ping DOES fail (redeploy flushed CacheService mid-session, or >1h idle
-  //   between clicks), mgeReshowGate_ reprompts — the same recovery that
-  //   already handles mid-session expiry. This removes a full serial /exec
-  //   round-trip (~1.5–2s) from every internal page navigation.
-  //
-  //   Stored token (localStorage — bookmark/reload landings, can be days old)
-  //   — VALIDATED FIRST via editorPing before the page runs, never used
-  //   optimistically; anything else → PIN. Same guarantee as before: you
-  //   can't land cold on a tool with an unverified session.
+  // Each page's init calls this. The gate is the ONLY door: device → block; a
+  // stored token is validated (editorPing) before the page runs; anything else
+  // → PIN.
   function mgeStartGate_(cb) {
     MGE_CB = cb || null;
     mgeApplyConcept_(); mgeApplyLang_();
     if (mgeIsPhone_()) { mgeShow_('device'); return; }
     mgeShow_('checking');
     var toPin = function () { mgeClearToken_(); MOG_TOKEN = null; mgeShow_('pin'); };
-    var tryStored = function () {
-      var stored = mgeStoredToken_();
-      if (stored) mgeTryToken_(stored, toPin);
-      else toPin();
-    };
-    // URL token first (fresher than localStorage when both exist — it was
-    // minted by the page the user just left); fall back to validate-first on
-    // the stored token, then the PIN.
-    mgeTokenFromUrl_(function (urlTok) {
-      if (urlTok) mgeAdoptUrlToken_(urlTok);
-      else tryStored();
-    });
-  }
-
-  // Optimistic adoption of a URL-carried token: reveal + init NOW, validate in
-  // the background. On a failed ping the gate reshows (clears the dead token,
-  // PIN prompt); re-auth re-runs init via mgeRunCb_, reloading the tool clean —
-  // the established mid-session-expiry recovery path.
-  function mgeAdoptUrlToken_(tok) {
-    MOG_TOKEN = tok;
-    mgeStoreToken_(tok);          // best-effort cache for same-page reloads
-    mgeHide_(); mgeRunCb_();      // no round-trip in the critical path
-    google.script.run
-      .withSuccessHandler(function (res) {
-        if (!(res && res.ok)) mgeReshowGate_();
-      })
-      .withFailureHandler(function () { mgeReshowGate_(); })
-      .editorPing(tok);           // background: also refreshes the sliding TTL
+    var stored = mgeStoredToken_();
+    if (stored) mgeTryToken_(stored, toPin);
+    else toPin();
   }
 
   // Validate a candidate token server-side (editorPing). On success: adopt it,
@@ -1376,42 +1312,17 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
       .editorPing(tok);
   }
 
-  // Read a token handed off in the top-frame URL (?t=…). google.script.url
-  // .getLocation is the only way a sandboxed page can see the real query string.
-  function mgeTokenFromUrl_(cb) {
-    try {
-      google.script.url.getLocation(function (loc) {
-        var t = (loc && loc.parameter && loc.parameter.t) ? String(loc.parameter.t) : '';
-        cb(t);
-      });
-    } catch (e) { cb(''); }
-  }
   // Reprompt after a mid-session token expiry. Clear the dead token first.
   function mgeReshowGate_() {
     mgeClearToken_(); MOG_TOKEN = null;
+    if (window.MOG_EMBED) mgeSetLeaveGuard_(null);   // the app's PIN screen loads this page fresh
     mgeApplyConcept_(); mgeApplyLang_();
     if (mgeIsPhone_()) { mgeShow_('device'); return; }
     mgeShow_('pin');
   }
 
-  // ── Shared web-editor RPC shim (used by every tool modal) ──────────────────
-  // One source of truth for the three bits each modal used to copy-paste.
-  //
-  // mgeRpc_(): a generic proxy that prepends the session token and routes ANY
-  // method call through the token-guarded webedit_call dispatcher (Editor.gs),
-  // in the web app AND in the Sheet dialog. The server functions behind it are
-  // private, so nothing else reaches them (D18). The token: the PIN session on
-  // the web; in the Sheet, the one the menu minted when it opened the dialog
-  // (WEB_BOOT.token). There is deliberately NO client-side function allowlist —
-  // the server's webeditDispatch_ switch is the single source of truth for
-  // what's callable, so nothing has to be hand-maintained per modal (the
-  // missing-fn drift that once broke getVendorTableData can't happen). Call
-  // sites keep using MIRPC().someFn(args); each modal just aliases MIRPC to
-  // this via a one-line delegate.
-  function mgeToken_() {
-    if (window.MOG_WEB) return window.MOG_TOKEN;
-    return (window.WEB_BOOT && window.WEB_BOOT.token) || '';
-  }
+  // Every page's server calls: MIRPC().someFn(args) goes through webedit_call
+  // with the session token (host.js answers it).
   function mgeRpc_() {
     var ok = null, fail = null;
     var proxy = new Proxy({}, {
@@ -1422,57 +1333,34 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
           var args = [].slice.call(arguments);
           google.script.run
             .withSuccessHandler(function (env) {
-              // webedit_call wraps every answer: { __mogEnvelope, result, pushCatalog }.
+              // webedit_call wraps every answer: { __mogEnvelope, result }.
               var r = env;
               if (env && env.__mogEnvelope === 1) {
                 r = env.result;
-                if (env.pushCatalog) mgeQueueCatalogPush_();
               }
               if (ok) ok(r);
             })
             .withFailureHandler(function (e) { mgeWebFail_(e, fail); })
-            .webedit_call(mgeToken_(), prop, args, { envelope: 1 });
+            .webedit_call(MOG_TOKEN, prop, args, { envelope: 1 });
         };
       }
     });
     return proxy;
   }
-  // Supabase catalog sync (Sync.gs): after a save that changed something, push
-  // the catalog as a SEPARATE background request, so the save itself never
-  // waits on it. One push in flight at a time; saves made during a push queue
-  // exactly one more. Failures are silent here: the server queues its own retry.
-  var mgeCatalogPushBusy_ = false, mgeCatalogPushAgain_ = false;
-  function mgeQueueCatalogPush_() {
-    if (mgeCatalogPushBusy_) { mgeCatalogPushAgain_ = true; return; }
-    mgeCatalogPushBusy_ = true;
-    var done = function () {
-      mgeCatalogPushBusy_ = false;
-      if (mgeCatalogPushAgain_) { mgeCatalogPushAgain_ = false; mgeQueueCatalogPush_(); }
-    };
-    google.script.run.withSuccessHandler(done).withFailureHandler(done)
-      .webedit_call(mgeToken_(), 'pushCatalogNow', []);
-  }
-  // Failure handler: a SESSION_EXPIRED (flushed/expired token) reprompts for
-  // the PIN on the web; a Sheet dialog has no PIN gate, so it says to reopen
-  // the dialog. Anything else falls through to the call site's own handler.
+  // Failure handler: a SESSION_EXPIRED reprompts for the PIN. Anything else
+  // falls through to the call site's own handler.
   function mgeWebFail_(err, fn) {
     var msg = (err && err.message) ? err.message : '';
     if (msg.indexOf('SESSION_EXPIRED') !== -1) {
-      if (window.MOG_WEB) { mgeReshowGate_(); return; }
-      var es = window.MOG_LANG === 'es' || (document.body && /\blang-es\b/.test(document.body.className));
-      window.alert(es ? 'Esta ventana expiró. Ciérrala y ábrela otra vez desde el menú.'
-                      : 'This window expired. Close it and open it again from the menu.');
-      return;
+      mgeReshowGate_(); return;
     }
     if (fn) fn(err);
   }
-  // Base "Close": no host dialog in the web app, so return to the editor home;
-  // in the Sheet, close the modal dialog.
+  // Base "Close": return to the editor home.
   function mgeEditorClose_() {
     // Inside the app: back to the Manage home beside the sidebar (host.js).
     if (window.MOG_EMBED && typeof window.MOG_EMBED_OPEN === 'function') { window.MOG_EMBED_OPEN('overview'); return; }
-    if (window.MOG_WEB) { window.open((window.BASE_URL || '') + '?page=editor', '_top'); }
-    else { google.script.host.close(); }
+    window.open((window.BASE_URL || '') + '?page=editor', '_top');
   }
 
   // ── Shared confirm / unsaved-changes dialog (A3) ───────────────────────────
@@ -1599,6 +1487,9 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
   var MGE_LEAVE_GUARD = null;
   var MGE_CRUMB_WIRED = false;
   function mgeSetLeaveGuard_(fn) { MGE_LEAVE_GUARD = (typeof fn === 'function') ? fn : null; }
+  // The browser's own reload, Back or a closed tab can't run the guard: it asks
+  // in its own words while edits are unsaved (audit #73).
+  window.addEventListener('beforeunload', function (e) { if (MGE_LEAVE_GUARD) e.preventDefault(); });
   // One delegated click listener on the crumb bar (survives its innerHTML
   // re-renders). Intercepts ancestor-link clicks and routes them through the
   // registered guard; separators, the current segment, and the ? button aren't
@@ -1640,7 +1531,6 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
     // a language re-render) re-attaches the same button with its onclick intact.
     if (MGE_HELPBTN) { MGE_HELPBTN.className = 'help-btn mge-crumb-help'; bar.appendChild(MGE_HELPBTN); }
     bar.removeAttribute('hidden');
-    mgeDecorateLinks_();   // carry the session token onto the freshly-built crumb links
   }
 
   // Inside the app the page title is the header: the page's own titlebar if
@@ -1960,10 +1850,6 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
                                             'El PIN está bloqueado ' + r.minutes + (r.minutes === 1 ? ' minuto más' : ' minutos más')),
                    sub: ovT('After 5 wrong tries. Clear it so the right PIN works now.', 'Tras 5 intentos fallidos. Desbloquéalo para que el PIN correcto funcione ya.'),
                    btn: ovT('Clear lockout', 'Desbloquear') };
-        case 'phones':
-          return { icon: 'alert', title: ovT('Phones still save through the Sheet', 'Los teléfonos todavía guardan a través de la hoja'),
-                   sub: ovT('Slower than saving straight to Supabase. A maintainer turns it on with supabase/phones_direct.sql.',
-                            'Más lento que guardar directo en Supabase. Un encargado lo activa con supabase/phones_direct.sql.') };
         case 'vendors_days':
           return one
             ? { icon: 'alert', title: ovT(r.names[0] + ' has no delivery days', r.names[0] + ' no tiene días de entrega'),
@@ -2001,7 +1887,7 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
         (w.sub ? '<div class="ov-row-sub">' + ovEsc(w.sub) + '</div>' : '') + '</div>' + (act ? '<div class="ov-btns">' + act + '</div>' : '') + '</div>';
     }
     // The store checks that are OK, always on show under the rows: last
-    // night's close, the PIN lockout, phones on Supabase.
+    // night's close, the PIN lockout.
     function ovStoreLine(health) {
       if (OV.healthErr) {
         return '<div class="ov-store err"><b>' + ovEsc(ovT('Store checks', 'Chequeos de la tienda')) + '</b><span>' +
@@ -2009,8 +1895,7 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
       }
       if (!OV.health || !health.storeOk.length) return '';
       var words = { nightly: ovT('Last night’s close ran', 'El cierre de anoche se hizo'),
-                    lockout: ovT('No PIN lockout', 'PIN sin bloqueo'),
-                    phones: ovT('Phones save straight to Supabase', 'Los teléfonos guardan directo en Supabase') };
+                    lockout: ovT('No PIN lockout', 'PIN sin bloqueo') };
       var at = String(OV.health.generatedAt || '').split(' ').slice(-2).join(' ');
       return '<div class="ov-store"><b>' + ovEsc(ovT('Store checks', 'Chequeos de la tienda')) + '</b>' +
         health.storeOk.map(function (id) {
@@ -2019,8 +1904,8 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
         }).join('') + (at ? '<span class="ov-when">' + ovEsc(ovT('Checked ', 'Revisado ') + at) + '</span>' : '') + '</div>';
     }
 
-    // Needs attention: the store's problems first (the close, the PIN, the
-    // phones), phones' one-day edits (Apply / Dismiss here, U8), each Health
+    // Needs attention: the store's problems first (the close, the PIN),
+    // phones' one-day edits (Apply / Dismiss here, U8), each Health
     // check warning on its own row (its link or its fix), then Par Review.
     function ovAttention(setupShowing) {
       var rows = '', count = 0;

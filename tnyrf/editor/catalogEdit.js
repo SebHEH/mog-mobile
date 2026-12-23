@@ -331,7 +331,7 @@
   // The app's own checks for a store whose catalog lives here: what can still
   // go wrong in the tables (the database already rules out orphan pick rows,
   // repeated item ids and areas that don't exist), and the store's status
-  // from mog_editor_status: phones on Supabase, last night's close, the PIN
+  // from mog_editor_status: last night's close, the PIN
   // lockout. Same report shape as Health.gs getStoreHealthReport_.
 
   // Backup vendors missing from their lists: (item, vendor) pairs where the
@@ -375,10 +375,6 @@
     const st = status || {};
 
     // ── The store ──
-    add('phones', 'Phones on Supabase', st.phoneDirect ? 'pass' : 'warn',
-      st.phoneDirect ? 'Phones read and save straight to Supabase.'
-                     : 'Phones still go through the Sheet\'s /exec web app, which is slower.',
-      st.phoneDirect ? '' : 'In the Supabase SQL Editor run supabase/phones_direct.sql for this store.');
     const today = String(st.localNow || '').slice(0, 10), hhmm = String(st.localNow || '').slice(11, 16);
     const cycle = { cycleDate: st.cycleDate || '' };
     if (!st.cycleDate) {
@@ -482,7 +478,7 @@
   // so the rows it already covers (vendors' days, items' areas and pars) stay
   // on it. The store checks that are OK come back in storeOk, for the line
   // under the rows that always shows them.
-  const STORE_CHECKS = ['nightly', 'lockout', 'phones'];
+  const STORE_CHECKS = ['nightly', 'lockout'];
   const SETUP_COVERS = ['vendors_days', 'items_area', 'items_par'];
   function healthRows(report, setupOpen) {
     const rows = [], storeOk = [];
@@ -500,12 +496,6 @@
                   count: Number(c.count) || names.length, names: names, copies: Array.isArray(c.copies) ? c.copies.slice() : [],
                   minutes: Number(c.minutes) || 0, cycleDate: c.cycleDate || '', link: link, fix: c.fixId || '' });
     }
-    // The store's own checks in one order (the close, the PIN, the phones),
-    // the catalog's after them in the report's.
-    const rank = id => { const i = STORE_CHECKS.indexOf(id); return i < 0 ? STORE_CHECKS.length : i; };
-    const order = new Map(rows.map((r, i) => [r, i]));
-    rows.sort((a, b) => (rank(a.id) - rank(b.id)) || (order.get(a) - order.get(b)));
-    storeOk.sort((a, b) => rank(a) - rank(b));
     return { rows: rows, storeOk: storeOk };
   }
 
@@ -1786,6 +1776,10 @@
     for (const op of again || []) {
       if (op.shift || op.rename) { out.push(op); continue; }
       const was = rowIn(oldT, op.t, op.key), now = rowIn(freshT, op.t, op.key);
+      // An item by this name was added meanwhile (this save's own first try, its
+      // answer lost and the draft changed since, or someone else's): not twice (audit #69).
+      if (!was && !now && op.t === 'items' && freshT.items.some(x => s_(x.name).toLowerCase() === s_(op.after.name).toLowerCase() &&
+          !rowIn(oldT, 'items', x.id))) return null;
       if (!was && !now) { out.push(op); continue; }        // this save's own new row
       if (!was || !now) return null;                     // a row they added or removed
       const theirs = changed(op.t, was, now);

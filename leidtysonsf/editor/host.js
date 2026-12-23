@@ -14,9 +14,7 @@
 //                           is sent with mog_editor_apply, then kept locally
 // It loads before the page's own scripts (build.py puts it first in <head>),
 // needs window.MOG_SUPABASE = { url, key, slug }, window.MOG_EDITOR_PAGE
-// (which page this is) and window.CatalogEdit. On sign-in it fills the data
-// the Apps Script page would have had baked in (VENDOR_TABLE, AREA_LIST,
-// PICK_DATA), which each page reads in its start-up function.
+// (which page this is) and window.CatalogEdit.
 //
 // Links: every page links the others as BASE_URL + '?page=<name>', and
 // build.py sets BASE_URL to index.html (Editor Home), so Editor Home sends
@@ -76,7 +74,8 @@
   // goes to the app, which opens it beside the sidebar.
   if (!SHELL && window.parent === window && typeof window.matchMedia === 'function' &&
       window.matchMedia('(pointer: fine) and (min-width: 900px)').matches) {
-    location.replace('../#' + ROUTE);
+    const filter = linkQuery(new URLSearchParams(location.search));
+    location.replace('../#' + ROUTE + (filter ? '?' + filter : ''));
     return;
   }
   if (SHELL) {
@@ -88,8 +87,7 @@
     const params = new URLSearchParams(location.search);
     const want = params.get('page');
     if (want && want !== 'editor' && PAGES[want]) {
-      params.delete('page');
-      const rest = params.toString();
+      const rest = linkQuery(params);
       location.replace(PAGES[want] + (rest ? '?' + rest : ''));
     }
   }
@@ -115,7 +113,19 @@
   // (__MOG_EDITOR_HOST__.timings in the console).
   const timings = [];
 
+  // Inside the app, a session that ran out mid-page is the app's to renew (the
+  // PIN it holds): the same request goes once more. The tables on screen stay,
+  // so a save, an Undo or an Apply still meets what someone else changed
+  // meanwhile (audit #68, #105).
   async function rpc(fn, params) {
+    const r = await post(fn, params);
+    if (r.error !== 'SESSION_EXPIRED' || !SHELL || !H.token) return r;   // no H.token yet: editorPing
+    const fresh = await SHELL.token(params.p_token);
+    if (!fresh || fresh === params.p_token) return r;
+    H.token = fresh;
+    return post(fn, Object.assign({}, params, { p_token: fresh }));
+  }
+  async function post(fn, params) {
     const controller = new AbortController();
     const t = setTimeout(() => controller.abort(), TIMEOUT_MS);
     const t0 = Date.now();
@@ -132,16 +142,32 @@
       let json = null;
       try { json = JSON.parse(text); } catch (e) { json = null; }
       if (resp.status !== 200 || !json || typeof json.ok !== 'boolean') {
-        throw new Error('Supabase HTTP ' + resp.status + ' ' + String(text).substring(0, 120));
+        console.error(fn + ': HTTP ' + resp.status + ' ' + String(text).substring(0, 300));
+        throw new Error(tr('The server had a problem (HTTP ' + resp.status + '). Try again in a minute.',
+                           'El servidor tuvo un problema (HTTP ' + resp.status + '). Inténtalo de nuevo en un minuto.'));
       }
       return json;
     } catch (e) {
-      if (e && e.name === 'AbortError') throw new Error(tr('The server did not answer. Check the connection and try again.',
-                                                          'El servidor no respondió. Revisa la conexión e inténtalo de nuevo.'));
-      throw e;
+      // Our 15 seconds, or the browser's own error with no connection (a TypeError).
+      if (!e || (e.name !== 'AbortError' && e.name !== 'TypeError')) throw e;
+      console.error(fn, e);
+      throw new Error(tr('The server did not answer. Check the connection and try again.',
+                         'El servidor no respondió. Revisa la conexión e inténtalo de nuevo.'));
     } finally {
       clearTimeout(t);
     }
+  }
+
+  // The server refused a call: its own words go to the console, the person gets
+  // these (audit #70). SESSION_EXPIRED goes on as it is: the pages look for it.
+  function refused(r) {
+    if (r.error === 'SESSION_EXPIRED') return new Error('SESSION_EXPIRED');
+    console.error('Supabase refused: ' + r.error);
+    const gone = /Vendor "(.+)" is not listed/.exec(r.error);
+    if (gone) return new Error(tr('The vendor "' + gone[1] + '" isn’t at this store any more. Choose another one, or reload the page.',
+                                  'El proveedor "' + gone[1] + '" ya no está en esta tienda. Elige otro, o recarga la página.'));
+    return new Error(tr('That didn’t go through. Check what you typed, or reload the page and try again.',
+                        'No se pudo completar. Revisa lo que escribiste, o recarga la página e inténtalo de nuevo.'));
   }
 
   // A sign-in answer (login or get) becomes what the page works on. A token
@@ -154,22 +180,16 @@
     H.reviews = data.reviews || [];   // schema v7: phones' "just today" edits waiting for review
     H.version = data.catalogVersion;
     H.store = data.store;
-    window.VENDOR_LIST = CE.vendorList(H.tables);
     if (data.store.abbr) window.MOG_ABBR = data.store.abbr;
     fillPage();
-    // Manage Items keeps its own item cache between opens; the tables here
-    // are always fresh, so mark that cache stale (its own invalidation key).
-    try { localStorage.setItem('mog_lastMutationTs', String(Date.now())); } catch (e) { /* no cache, no problem */ }
     mountChanges();
     return true;
   }
 
-  // What the Apps Script page would have had baked in, from the tables.
   // Editor Home's Health Check tile opens the Overview, where the Health
   // check is now; a tool not in the app shows as coming soon.
   function fillPage() {
-    if (PAGE === 'vendors') window.VENDOR_TABLE = CE.call(H.tables, 'getVendorTableData', []).result;
-    else if (PAGE === 'home' && Array.isArray(window.HOME_SECTIONS)) {
+    if (PAGE === 'home' && Array.isArray(window.HOME_SECTIONS)) {
       for (const sec of window.HOME_SECTIONS) {
         for (const c of sec.cards || []) {
           if (c.page === 'healthcheck') Object.assign(c, { page: 'overview', en: 'Overview', es: 'Resumen' });
@@ -182,15 +202,6 @@
   async function refresh() {
     const r = await rpc('mog_editor_get', { p_token: H.token });
     if (!r.ok || !adopt(r.data)) throw new Error('SESSION_EXPIRED');
-  }
-
-  function notDirect() {
-    setTimeout(function () {
-      if (typeof window.mgeErr_ === 'function') {
-        window.mgeErr_("This store's catalog is still edited in the Sheet's web editor.",
-                       'El catálogo de esta tienda todavía se edita en el editor de la hoja.');
-      }
-    }, 0);
   }
 
   // A tool call. Reads answer from the tables; a write is sent, and kept
@@ -208,14 +219,21 @@
       throw e;
     }
   }
+  // Every row a save writes is in the tables already: an earlier try reached
+  // Supabase and only its answer was lost (audit #69).
+  function landed(ops) {
+    try { CE.applyOps(H.tables, CE.inverseOps(ops)); return true; } catch (e) { return false; }
+  }
   async function saveOrReplay(fn, args) {
     let first = null, held = null;
     for (let pass = 0; pass < 2; pass++) {
-      const out = CE.call(H.tables, fn, args);
-      if (!out.ops || !out.ops.length) return out.result;
+      if (pass === 1 && landed(first.ops)) return first.result;
+      let out = null;
+      try { out = CE.call(H.tables, fn, args); } catch (e) { if (pass === 0) throw e; console.error(e); }   // what it was about is gone
+      if (out && (!out.ops || !out.ops.length)) return out.result;
       if (pass === 0) first = out;
       else {
-        const ops = CE.mergeReplay(held, H.tables, first.ops, out.ops);
+        const ops = out && CE.mergeReplay(held, H.tables, first.ops, out.ops);
         if (!ops) {
           throw new Error(tr('Someone else changed this just now, so your change wasn\'t saved. Reload the page and make it again.',
                              'Alguien más acaba de cambiar esto, así que tu cambio no se guardó. Recarga la página y hazlo de nuevo.'));
@@ -231,7 +249,6 @@
         H.version = r.data.catalogVersion;
         H.changes.unshift({ id: r.data.changeId, at: new Date().toISOString(), by: by, label: out.label, undoes: null, undoneBy: null });
         renderChanges();
-        try { localStorage.setItem('mog_lastMutationTs', String(Date.now())); } catch (e) { /* see adopt */ }
         return out.result;
       }
       if (r.error === 'SESSION_EXPIRED' || r.error === 'EDITOR_NOT_DIRECT') throw new Error('SESSION_EXPIRED');
@@ -240,7 +257,7 @@
         throw new Error(tr('Someone else changed this just now. Reload the page and try again.',
                            'Alguien más acaba de cambiar esto. Recarga la página e inténtalo de nuevo.'));
       }
-      throw new Error(r.error || 'Save failed');
+      throw refused(r);
     }
   }
 
@@ -251,7 +268,7 @@
 
   async function history(dateFrom, dateTo) {
     const r = await rpc('mog_history', { p_token: H.token, p_from: dateFrom || null, p_to: dateTo || null });
-    if (!r.ok) throw new Error(r.error === 'SESSION_EXPIRED' ? 'SESSION_EXPIRED' : String(r.error));
+    if (!r.ok) throw refused(r);
     return { rows: historyRowsFromLog_(r.data.rows), vendors: r.data.vendors || [], today: r.data.today };
   }
 
@@ -300,12 +317,12 @@
         if (/HTTP 404/.test(String(e && e.message))) return { installed: false };
         throw e;
       }
-      if (!r.ok) throw new Error(r.error === 'SESSION_EXPIRED' ? 'SESSION_EXPIRED' : String(r.error));
+      if (!r.ok) throw refused(r);
       return Object.assign({ installed: true }, r.data);
     },
     getStoreHealthReport: async function () {
       const r = await rpc('mog_editor_status', { p_token: H.token });
-      if (!r.ok) throw new Error(r.error === 'SESSION_EXPIRED' ? 'SESSION_EXPIRED' : String(r.error));
+      if (!r.ok) throw refused(r);
       return CE.call(H.tables, 'getStoreHealthReport', [r.data, (H.store && H.store.location) || window.MOG_STORE]).result;
     },
     runHealthFix: async function (args) {
@@ -316,7 +333,7 @@
       }
       if (args[0] === 'clear_lockout') {
         const r = await rpc('mog_editor_clear_lockout', { p_token: H.token });
-        if (!r.ok) throw new Error(String(r.error));
+        if (!r.ok) throw refused(r);
         return { ok: true, message: 'The PIN lockout is cleared.' };
       }
       return { ok: false, message: 'That fix is not part of the app\'s Health Check.' };
@@ -327,7 +344,6 @@
     editorAuth: async function (pin) {
       const r = await rpc('mog_editor_login', { p_slug: cfg.slug, p_pin: String(pin == null ? '' : pin) });
       if (r.ok && adopt(r.data)) { H.token = r.data.token; return { ok: true, token: r.data.token }; }
-      if (r.error === 'EDITOR_NOT_DIRECT') notDirect();
       return { ok: false, lockout: !!r.lockout, retryAfterMs: r.retryAfterMs };
     },
     editorPing: async function (token) {
@@ -349,27 +365,13 @@
       return { ok: false };
     },
     webedit_call: async function (token, fn, args) {
-      if (fn === 'pushCatalogNow') return { __mogEnvelope: 1, result: null };   // Supabase rebuilds it on every save
       if (SHELL && H.token) token = H.token;   // the session the app renewed, not the page's first one
       if (!H.tables || token !== H.token) {
         if (!token || !(await SERVER.editorPing(token)).ok) throw new Error('SESSION_EXPIRED');
       }
       const own = Object.prototype.hasOwnProperty.call(HOST_CALLS, fn) ? HOST_CALLS[fn] : null;
-      const run = () => (own ? own(args || []) : callTool(fn, args || []));
-      let result;
-      const held = { tables: H.tables, version: H.version };
-      try {
-        result = await run();
-      } catch (e) {
-        // Ran out mid-session inside the app: renew through the app, once.
-        if (!SHELL || !e || e.message !== 'SESSION_EXPIRED' || !(await SERVER.editorPing(H.token)).ok) throw e;
-        // Renewing loaded fresh tables, but the page's draft came from the ones
-        // before: a save goes again from those, so what someone else changed
-        // meanwhile meets the CONFLICT and the merge (audit #105).
-        if (!own) { H.tables = held.tables; H.version = held.version; }
-        result = await run();
-      }
-      return { __mogEnvelope: 1, result: result, pushCatalog: false };
+      const result = await (own ? own(args || []) : callTool(fn, args || []));
+      return { __mogEnvelope: 1, result: result };
     }
   };
 
@@ -400,26 +402,7 @@
     return proxy;
   }
 
-  window.google = {
-    script: {
-      get run() { return runner(); },
-      url: {
-        // A token in the URL (?t=) is handed to the gate's validate-first
-        // path instead of its optimistic one: the page can't start before
-        // the tables are here, so it must be checked (and loaded) first.
-        getLocation: function (cb) {
-          const parameter = {};
-          new URLSearchParams(window.location.search).forEach(function (v, k) { parameter[k] = v; });
-          if (parameter.t) {
-            try { localStorage.setItem('mog_edit_token', parameter.t); } catch (e) { /* the PIN still works */ }
-            delete parameter.t;
-          }
-          setTimeout(function () { cb({ parameter: parameter, hash: window.location.hash.replace(/^#/, '') }); }, 0);
-        }
-      },
-      host: { close: function () { if (SHELL) SHELL.open('overview'); else window.location.href = '../'; } }
-    }
-  };
+  window.google = { script: { get run() { return runner(); } } };
 
   // ---- The Changes panel ------------------------------------------------------
 
@@ -779,17 +762,16 @@
         if (plan.ops.length) {
           const a = await rpc('mog_editor_apply', { p_token: H.token, p_label: plan.label, p_by: whoName(), p_ops: plan.ops });
           if (!a.ok) {
-            if (a.error === 'SESSION_EXPIRED' && typeof window.mgeReshowGate_ === 'function') { window.mgeReshowGate_(); return; }
-            throw new Error(a.error === 'CONFLICT'
-              ? tr('That item changed just now. Reload the page and try again.', 'Ese artículo cambió hace un momento. Recarga la página e inténtalo de nuevo.')
-              : (a.error || 'Save failed'));
+            throw a.error !== 'CONFLICT' ? refused(a)
+              : new Error(tr('That item changed just now. Reload the page and try again.', 'Ese artículo cambió hace un momento. Recarga la página e inténtalo de nuevo.'));
           }
         }
       }
       const m = await rpc('mog_editor_review', { p_token: H.token, p_id: r.id, p_status: status });
-      if (!m.ok && m.error !== 'Not waiting for review') throw new Error(m.error || 'Save failed');
+      if (!m.ok && m.error !== 'Not waiting for review') throw refused(m);
     } catch (e) {
-      say(e.message, e.message);
+      if (e.message === 'SESSION_EXPIRED' && typeof window.mgeReshowGate_ === 'function') window.mgeReshowGate_();
+      else say(e.message, e.message);
       return;
     }
     if (status === 'applied') { window.location.reload(); return; }
@@ -841,7 +823,9 @@
     }
     if (r.error === 'ALREADY_UNDONE') { window.location.reload(); return; }
     if (r.error === 'SESSION_EXPIRED' && typeof window.mgeReshowGate_ === 'function') { window.mgeReshowGate_(); return; }
-    say(r.error || 'Undo failed', r.error || 'No se pudo deshacer');
+    refused(r);   // the server's own words, to the console
+    say('This can’t be undone yet: a vendor or storage area it needs was removed or renamed after it. Undo that change first.',
+        'Todavía no se puede deshacer: un proveedor o un área que necesita se quitó o cambió de nombre después. Deshaz ese cambio primero.');
   }
 
   // What the Overview page (Overview.html, spec U4) reads and does: the same
