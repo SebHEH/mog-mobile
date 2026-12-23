@@ -32,6 +32,10 @@
 //     page says "Remove <slug>", and New store refuses the address after;
 //     the page's words and the fake's counts cover schema_v39.sql's
 //     mog.store_rows, and the fake's refusals are the SQL's, word for word
+//   - one save at a time (audit #136): until its answer is in and HQ has read
+//     the stores again no panel opens or closes, so a refusal stays under its
+//     own store; Edit store and New store, left while they save, don't pull
+//     anyone back, and the Stores page says what came of it
 // Each has a planted-defect control.
 //
 // Run bare: node tests/hq_stores.test.js
@@ -117,18 +121,24 @@ function page(HQS, sb, tok) {
   const els = {};
   const $ = id => els[id] || (els[id] = { id, value: '', textContent: '', innerHTML: '', hidden: false, disabled: false, className: '', checked: false });
   const S = { token: tok, data: null, view: 'stores' };
-  const P = { els, $, S, signedOut: null, calls: [] };
+  const P = { els, $, S, signedOut: null, calls: [], hold: null, lose: false };
+  // P.hold = []: each answer waits there for P.answer(); P.lose: the next one in is lost.
+  const wait = async () => {
+    if (P.hold) await new Promise(r => P.hold.push(r));
+    if (P.lose) { P.lose = false; throw new Error('Failed to fetch'); }
+  };
   const conceptName = k => CONCEPTS[k] || k;
   const plain = s => String(s || '').replace(/[’‘]/g, "'");
   const hq = {
     S, $, esc, CHEV: '', plural: (n, w) => n + ' ' + w + (n === 1 ? '' : 's'),
-    rpc: async (fn, params) => { P.calls.push(fn); return JSON.parse(JSON.stringify(sb.handle(fn, JSON.parse(JSON.stringify(params))))); },
+    rpc: async (fn, params) => { P.calls.push(fn); const r = JSON.parse(JSON.stringify(sb.handle(fn, JSON.parse(JSON.stringify(params))))); await wait(); return r; },
     storeBy: slug => S.data.stores.find(s => s.slug === slug),
     storeName: s => (s.location || s.slug) + (s.isTest && !/\(TEST\)\s*$/.test(s.location || '') ? ' (TEST)' : ''),
     shortName: s => { let n = String(s.location || s.slug); const cn = plain(conceptName(s.concept)); if (plain(n).toLowerCase().indexOf(cn.toLowerCase() + ' ') === 0) n = n.slice(cn.length + 1); return n; },
     conceptName, markHtml: () => '',
     load: async () => {
       const r = sb.handle('mog_hq_data', { p_token: S.token });
+      await wait();
       if (!r.ok) return false;
       S.data = JSON.parse(JSON.stringify(r.data));
       P.ST.render(S.view);
@@ -143,6 +153,7 @@ function page(HQS, sb, tok) {
   P.btn = attrs => ({ hasAttribute: a => Object.prototype.hasOwnProperty.call(attrs, a), getAttribute: a => (a in attrs ? attrs[a] : null) });
   P.type = (k, v) => { const t = $('ns-' + k); t.value = v; t.getAttribute = a => (a === 'data-ns' ? k : null); P.ST.input(t); };
   P.click = async attrs => { P.ST.click(P.btn(attrs)); for (let i = 0; i < 5; i++) await flush(); };
+  P.answer = async () => { P.hold.shift()(); for (let i = 0; i < 5; i++) await flush(); };
   return P;
 }
 
@@ -335,6 +346,72 @@ async function checks(HQS, label) {
     const left = JSON.stringify(P.ST.K) + ['stores', 'newstore', 'editstore'].map(v => P.els['v-' + v].innerHTML).join('');
     if (/4321|Ballston|tnyt/.test(left) || P.ST.K.pinFor || P.ST.K.delFor || P.ST.K.mpOpen) fail('clear', left.slice(0, 200));
   }
+  // ---- One save at a time, its answer where it belongs (audit #136) ----
+  try {
+    const { sb, tok } = world();
+    sb.handle('mog_hq_stores', { p_token: tok, p_action: 'managerPin', p_row: { pin: '864209' } });
+    const two = sb.stores.get('tnyt');   // a second Roll Play store, with a Delete on its row
+    two.isTest = true;
+    Object.assign(two.profile, { location: 'Roll Play Tysons BOH', concept: 'roll-play' });
+    const P = page(HQS, sb, tok), K = P.ST.K;
+    await P.load();
+    P.hold = [];
+    const at = () => JSON.stringify({ view: P.S.view, pinFor: K.pinFor, mpOpen: K.mpOpen, delFor: K.delFor });
+    const list = () => (K.msg.list || {}).text || '';
+    // Every button that opens or closes a panel, pressed with an answer still out.
+    const shut = async when => {
+      const was = at();
+      for (const [attr, v] of [['data-st-pin', 'tnyt'], ['data-st-edit', 'tnyt'], ['data-st-del', 'tnyt'], ['data-st-mp-open', '1'], ['data-st-new', '1'], ['data-st-pin-cancel', '1']]) {
+        await P.click({ [attr]: v });
+        if (at() !== was) { fail('busy', attr + ' with ' + when + ': ' + was + ' became ' + at()); return; }
+      }
+    };
+    const pin = async v => { P.$('st-pin1').value = P.$('st-pin2').value = v; await P.click({ 'data-st-pin-save': '1' }); };
+    await P.click({ 'data-st-pin': 'rpr' });
+    await pin('864209');   // refused: it's the manager PIN
+    await shut('a PIN save out');
+    P.go('libraries'); P.go('stores');
+    if (/data-st-pin-save="1"[^>]*disabled/.test(P.els['v-stores'].innerHTML)) fail('busy', 'Save PIN drawn dead during a save: nothing brings it back');
+    await P.answer();
+    if (K.pinFor !== 'rpr' || !/manager PIN/.test((K.msg.pin || {}).text)) fail('busy', 'a refusal: ' + at() + ' ' + JSON.stringify(K.msg));
+    await pin('4321'); await P.answer();
+    await shut('HQ reading the stores again');
+    await P.answer();
+    if (K.pinFor || !/New PIN saved at Roll Play Rosslyn BOH/.test(P.els['v-stores'].innerHTML)) fail('busy', 'a PIN saved: ' + at() + ' ' + list());
+    await P.click({ 'data-st-pin': 'rpr' });
+    await pin('5432'); await P.answer();
+    P.lose = true; await P.answer();   // saved, HQ's reading after it lost
+    await P.click({ 'data-st-pin': 'tnyt' });
+    if (K.pinFor !== 'tnyt' || !/couldn't reload/.test(list())) fail('busy', 'after a reading that was lost nothing opens: ' + at() + ' ' + list());
+    await P.click({ 'data-st-del': 'tnyt' }); await P.answer();
+    await P.click({ 'data-st-mp-open': '1' });
+    if (!K.mpOpen || K.delFor) fail('busy', 'two panels open: ' + at());
+
+    // Edit store and New store, left while they save.
+    const type = (attr, k, v) => P.ST.input({ value: v, hasAttribute: () => false, getAttribute: a => (a === attr ? k : null) });
+    const edit = async (k, v) => { P.go('stores'); await P.click({ 'data-st-edit': 'rpr' }); type('data-es', k, v); await P.click({ 'data-st-edit-save': '1' }); };
+    const make = async slug => {
+      P.go('stores'); await P.click({ 'data-st-new': '1' });
+      for (const [k, v] of [['site', 'Ballston'], ['slug', slug], ['pin', '5150'], ['pin2', '5150']]) type('data-ns', k, v);
+      await P.click({ 'data-st-create': '1' });
+    };
+    const told = (what, text) => { if (list() !== text) fail('left', what + ': "' + list() + '"'); };
+    await edit('site', 'Tysons'); P.go('stores');
+    told('Edit store saving', 'Saving Roll Play Rosslyn BOH…');
+    await P.answer();
+    told('Edit store refused', 'Roll Play Rosslyn BOH wasn\'t saved: There\'s already a store called Roll Play Tysons BOH.');
+    await edit('address', '1 Lost Ln'); P.go('stores'); P.lose = true; await P.answer();
+    told('Edit store\'s answer lost', 'Roll Play Rosslyn BOH: Failed to fetch. It may have saved: reload the page to check.');
+    await make('rpr'); P.go('stores'); await P.answer();
+    told('New store refused', 'Roll Play Ballston BOH wasn\'t saved: The web address rpr is taken.');
+    await edit('address', '2 New Street'); P.go('libraries'); await P.answer(); await P.answer();
+    if (P.S.view !== 'libraries' || !K.edited) fail('left', 'Edit store saved: brought back to ' + P.S.view);
+    await make('rpballston'); P.go('libraries'); await P.answer(); await P.answer();
+    if (P.S.view !== 'libraries' || !K.created) fail('left', 'New store made: brought back to ' + P.S.view);
+    // Not left, and HQ's reading after the save lost: the Stores page, saying so.
+    await edit('address', '3 New Street'); await P.answer(); P.lose = true; await P.answer();
+    if (P.S.view !== 'stores' || !/^Saved Roll Play Rosslyn BOH\. HQ couldn't reload/.test(list())) fail('left', 'a reading that was lost: ' + P.S.view + ' ' + list());
+  } catch (e) { fail('busy', String(e && e.stack || e).split('\n').slice(0, 2).join(' ')); }
   // A warehouse-only person (the fake as the SQL).
   {
     const { sb, wtok } = world();
@@ -416,6 +493,21 @@ const PLANTS = [
     old: '<b>"Remove \' + esc(d.slug)', neu: '<b>"Take \' + esc(d.slug)' },
   { name: 'the preview leaves out the counts', where: 'page', bites: 'parity',
     old: "['counts', 'count'],", neu: '' },
+  { name: 'a panel opens while a save is out (#136)', where: 'page', bites: 'busy',
+    old: "if ((K.busy || K.loading) && hq.S.view === 'stores') return true;", neu: '' },
+  { name: 'a panel opens while HQ reads the stores again', where: 'page', bites: 'busy',
+    old: "if ((K.busy || K.loading) && hq.S.view === 'stores') return true;", neu: "if (K.busy && hq.S.view === 'stores') return true;" },
+  { name: 'nothing opens again after the reading', where: 'page', bites: 'busy', old: '      K.loading = false;', neu: '' },
+  { name: 'Save PIN drawn dead during a save', where: 'page', bites: 'busy',
+    old: "data-st-pin-save=\"1\">Save PIN", neu: "data-st-pin-save=\"1\"' + (K.busy ? ' disabled' : '') + '>Save PIN" },
+  { name: 'the manager PIN opens over an open Delete', where: 'page', bites: 'busy',
+    old: 'K.mpOpen = true; K.pinFor = null; K.delFor = null;', neu: 'K.mpOpen = true; K.pinFor = null;' },
+  { name: 'Edit store saved pulls the person back', where: 'page', bites: 'left', old: "if (hq.S.view === 'editstore') hq.go('stores');", neu: "hq.go('stores');" },
+  { name: 'New store made pulls the person back', where: 'page', bites: 'left', old: "if (hq.S.view === 'newstore') hq.go('stores');", neu: "hq.go('stores');" },
+  { name: 'Edit store refused after Cancel is told nowhere', where: 'page', bites: 'left', old: "        tell('editstore', f.was.location, m);", neu: '' },
+  { name: 'New store refused after Cancel is told nowhere', where: 'page', bites: 'left', old: "tell('newstore', name, K.msg.ns); ", neu: '' },
+  { name: 'a lost Edit store says to press a button that is gone', where: 'page', bites: 'left',
+    old: "(hq.S.view === 'editstore' ? 'press Save changes again to be sure.' : 'reload the page to check.')", neu: "'press Save changes again to be sure.'" },
   { name: 'the hub lists a test store', where: 'build', bites: 'build',
     py: code => code.replace('import build', 'import build\n_inj = build.inject_hub_registry\ndef _all(stores, d):\n    return _inj([dict(e, test=False) if e.get("test") else e for e in stores], d)\nbuild.inject_hub_registry = _all') },
   { name: 'a reserved address missing from build.py', where: 'build', bites: 'build',
@@ -434,7 +526,7 @@ const PLANTS = [
     for (const k of keys) for (const m of fails[k].slice(0, 4)) console.log('      [' + k + '] ' + m);
   };
   const clean = await checks(loadModule(SRC), 'clean');
-  report('page and fake: parity with schema_v26.sql and v39, the form, Create, Change PIN, the manager PIN, Delete, Sign out', clean);
+  report('page and fake: parity with schema_v26.sql and v39, the form, Create, Change PIN, the manager PIN, Delete, Sign out, one save at a time', clean);
   report('build.py: no /exec address, a test store off the hub', buildChecks(null));
   for (const p of PLANTS) {
     let fails;
