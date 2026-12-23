@@ -33,10 +33,11 @@
 //     the console, never the person (#70)
 //   - a session the app can't renew (its PIN screen is up, or no connection): a
 //     tool call fails in words, with the edit still there to save, and a page's
-//     first check says why its PIN card is up; one the app holds that's over
-//     too is renewed as well, never this page's PIN card; signed in again over
-//     unsaved edits, the tables they were made on stay (audit #138, #141); an
-//     Apply or a Dismiss that fails is titled for itself, not Undo (#141)
+//     first check says why its PIN card is up, in both languages; one the app
+//     holds that's over too is renewed as well, never this page's PIN card;
+//     signed in again over unsaved edits, the tables they were made on stay
+//     (audit #138, #141); an Apply or a Dismiss that fails is titled for
+//     itself, not Undo (#141)
 //   - an editor link hands on its filter and nothing else, to the page or to
 //     the app: an old link's session token (?t=) stops there (audit #72)
 // Planted-defect controls in host.js (and catalogEdit.js's save order) must
@@ -367,6 +368,20 @@ async function runSuite(srcOf) {
       const got = await says(a.t.tool(a.tok, 'commitUpsertItem', pagePayload(tape(st.tables), { par: 8 })));
       const want = how === 'renewed' ? 'done, 8' : 'That didn’t go through: the session ended. Try again., 1';
       if (got + ', ' + tape(st.tables).par !== want || asks !== 2) fail('kept', 'the app\'s session over too (' + how + '): ' + got + ', par ' + tape(st.tables).par + ', ' + asks + ' asks');
+    }
+    // What the PIN card can show has both languages: its EN / ES switch can change after.
+    {
+      const own = makeServer(), noApp = { search: '?embed=1', globals: { parent: { MOG_SHELL: { lang: () => 'en', open() {}, token: async () => null } } } };
+      const both = async p => { try { await p; return 'done'; } catch (e) { return e.en + ' / ' + e.es; } };
+      const got = [await both(makeTab(own, 'zzedit', srcOf, noApp).run('editorPing', 'ran-out'))];
+      own.httpFor.mog_editor_login = 500;
+      got.push(await both(makeTab(own, 'zzedit', srcOf).run('editorAuth', '4321')));
+      own.down = true;
+      got.push(await both(makeTab(own, 'zzedit', srcOf).run('editorAuth', '4321')));
+      const want = ['The session couldn’t be renewed. Check the connection and try again. / No se pudo renovar la sesión. Revisa la conexión e inténtalo de nuevo.',
+        'The server had a problem (HTTP 500). Try again in a minute. / El servidor tuvo un problema (HTTP 500). Inténtalo de nuevo en un minuto.',
+        'The server did not answer. Check the connection and try again. / El servidor no respondió. Revisa la conexión e inténtalo de nuevo.'];
+      got.forEach((g, i) => { if (g !== want[i]) fail('kept', 'the PIN card gets: ' + g); });
     }
     // By itself, the page asks for the PIN: over an unsaved edit the tables it
     // was made on stay, so their change isn't put back; with none, fresh ones.
@@ -769,12 +784,14 @@ const CONTROLS = [
     find: '    return rpc(fn, Object.assign({}, params, { p_token: fresh }), asks - 1);', replace: '    return post(fn, Object.assign({}, params, { p_token: fresh }));' },
   { name: 'a server that takes no session is asked for ever (#138)', scenario: 'kept',
     find: 'p_token: fresh }), asks - 1);', replace: 'p_token: fresh }), asks);' },
+  { name: 'the PIN card gets its reason in one language (#141)', scenario: 'kept',
+    find: 'Object.assign(new Error(tr(en, es)), { en: en, es: es });', replace: 'new Error(tr(en, es));' },
   { name: 'signed in again, fresh tables go under unsaved edits (#138)', scenario: 'kept',
     find: 'Object.assign(H, drawn, { token: r.data.token });', replace: 'Object.assign(H, { token: r.data.token });' },
   { name: 'signed in again with nothing unsaved, the page keeps old tables (#138)', scenario: 'kept',
     find: "typeof window.MGE_LEAVE_GUARD === 'function' ? { tables", replace: 'H.tables ? { tables' },
   { name: 'a page opened with no session to be had doesn\'t say why (#141)', scenario: 'kept',
-    find: "        if (!fresh) throw new Error(tr('The session", replace: "        if (false) throw new Error(tr('The session" },
+    find: "        if (!fresh) throw worded('The session", replace: "        if (false) throw worded('The session" },
   { name: 'an Apply or a Dismiss that fails is titled Undo (#141)', scenario: 'expired',
     find: "say(e.message, e.message, status === 'applied' ? { en: 'Apply', es: 'Aplicar' } : { en: 'Dismiss', es: 'Descartar' });", replace: 'say(e.message, e.message);' },
   { name: 'a save whose answer was lost is sent as a new one (#69)', scenario: 'lost',

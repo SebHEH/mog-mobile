@@ -103,6 +103,9 @@
     try { return localStorage.getItem('mog_edit_lang') === 'es' ? 'es' : 'en'; } catch (e) { return 'en'; }
   };
   const tr = (en, es) => (lang() === 'es' ? es : en);
+  // An error the PIN card can show: worded for the person like any other, with
+  // both languages on it, since the card's own EN / ES switch can change after.
+  const worded = (en, es) => Object.assign(new Error(tr(en, es)), { en: en, es: es });
 
   // The name this device counts under in the app ("Who's counting?").
   function whoName() {
@@ -146,16 +149,16 @@
       try { json = JSON.parse(text); } catch (e) { json = null; }
       if (resp.status !== 200 || !json || typeof json.ok !== 'boolean') {
         console.error(fn + ': HTTP ' + resp.status + ' ' + String(text).substring(0, 300));
-        throw new Error(tr('The server had a problem (HTTP ' + resp.status + '). Try again in a minute.',
-                           'El servidor tuvo un problema (HTTP ' + resp.status + '). Inténtalo de nuevo en un minuto.'));
+        throw worded('The server had a problem (HTTP ' + resp.status + '). Try again in a minute.',
+                     'El servidor tuvo un problema (HTTP ' + resp.status + '). Inténtalo de nuevo en un minuto.');
       }
       return json;
     } catch (e) {
       // Our 15 seconds, or the browser's own error with no connection (a TypeError).
       if (!e || (e.name !== 'AbortError' && e.name !== 'TypeError')) throw e;
       console.error(fn, e);
-      throw new Error(tr('The server did not answer. Check the connection and try again.',
-                         'El servidor no respondió. Revisa la conexión e inténtalo de nuevo.'));
+      throw worded('The server did not answer. Check the connection and try again.',
+                   'El servidor no respondió. Revisa la conexión e inténtalo de nuevo.');
     } finally {
       clearTimeout(t);
     }
@@ -359,7 +362,7 @@
       // signs in again with the PIN it holds, so this page never asks.
       if (SHELL) {
         const fresh = await SHELL.token(String(token || ''));
-        if (!fresh) throw new Error(tr('The session couldn’t be renewed. Check the connection and try again.', 'No se pudo renovar la sesión. Revisa la conexión e inténtalo de nuevo.'));
+        if (!fresh) throw worded('The session couldn’t be renewed. Check the connection and try again.', 'No se pudo renovar la sesión. Revisa la conexión e inténtalo de nuevo.');
         if (fresh !== token) {
           const again = await rpc('mog_editor_get', { p_token: fresh });
           if (again.ok && adopt(again.data)) {

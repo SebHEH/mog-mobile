@@ -28,8 +28,9 @@
 //   - #138: a PIN changed in HQ while a Manage page is open: after the new PIN
 //     its unsaved edits are still there, a page with none loads fresh, and an
 //     app update doesn't reload the PIN screen over them;
-//   - #141: Manage's PIN card says why it's up when there was no answer, and
-//     Editor Home uses no CSS token nobody sets.
+//   - #141: Manage's PIN card says why it's up when there was no answer, in
+//     the language its EN / ES switch is on, and Editor Home uses no CSS token
+//     nobody sets.
 // Each has a planted-defect control.
 //
 // Run bare: node tests/audit_low_app.test.js. A passing run ends with "audit_low_app: ALL PASS".
@@ -145,18 +146,20 @@ function typeCase(template, raw, was) {
 }
 
 // ---- #132, #141 ---- Manage's own PIN card (EditorShell.html): the PINs sent, what it says
+// (in English / in Spanish: the card's language switch shows one of the two)
 function pinCard(shell) {
   const els = {}, sent = [];
-  const el = id => els[id] || (els[id] = { id, value: '', textContent: '', disabled: false, hidden: true, focus() {},
+  const el = id => els[id] || (els[id] = { id, value: '', innerHTML: '', disabled: false, hidden: true, focus() {},
     removeAttribute() {}, setAttribute() {}, classList: { toggle() {}, remove() {} } });
   const run = { withSuccessHandler(f) { run.ok = f; return run; }, withFailureHandler(f) { run.fail = f; return run; }, editorAuth(pin) { sent.push(pin); }, editorPing() {} };
   const ctx = { window: {}, document: { documentElement: { classList: { remove() {} } } }, google: { script: { run } }, MOG_TOKEN: null,
     mgeEl_: el, mgeGetLang_: () => 'en', mgeStoreToken_() {}, mgeRunCb_() {},
     mgeApplyConcept_() {}, mgeApplyLang_() {}, mgeIsPhone_: () => false, mgeStoredToken_: () => 'old', mgeClearToken_() {} };
   vm.createContext(ctx);
-  vm.runInContext(slices(shell, ['mgeShow_', 'mgeHide_', 'mgeErr_', 'mgeSubmit_', 'mgeOnAuth_', 'mgeOnAuthFail_', 'mgeStartGate_', 'mgeTryToken_']), ctx);
+  vm.runInContext(slices(shell, ['mgeEsc_', 'mgeShow_', 'mgeHide_', 'mgeErr_', 'mgeSubmit_', 'mgeOnAuth_', 'mgeOnAuthFail_', 'mgeStartGate_', 'mgeTryToken_']), ctx);
   const enter = pin => { el('mge-pin').value = pin; el('mge-pin').onkeydown({ keyCode: 13 }); };
-  return { ctx, el, sent, run, enter };
+  const says = () => ['en', 'es'].map(l => (new RegExp('<span class="mge-' + l + '">(.*?)</span>').exec(el('mge-err').innerHTML) || [])[1]).filter(Boolean).join(' / ');
+  return { ctx, el, sent, run, enter, says };
 }
 
 // ---- #73 ---- what the worker hears, then a tap on the update pill: before and after the page's own question
@@ -420,19 +423,24 @@ async function suite(src) {
 
   // #141
   try {
-    const why = 'The server did not answer. Check the connection and try again.';
-    const c = pinCard(src[ES]), says = () => c.el('mge-err').textContent;
+    const words = { en: 'The server did not answer. Check the connection and try again.', es: 'El servidor no respondió. Revisa la conexión e inténtalo de nuevo.' };
+    const none = Object.assign(new Error(words.en), words), why = words.en + ' / ' + words.es;   // as host.js makes it
+    const c = pinCard(src[ES]);
     c.ctx.mgeStartGate_(null);
-    c.run.fail(new Error(why));
-    if (c.el('mge-pin-card').hidden || says() !== why) bad('#141 a Manage page opened with no connection says so on its PIN card', says());
+    c.run.fail(none);
+    if (c.el('mge-pin-card').hidden || c.says() !== why) bad('#141 a Manage page opened with no connection says so on its PIN card, in both languages', c.says());
     c.enter('1234');
-    if (says()) bad('#141 the next PIN clears it', says());
-    c.run.fail(new Error(why));
-    if (says() !== why || c.el('mge-btn').disabled) bad('#141 a PIN typed with no connection: the card says so, and Unlock works', says());
+    if (c.says()) bad('#141 the next PIN clears it', c.says());
+    c.run.fail(none);
+    if (c.says() !== why || c.el('mge-btn').disabled) bad('#141 a PIN typed with no connection: the card says so, and Unlock works', c.says());
+    c.run.fail(new TypeError('Cannot read properties of undefined'));
+    if (c.says() !== 'Something went wrong. Try again. / Algo salió mal. Inténtalo de nuevo.') bad('#141 a failure nobody worded: the card\'s own words', c.says());
+    c.run.ok({ ok: false });
+    if (c.says() !== 'Incorrect PIN. / PIN incorrecto.') bad('#141 a wrong PIN, in both languages', c.says());
     const over = pinCard(src[ES]);
     over.ctx.mgeStartGate_(null);
     over.run.ok({ ok: false });
-    if (over.el('mge-pin-card').hidden || over.el('mge-err').textContent) bad('#141 a session that is simply over: the PIN card, with no reason', over.el('mge-err').textContent);
+    if (over.el('mge-pin-card').hidden || over.says()) bad('#141 a session that is simply over: the PIN card, with no reason', over.says());
     const home = src[EH] + src[ES], unset = src[EH].match(/var\(--[\w-]+\)/g).filter(v => home.indexOf(v.slice(4, -1) + ':') < 0);
     if (unset.length) bad('#141 Editor Home uses a CSS token nobody sets', unset);
   } catch (e) { bad('#141 threw: ' + e.message); }
@@ -517,7 +525,9 @@ const CONTROLS = [
   { name: '#138 a page with nothing unsaved stays as it was', file: T, find: '    if (!manageGuard_()) state.managePage = null;\n', replace: '' },
   { name: '#138 an app update reloads over unsaved edits', file: T, find: 'if (state.recipientsDirty || manageGuard_()) return false;', replace: 'if (state.recipientsDirty) return false;' },
   { name: '#141 a page opened with no connection: a bare PIN card', file: ES, find: '      .withFailureHandler(onFail)\n', replace: '      .withFailureHandler(function () { onFail(); })\n' },
-  { name: '#141 a PIN typed with no connection: "Something went wrong"', file: ES, find: "var why = (e && e.message) || '';", replace: "var why = '';" },
+  { name: '#141 a PIN typed with no connection: "Something went wrong"', file: ES, find: 'if (!e || !e.en) e = {', replace: 'e = {' },
+  { name: '#141 a failure nobody worded: an empty reason', file: ES, find: 'if (!e || !e.en) e = {', replace: 'if (!e) e = {' },
+  { name: '#141 the reason stays in the language it came in', file: ES, find: "if (e) e.innerHTML = '<span class=\"mge-en\">' + mgeEsc_(en) + '</span><span class=\"mge-es\">' + mgeEsc_(es) + '</span>';", replace: "if (e) e.innerHTML = '<span class=\"mge-en\">' + mgeEsc_(mgeGetLang_() === 'es' ? es : en) + '</span>';" },
   { name: '#141 Editor Home\'s Help banner loses its margin', file: EH, find: 'margin-bottom: var(--sp-5); font-family', replace: 'margin-bottom: var(--sp-4); font-family' },
   { name: '#73 the worker isn\'t told of an unsaved Manage edit', file: T, find: ' || !!manageGuard_();', replace: ';' },
   { name: '#73 the update pill reloads over it', file: T, find: 'leaveManage_(async function () { if (await leaveAppScreen_()) location.reload(); });', replace: 'location.reload();' },

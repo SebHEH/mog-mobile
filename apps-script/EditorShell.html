@@ -1335,7 +1335,11 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
     mgeEl_('mge-dlg-overlay').classList.add('open');
   }
 
-  function mgeErr_(en, es) { var e = mgeEl_('mge-err'); if (e) e.textContent = (mgeGetLang_() === 'es') ? es : en; }
+  // In both languages, like the rest of the card: its EN / ES switch changes it too.
+  function mgeErr_(en, es) {
+    var e = mgeEl_('mge-err');
+    if (e) e.innerHTML = '<span class="mge-en">' + mgeEsc_(en) + '</span><span class="mge-es">' + mgeEsc_(es) + '</span>';
+  }
 
   function mgeSubmit_() {
     var inp = mgeEl_('mge-pin'), btn = mgeEl_('mge-btn');
@@ -1372,8 +1376,8 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
   }
   function mgeOnAuthFail_(e) {
     var btn = mgeEl_('mge-btn'); if (btn) btn.disabled = false;
-    var why = (e && e.message) || '';   // host.js words it for the person, in their language
-    mgeErr_(why || 'Something went wrong. Try again.', why || 'Algo salió mal. Inténtalo de nuevo.');
+    if (!e || !e.en) e = { en: 'Something went wrong. Try again.', es: 'Algo salió mal. Inténtalo de nuevo.' };
+    mgeErr_(e.en, e.es);   // why, when host.js worded it
   }
 
   // ── Leave guard (A3) ───────────────────────────────────────────────────────
