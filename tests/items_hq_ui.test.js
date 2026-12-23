@@ -21,6 +21,9 @@
 //     boxes), aria-pressed and aria-label; it never submits the form; the
 //     sign-in screen hides the passphrase again; "Forgot it? Ask an HQ
 //     admin." under the form, hidden when using an invite, naming nobody
+//   - width: HQ keeps a phone's width (audit #141, measured in a browser at
+//     320 to 414 px): a table's box holds its hidden headings, and a card's
+//     tag wraps
 // Each has a planted-defect control.
 //
 // Run bare: node tests/items_hq_ui.test.js
@@ -262,6 +265,13 @@ function problems(srcOf) {
     ctx.showSignin('');
     if (!els['si-forgot'].hidden) fail('pass', '"Forgot it?" shown while using an invite');
   });
+
+  // ---- width (HQ) ----
+  run('width', () => {
+    const css = hq.slice(hq.indexOf('<style>'), hq.indexOf('</style>')), phone = css.slice(css.indexOf('@media (max-width: 760px)'));
+    if (!/\.sr \{[^}]*position: absolute;/.test(css) || !/\.scroll \{[^}]*overflow-x: auto;[^}]*position: relative;/.test(css)) fail('width', 'a hidden heading past its table\'s box widens the page');
+    if (!/\.card > \.tag \{[^}]*white-space: normal;/.test(phone)) fail('width', 'a long name in a card\'s tag widens the page');
+  });
   return out;
 }
 
@@ -272,7 +282,7 @@ if (main.length) {
   console.log(`FAIL  ${main.length} problem(s):`);
   for (const p of main.slice(0, 20)) console.log('      ' + p);
 } else {
-  console.log('PASS  Delete item in its own section, Clear filters, the pills\' counts, the inactive note, HQ\'s Show passphrase');
+  console.log('PASS  Delete item in its own section, Clear filters, the pills\' counts, the inactive note, HQ\'s Show passphrase and width on a phone');
 }
 
 const CONTROLS = [
@@ -311,7 +321,11 @@ const CONTROLS = [
   { name: '"Forgot it?" shown with an invite', scenario: 'pass', file: HQ,
     find: "      $('si-forgot').hidden = S.invite;\n", replace: '' },
   { name: 'the help names a person', scenario: 'pass', file: HQ,
-    find: 'Forgot it? Ask an HQ admin.', replace: 'Forgot it? Ask Sebastian.' }
+    find: 'Forgot it? Ask an HQ admin.', replace: 'Forgot it? Ask Sebastian.' },
+  { name: 'a table\'s hidden heading widens the page (#141)', scenario: 'width', file: HQ,
+    find: 'overflow-x: auto; position: relative; }', replace: 'overflow-x: auto; }' },
+  { name: 'a card\'s tag never wraps', scenario: 'width', file: HQ,
+    find: 'padding: 3px 8px; white-space: normal; }', replace: 'padding: 3px 8px; }' }
 ];
 for (const c of CONTROLS) {
   let res;

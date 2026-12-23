@@ -8,6 +8,9 @@
 //   - #75: a store PIN saved, then HQ's reload failing: no "Saving…" left on
 //     screen, no unhandled rejection, the saved text kept with what to do;
 //     HQ's save() over a failed reload says it saved, not "Not saved".
+//   - #141: Start a library, its save's answer lost: the library is drawn once
+//     HQ reads it back, whoever started it; the card says "not saved yet" only
+//     while HQ knows it.
 // Each has a planted-defect control.
 //
 // Run bare: node tests/hq_save_outcomes.test.js. A passing run ends with "hq_save_outcomes: ALL PASS".
@@ -193,6 +196,39 @@ async function hqSave(html, loadFails, lost) {
   return { ok, reset, loads, status: els.st || {} };
 }
 
+// ---- #141 ----
+// Save as the library, pressed on the card. `back`: what HQ's own reading after
+// it finds there (a number of items), or null when that's lost too.
+async function seedSave(html, lost, back) {
+  const els = {}, key = 'roll-play|BOH';
+  const c = {
+    console, S: { busy: false, token: 't', lib: key, data: { stores: [], libraries: [] },
+      seed: { key, from: 'Founders BOH', note: '', items: [1, 2, 3].map(n => ({ name: 'Item ' + n, pack: '', vendor: 'Berg', backups: [] })) } },
+    $: id => (els[id] = els[id] || { className: '', textContent: '', innerHTML: '', disabled: false, hidden: false }),
+    esc: String, plural: (n, w) => n + ' ' + w + (n === 1 ? '' : 's'), CHEV: '', SEARCH: '', SIDES: ['BOH', 'FOH'], CE: { cleanLibrary: x => x },
+    conceptKeys: () => ['roll-play'], conceptName: () => 'Roll Play', markHtml: () => '', renderStart: () => { c.$('lib-body').innerHTML = 'START'; },
+    renderLibList: () => { c.$('lib-list').innerHTML = 'LIST'; }, renderPanel() {}, resetLibView() {}, keepToken() {}, showSignin() {},
+    rpc: async () => { if (lost) throw new Error('Failed to fetch'); return { ok: true, data: { changes: [], libraries: [{ concept: 'roll-play', side: 'BOH' }], by: 'HQ' } }; },
+    load: async () => {
+      if (back === null) throw new Error('Failed to fetch');
+      c.S.data = { stores: [], libraries: back ? [{ concept: 'roll-play', side: 'BOH', version: 1, updatedAt: '2026-12-23T12:00:00Z', updatedBy: 'HQ', items: Array(back).fill({}) }] : [] };
+      c.renderLibraries();
+      return true;
+    }
+  };
+  vm.createContext(c);
+  const at = html.indexOf("if (t.id === 'seed-save'"), end = html.indexOf('\n      }', at) + 8;
+  if (at < 0 || end < 8) throw new Error('the card\'s button not found');
+  vm.runInContext(slices(html, ['libraryOf', 'libName', 'libStatus', 'renderLibraries', 'renderSeed', 'saveLibrary', 'save']) +
+    "\nconst libKey = (concept, side) => concept + '|' + side;\nasync function press(t) { " + html.slice(at, end) + ' }', c, { filename: IDX });
+  c.renderLibraries();
+  const first = els['lib-body'].innerHTML;
+  await c.press({ id: 'seed-save' });
+  const body = els['lib-body'].innerHTML;
+  return { first: /not saved yet/.test(first), shows: /seed-save/.test(body) ? 'card' : body === 'START' ? 'empty' : 'list',
+    unsaved: /not saved yet/.test(body) || /Nothing saved yet/.test(els['lib-bar'].innerHTML), said: els['lib-status'].textContent };
+}
+
 async function suite(src) {
   const fails = [];
   const bad = (what, got) => fails.push(what + (got === undefined ? '' : ' :: ' + JSON.stringify(got).slice(0, 240)));
@@ -242,6 +278,17 @@ async function suite(src) {
       if (done !== 'true,false' || not !== 'true,true') bad('#80 ' + (ship ? 'Ship' : 'Receive') + ' with no answer: that order stays on screen', [done, not]);
     }
   } catch (e) { bad('#78, #80 threw: ' + (e.stack || e)); }
+  try {
+    for (const [what, lost, back, shows, unsaved, said] of [
+      ['saved', false, 3, 'list', false, /^Saved the Roll Play BOH library\.$/],
+      ['its answer lost, saved', true, 3, 'list', false, /^Failed to fetch\. It may have saved: check/],
+      ['its answer lost, not saved', true, 0, 'card', true, /^Failed to fetch\. It may have saved: check/],
+      ['both answers lost', true, null, 'card', false, /^Failed to fetch\. It may have saved: reload the page/],
+      ['saved, the reading after it lost', false, null, 'card', false, /^Saved the Roll Play BOH library\. HQ couldn't reload/]]) {
+      const r = await seedSave(src[IDX], lost, back);
+      if (!r.first || r.shows !== shows || r.unsaved !== unsaved || !said.test(r.said)) bad('#141 Start a library, ' + what, r);
+    }
+  } catch (e) { bad('#141 threw: ' + (e.stack || e)); }
   return fails;
 }
 
@@ -259,7 +306,12 @@ const CONTROLS = [
   { name: '#80 no answer to Ship: the next order takes its place', file: WH, find: '      if (o) W.ord.filter = o.status;\n', replace: '' },
   { name: '#80 a count with no answer reads as not saved', file: WH, find: "(lost ? '. Its count: ' : saved.length", replace: '(saved.length' },
   { name: '#80 a PIN with no answer says nothing', file: STS, find: "      pin: () => ' The PIN may have changed: save it again to be sure.',\n", replace: '' },
-  { name: '#80 HQ\'s save() with no answer reads as not saved', file: IDX, find: 'It may have saved: ', replace: 'Not saved: ' }
+  { name: '#80 HQ\'s save() with no answer reads as not saved', file: IDX, find: 'It may have saved: ', replace: 'Not saved: ' },
+  { name: '#141 the card stays over a library that\'s there', file: IDX, find: '      if (S.seed && S.seed.key === S.lib && lib.items.length) S.seed = null;\n', replace: '' },
+  { name: '#141 the card forgets that HQ couldn\'t read the library again', file: IDX, find: 'sd.unsure = had; ', replace: '' },
+  { name: '#141 a library saved but not read again is called empty', file: IDX, find: 'if (done !== null && S.data === had)', replace: 'if (done === false && S.data === had)' },
+  { name: '#141 the card always says not saved yet', file: IDX, find: "(sd.unsure === S.data ? '' : ', not saved yet')", replace: "', not saved yet'" },
+  { name: '#141 the bar always says nothing saved yet', file: IDX, find: "S.seed && S.seed.key === S.lib && S.seed.unsure === S.data ? '' : 'Nothing saved yet.'", replace: "'Nothing saved yet.'" }
 ];
 
 (async () => {
@@ -272,7 +324,7 @@ const CONTROLS = [
       process.exitCode = 1;
       return;
     }
-    console.log('PASS  #74 Happy Supply\'s item save says when its count was refused, and keeps it; #75 HQ saves over a failed reload say they saved');
+    console.log('PASS  #74 Happy Supply\'s item save says when its count was refused, and keeps it; #75 HQ saves over a failed reload say they saved; #141 Start a library says what it knows');
     let missed = 0;
     for (const c of CONTROLS) {
       const planted = Object.assign({}, plain, { [c.file]: F.plant(plain[c.file], c.find, c.replace) });

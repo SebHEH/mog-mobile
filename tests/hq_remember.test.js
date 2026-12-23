@@ -1,7 +1,7 @@
 'use strict';
 // GATE: HQ remembers a device (template/hq/index.html readKept, keep,
-// keepToken, keepRoles, remember, signedIn, resume, signOut; schema v18,
-// 2026-11-03): the page's real code against the fake Supabase
+// keepToken, keepRoles, remember, signedIn, resume, showLost, signOut; schema
+// v18, 2026-11-03): the page's real code against the fake Supabase
 // (fake_supabase.js mirrors v18; the SQL is pinned in Postgres by
 // supabase/tests/smoke_v18.sql), the browser's two storages as plain maps,
 // closing the browser as a new sessionStorage. Checks:
@@ -19,6 +19,9 @@
 //   - the fake: a warehouse-only person is remembered and still reads no
 //     store; a sign-in that's over can't be brought back; a new invite ends
 //     a remembered one
+//   - an answer lost as HQ opens (audit #141): the "HQ didn't load" card with
+//     Try again and the sign-in kept, never the sign-in form; gone once HQ
+//     opens or the form shows, and never over the form after Sign out
 // Each has a planted-defect control.
 //
 // Run bare: node tests/hq_remember.test.js
@@ -32,7 +35,7 @@ const { FakeSupabase } = require('./fake_supabase.js');
 const PAGE = 'template/hq/index.html';
 const DAY = 86400000;
 const PASS = 'correct horse battery';
-const FNS = ['readKept', 'keep', 'keepToken', 'keepRoles', 'remember', 'signedIn', 'resume', 'signOut'];
+const FNS = ['readKept', 'keep', 'keepToken', 'keepRoles', 'remember', 'signedIn', 'resume', 'showLost', 'signOut'];
 
 function storage() {
   const m = new Map();
@@ -41,10 +44,13 @@ function storage() {
 const flush = () => new Promise(r => setImmediate(r));
 
 // One open of the HQ page in a browser: its own S, the two storages given,
-// load() as the page's first read (mog_hq_data, else the sign-in screen).
+// load() as the page's first read (mog_hq_data, else the sign-in screen; lost
+// with p.lose), the page's boxes hidden until shown.
 function open(html, sb, local, session, v17) {
+  const els = {};
   const ctx = { S: { token: null, roles: null, remember: false, data: null }, localStorage: local, sessionStorage: session,
-                WH: null, ST: { clear() { ctx.cleared = true; } }, location: { reload() { ctx.reloaded = true; } }, screen: null, calls: [] };
+                WH: null, ST: { clear() { ctx.cleared = true; } }, location: { reload() { ctx.reloaded = true; } }, screen: null, calls: [],
+                lose: false, $: id => els[id] || (els[id] = { hidden: true }) };
   ctx.showSignin = msg => { ctx.screen = 'signin: ' + msg; };
   ctx.rpc = async (fn, params) => {
     ctx.calls.push(fn);
@@ -52,6 +58,7 @@ function open(html, sb, local, session, v17) {
     return sb.handle(fn, params);
   };
   ctx.load = async () => {
+    if (ctx.lose) { await flush(); throw new Error('Failed to fetch'); }
     const r = sb.handle('mog_hq_data', { p_token: ctx.S.token });
     if (!r.ok) { ctx.keepToken(null); ctx.showSignin('Your sign-in ran out. Sign in again.'); return false; }
     ctx.S.name = r.data.name;
@@ -73,6 +80,7 @@ async function problems(html) {
   if (html.indexOf("await signedIn(r.data, $('si-remember').checked);") < 0) bad('the form doesn\'t pass the box to signedIn');
   if (html.indexOf("$('signout').onclick = signOut;") < 0) bad('Sign out doesn\'t call signOut');
   if (!/\n\s*resume\(\);\r?\n\s*\}\)\(\);/.test(html)) bad('the page doesn\'t start with resume()');
+  if (html.indexOf("$('nl-signout').onclick = signOut;") < 0 || !/\$\('nl-again'\)\.onclick = \(\) => \{[^}]* resume\(\); \};/.test(html)) bad('#141 Try again or Sign out on the card does nothing');
 
   const sb = new FakeSupabase(Date.UTC(2026, 10, 3, 15));
   const code = sb.hqInvite('Sebastian', ['hq', 'warehouse']);
@@ -173,6 +181,37 @@ async function problems(html) {
     if (late && c.shown) bad('#76 HQ opens again when an answer lands after Sign out');
   }
 
+  // ---- An answer lost as HQ opens (audit #141) ----
+  for (const how of ['signing in', 'an open']) {
+    const session = storage(), d = login(), p = open(html, sb, storage(), session);
+    p.lose = true;
+    try {
+      if (how === 'signing in') await p.signedIn(d, false);
+      else { p.keepToken(d.token); p.resume(); await flush(); await flush(); }
+    } catch (e) { bad('#141 ' + how + ', its answer lost: threw', e.message); }
+    if (p.screen || p.$('noload').hidden || p.$('nl-status').textContent !== 'Failed to fetch') bad('#141 ' + how + ', its answer lost: not said', p.screen);
+    if (session.getItem('mog_hq_token') !== d.token) bad('#141 ' + how + ', its answer lost: signed out');
+    p.lose = false; p.resume(); await flush();
+    if (p.screen !== 'app: Sebastian') bad('#141 Try again doesn\'t open HQ after ' + how, p.screen);
+  }
+  {
+    const p = open(html, sb, storage(), storage());
+    p.keepToken(login().token);
+    p.lose = true; p.resume(); p.signOut(); await flush(); await flush();
+    if (p.screen !== 'signin: Signed out.' || !p.$('noload').hidden) bad('#141 an answer lost after Sign out covers the form');
+  }
+  {
+    const els = {}, c = { S: { token: 'k', roles: ['warehouse'], view: 'wh-stock', rows: [] }, WH: { take() {}, fetch: async () => ({ ok: true, data: { name: 'Dan' } }) },
+      $: id => els[id] || (els[id] = { hidden: true, setAttribute() {} }), document: { querySelectorAll: () => [] },
+      has: r => r === 'warehouse', renderAll() {}, keepToken() {}, keepRoles() {}, showPass() {} };
+    vm.createContext(c);
+    vm.runInContext(slices(html, ['showLost', 'load', 'showSignin']), c, { filename: PAGE });
+    c.showLost(new Error('No answer.'), 'k'); await c.load();
+    if (!els.noload.hidden || els.app.hidden) bad('#141 the card stays over HQ once it opens');
+    c.showLost(new Error('No answer.'), 'k'); c.showSignin('');
+    if (!els.noload.hidden || els.signin.hidden) bad('#141 the card stays over the sign-in form');
+  }
+
   // ---- A server without v18 ----
   {
     const local = storage();
@@ -208,7 +247,7 @@ async function problems(html) {
   const base = await problems(html);
   if (base.length) { failed++; console.log('FAIL  remember this device:\n      ' + base.join('\n      ')); }
   else console.log('PASS  remember this device: the box, unticked for this browser only, ticked for 30 days from each open, sign out ' +
-                   'ending it on the server, a server without v18, the fake\'s rules');
+                   'ending it on the server, an answer lost as HQ opens, a server without v18, the fake\'s rules');
 
   const CONTROLS = [
     { name: 'the box ticked by default',
@@ -237,6 +276,12 @@ async function problems(html) {
     { name: '#77 an open reads the kept roles', find: "      } catch (e) { S.token = null; S.remember = false; }", replace: "        S.roles = ['hq'];\n      } catch (e) { S.token = null; S.remember = false; }" },
     { name: '#77 no answer read as a sign-in that ran out', find: '      if (!okHq && w && w.lost) throw new Error(w.lost);', replace: '' },
     { name: '#76 an answer after Sign out opens HQ', find: '      if (S.token !== token) return false;', replace: '' },
+    { name: '#141 an open whose answer is lost shows the sign-in form', find: 'load().catch(err => showLost(err, token));', replace: 'load().catch(err => showSignin(err.message));' },
+    { name: '#141 signing in, its answer lost, is told on the form', find: 'return load().catch(err => showLost(err, d.token));', replace: 'return load();' },
+    { name: '#141 an answer lost after Sign out covers the form', find: '      if (S.token !== token) return;   // signed out meanwhile\n', replace: '' },
+    { name: '#141 the card stays over HQ', find: "$('signin').hidden = true; $('noload').hidden = true; $('app').hidden = false;", replace: "$('signin').hidden = true; $('app').hidden = false;" },
+    { name: '#141 the card stays over the sign-in form', find: "$('app').hidden = true; $('noload').hidden = true; $('signin').hidden = false;", replace: "$('app').hidden = true; $('signin').hidden = false;" },
+    { name: '#141 Try again does nothing', find: "$('nl-status').textContent = 'Loading…'; resume(); };", replace: "$('nl-status').textContent = 'Loading…'; };" },
     { name: 'a server without v18 breaks signing in',
       find: "      try { await rpc('mog_hq_remember', { p_token: S.token }); } catch (e) { /* the next open asks again */ }",
       replace: "      await rpc('mog_hq_remember', { p_token: S.token });" }
