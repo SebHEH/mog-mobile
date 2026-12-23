@@ -115,7 +115,19 @@
   // (__MOG_EDITOR_HOST__.timings in the console).
   const timings = [];
 
+  // Inside the app, a session that ran out mid-page is the app's to renew (the
+  // PIN it holds): the same request goes once more. The tables on screen stay,
+  // so a save, an Undo or an Apply still meets what someone else changed
+  // meanwhile (audit #68, #105).
   async function rpc(fn, params) {
+    const r = await post(fn, params);
+    if (r.error !== 'SESSION_EXPIRED' || !SHELL || !H.token) return r;   // no H.token yet: editorPing
+    const fresh = await SHELL.token(params.p_token);
+    if (!fresh || fresh === params.p_token) return r;
+    H.token = fresh;
+    return post(fn, Object.assign({}, params, { p_token: fresh }));
+  }
+  async function post(fn, params) {
     const controller = new AbortController();
     const t = setTimeout(() => controller.abort(), TIMEOUT_MS);
     const t0 = Date.now();
@@ -132,16 +144,29 @@
       let json = null;
       try { json = JSON.parse(text); } catch (e) { json = null; }
       if (resp.status !== 200 || !json || typeof json.ok !== 'boolean') {
-        throw new Error('Supabase HTTP ' + resp.status + ' ' + String(text).substring(0, 120));
+        console.error(fn + ': HTTP ' + resp.status + ' ' + String(text).substring(0, 300));
+        throw new Error(tr('The server had a problem (HTTP ' + resp.status + '). Try again in a minute.',
+                           'El servidor tuvo un problema (HTTP ' + resp.status + '). Inténtalo de nuevo en un minuto.'));
       }
       return json;
     } catch (e) {
-      if (e && e.name === 'AbortError') throw new Error(tr('The server did not answer. Check the connection and try again.',
-                                                          'El servidor no respondió. Revisa la conexión e inténtalo de nuevo.'));
-      throw e;
+      // Our 15 seconds, or the browser's own error with no connection (a TypeError).
+      if (!e || (e.name !== 'AbortError' && e.name !== 'TypeError')) throw e;
+      console.error(fn, e);
+      throw new Error(tr('The server did not answer. Check the connection and try again.',
+                         'El servidor no respondió. Revisa la conexión e inténtalo de nuevo.'));
     } finally {
       clearTimeout(t);
     }
+  }
+
+  // The server refused a call: its own words go to the console, the person gets
+  // these (audit #70). SESSION_EXPIRED goes on as it is: the pages look for it.
+  function refused(r) {
+    if (r.error === 'SESSION_EXPIRED') return new Error('SESSION_EXPIRED');
+    console.error('Supabase refused: ' + r.error);
+    return new Error(tr('That didn’t go through. Check what you typed, or reload the page and try again.',
+                        'No se pudo completar. Revisa lo que escribiste, o recarga la página e inténtalo de nuevo.'));
   }
 
   // A sign-in answer (login or get) becomes what the page works on. A token
@@ -208,14 +233,21 @@
       throw e;
     }
   }
+  // Every row a save writes is in the tables already: an earlier try reached
+  // Supabase and only its answer was lost (audit #69).
+  function landed(ops) {
+    try { CE.applyOps(H.tables, CE.inverseOps(ops)); return true; } catch (e) { return false; }
+  }
   async function saveOrReplay(fn, args) {
     let first = null, held = null;
     for (let pass = 0; pass < 2; pass++) {
-      const out = CE.call(H.tables, fn, args);
-      if (!out.ops || !out.ops.length) return out.result;
+      if (pass === 1 && landed(first.ops)) return first.result;
+      let out = null;
+      try { out = CE.call(H.tables, fn, args); } catch (e) { if (pass === 0) throw e; console.error(e); }   // what it was about is gone
+      if (out && (!out.ops || !out.ops.length)) return out.result;
       if (pass === 0) first = out;
       else {
-        const ops = CE.mergeReplay(held, H.tables, first.ops, out.ops);
+        const ops = out && CE.mergeReplay(held, H.tables, first.ops, out.ops);
         if (!ops) {
           throw new Error(tr('Someone else changed this just now, so your change wasn\'t saved. Reload the page and make it again.',
                              'Alguien más acaba de cambiar esto, así que tu cambio no se guardó. Recarga la página y hazlo de nuevo.'));
@@ -240,7 +272,7 @@
         throw new Error(tr('Someone else changed this just now. Reload the page and try again.',
                            'Alguien más acaba de cambiar esto. Recarga la página e inténtalo de nuevo.'));
       }
-      throw new Error(r.error || 'Save failed');
+      throw refused(r);
     }
   }
 
@@ -251,7 +283,7 @@
 
   async function history(dateFrom, dateTo) {
     const r = await rpc('mog_history', { p_token: H.token, p_from: dateFrom || null, p_to: dateTo || null });
-    if (!r.ok) throw new Error(r.error === 'SESSION_EXPIRED' ? 'SESSION_EXPIRED' : String(r.error));
+    if (!r.ok) throw refused(r);
     return { rows: historyRowsFromLog_(r.data.rows), vendors: r.data.vendors || [], today: r.data.today };
   }
 
@@ -300,12 +332,12 @@
         if (/HTTP 404/.test(String(e && e.message))) return { installed: false };
         throw e;
       }
-      if (!r.ok) throw new Error(r.error === 'SESSION_EXPIRED' ? 'SESSION_EXPIRED' : String(r.error));
+      if (!r.ok) throw refused(r);
       return Object.assign({ installed: true }, r.data);
     },
     getStoreHealthReport: async function () {
       const r = await rpc('mog_editor_status', { p_token: H.token });
-      if (!r.ok) throw new Error(r.error === 'SESSION_EXPIRED' ? 'SESSION_EXPIRED' : String(r.error));
+      if (!r.ok) throw refused(r);
       return CE.call(H.tables, 'getStoreHealthReport', [r.data, (H.store && H.store.location) || window.MOG_STORE]).result;
     },
     runHealthFix: async function (args) {
@@ -316,7 +348,7 @@
       }
       if (args[0] === 'clear_lockout') {
         const r = await rpc('mog_editor_clear_lockout', { p_token: H.token });
-        if (!r.ok) throw new Error(String(r.error));
+        if (!r.ok) throw refused(r);
         return { ok: true, message: 'The PIN lockout is cleared.' };
       }
       return { ok: false, message: 'That fix is not part of the app\'s Health Check.' };
@@ -355,20 +387,7 @@
         if (!token || !(await SERVER.editorPing(token)).ok) throw new Error('SESSION_EXPIRED');
       }
       const own = Object.prototype.hasOwnProperty.call(HOST_CALLS, fn) ? HOST_CALLS[fn] : null;
-      const run = () => (own ? own(args || []) : callTool(fn, args || []));
-      let result;
-      const held = { tables: H.tables, version: H.version };
-      try {
-        result = await run();
-      } catch (e) {
-        // Ran out mid-session inside the app: renew through the app, once.
-        if (!SHELL || !e || e.message !== 'SESSION_EXPIRED' || !(await SERVER.editorPing(H.token)).ok) throw e;
-        // Renewing loaded fresh tables, but the page's draft came from the ones
-        // before: a save goes again from those, so what someone else changed
-        // meanwhile meets the CONFLICT and the merge (audit #105).
-        if (!own) { H.tables = held.tables; H.version = held.version; }
-        result = await run();
-      }
+      const result = await (own ? own(args || []) : callTool(fn, args || []));
       return { __mogEnvelope: 1, result: result, pushCatalog: false };
     }
   };
@@ -779,17 +798,16 @@
         if (plan.ops.length) {
           const a = await rpc('mog_editor_apply', { p_token: H.token, p_label: plan.label, p_by: whoName(), p_ops: plan.ops });
           if (!a.ok) {
-            if (a.error === 'SESSION_EXPIRED' && typeof window.mgeReshowGate_ === 'function') { window.mgeReshowGate_(); return; }
-            throw new Error(a.error === 'CONFLICT'
-              ? tr('That item changed just now. Reload the page and try again.', 'Ese artículo cambió hace un momento. Recarga la página e inténtalo de nuevo.')
-              : (a.error || 'Save failed'));
+            throw a.error !== 'CONFLICT' ? refused(a)
+              : new Error(tr('That item changed just now. Reload the page and try again.', 'Ese artículo cambió hace un momento. Recarga la página e inténtalo de nuevo.'));
           }
         }
       }
       const m = await rpc('mog_editor_review', { p_token: H.token, p_id: r.id, p_status: status });
-      if (!m.ok && m.error !== 'Not waiting for review') throw new Error(m.error || 'Save failed');
+      if (!m.ok && m.error !== 'Not waiting for review') throw refused(m);
     } catch (e) {
-      say(e.message, e.message);
+      if (e.message === 'SESSION_EXPIRED' && typeof window.mgeReshowGate_ === 'function') window.mgeReshowGate_();
+      else say(e.message, e.message);
       return;
     }
     if (status === 'applied') { window.location.reload(); return; }
@@ -841,7 +859,8 @@
     }
     if (r.error === 'ALREADY_UNDONE') { window.location.reload(); return; }
     if (r.error === 'SESSION_EXPIRED' && typeof window.mgeReshowGate_ === 'function') { window.mgeReshowGate_(); return; }
-    say(r.error || 'Undo failed', r.error || 'No se pudo deshacer');
+    const e = refused(r);
+    say(e.message, e.message);
   }
 
   // What the Overview page (Overview.html, spec U4) reads and does: the same

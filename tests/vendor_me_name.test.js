@@ -198,7 +198,7 @@ async function pageProblems(pageSrc, CE) {
   } catch (e) { return ['page: its functions could not be lifted: ' + e.message]; }
   for (const es of [false, true]) {
     const els = { 'vd-panel': { innerHTML: '', hidden: true } };
-    const calls = [];
+    const calls = [], said = [];
     const ctx = {
       ES: es, console, Promise,
       DAY: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
@@ -206,7 +206,7 @@ async function pageProblems(pageSrc, CE) {
       document: { getElementById: id => els[id] || null, querySelector: () => null, querySelectorAll: () => [] },
       mgeSetLeaveGuard_: () => {}, mgeGuard3_: () => {}, guard: p => p(),
       daysFromMults: CE.daysFromMults, explainHtml: () => '',
-      renderTable: () => {}, setStatus: () => {}, toast: () => {}, errText: e => String(e), reload: () => Promise.resolve(),
+      renderTable: () => {}, setStatus: t => said.push(t), toast: () => {}, errText: e => String(e), reload: () => Promise.resolve(),
       call: (fn, payload) => { calls.push([fn, JSON.parse(JSON.stringify(payload))]); return Promise.resolve({ name: payload.newName || payload.name, mode: payload.mode }); }
     };
     vm.createContext(ctx);
@@ -226,6 +226,19 @@ async function pageProblems(pageSrc, CE) {
     await vm.runInContext('save()', ctx);
     const last = calls[calls.length - 1];
     if (!last || last[0] !== 'commitSaveVendor' || last[1].meName !== 'Baldor Foods Inc') out.push('page (' + lang + '): the save doesn\'t carry the MarginEdge name, trimmed: ' + show(last));
+    // A name another vendor has: refused here, in the page's language (audit #70); its own name isn't.
+    ctx.S.vendors.push({ name: 'Sysco' });
+    const sent = calls.length;
+    for (const panel of [{ mode: 'add' }, { mode: 'edit', name: 'Baldor' }]) {
+      ctx.S.panel = panel; ctx.S.draft.name = ' sysco ';
+      await vm.runInContext('save()', ctx);
+      if (calls.length !== sent || said[said.length - 1] !== (es ? 'Ya hay un proveedor llamado "Sysco".' : 'There is already a vendor called "Sysco".')) {
+        out.push('page (' + lang + '): ' + panel.mode + ' with a taken name: ' + (calls.length !== sent ? 'sent' : said[said.length - 1]));
+      }
+    }
+    ctx.S.panel = { mode: 'edit', name: 'Baldor' }; ctx.S.draft.name = 'BALDOR';
+    await vm.runInContext('save()', ctx);
+    if (calls.length !== sent + 1) out.push('page (' + lang + '): a vendor\'s own name in another case was refused');
     if (vm.runInContext('emptyDraft().meName', ctx) !== '') out.push('page (' + lang + '): a new vendor\'s draft has no empty MarginEdge name');
   }
   if (!/else if \(t\.id === 'pn-mename'\) d\.meName = t\.value;/.test(pageSrc)) out.push('page: typing in the field doesn\'t change the draft');
@@ -271,6 +284,8 @@ const CONTROLS = [
     find: "                      meName: String(d.meName || '').trim(), contact: contact };", replace: '                      contact: contact };' },
   { name: 'the page doesn\'t fill the field from the vendor', file: PAGE_FILE,
     find: "return { name: v.name, meName: v.meName || '', mults: mults,", replace: "return { name: v.name, meName: '', mults: mults," },
+  { name: 'a vendor name already taken goes to the server', file: PAGE_FILE,
+    find: '      if (taken) {\n', replace: '      if (false) {\n' },
   { name: 'typing in the field doesn\'t change the draft', file: PAGE_FILE,
     find: "        else if (t.id === 'pn-mename') d.meName = t.value;\n", replace: '' }
 ];

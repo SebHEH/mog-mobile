@@ -1786,6 +1786,10 @@
     for (const op of again || []) {
       if (op.shift || op.rename) { out.push(op); continue; }
       const was = rowIn(oldT, op.t, op.key), now = rowIn(freshT, op.t, op.key);
+      // An item by this name was added meanwhile (this save's own first try, its
+      // answer lost and the draft changed since, or someone else's): not twice (audit #69).
+      if (!was && !now && op.t === 'items' && freshT.items.some(x => s_(x.name).toLowerCase() === s_(op.after.name).toLowerCase() &&
+          !rowIn(oldT, 'items', x.id))) return null;
       if (!was && !now) { out.push(op); continue; }        // this save's own new row
       if (!was || !now) return null;                     // a row they added or removed
       const theirs = changed(op.t, was, now);

@@ -824,10 +824,12 @@
   }
 
   function getFilters() {
+    var from = document.getElementById('date-from').value||'', to = document.getElementById('date-to').value||'';
+    var turned = from && to && from > to;   // the two dates picked the other way round
     return {
       vendorFilter: document.getElementById('vendor-filter').value,
-      dateFrom:     document.getElementById('date-from').value||'',
-      dateTo:       document.getElementById('date-to').value||''
+      dateFrom:     turned ? to : from,
+      dateTo:       turned ? from : to
     };
   }
 

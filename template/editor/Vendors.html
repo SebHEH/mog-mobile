@@ -464,6 +464,11 @@
       var d = S.draft, edit = S.panel.mode === 'edit';
       var name = edit ? S.panel.name : d.name.trim(), newName = d.name.trim();
       if (!newName) { setStatus(T('Give the vendor a name.', 'Ponle un nombre al proveedor.'), 'err'); return Promise.resolve(false); }
+      var taken = S.vendors.filter(function (v) { return v.name.toLowerCase() === newName.toLowerCase() && !(edit && v.name === name); })[0];
+      if (taken) {
+        setStatus(T('There is already a vendor called "' + taken.name + '".', 'Ya hay un proveedor llamado "' + taken.name + '".'), 'err');
+        return Promise.resolve(false);
+      }
       if (d.mults.some(function (m) { return !(Number(m) >= 0) || String(m) === ''; })) {
         setStatus(T('Each order size is a number of days, 0 or more.', 'Cada tamaño de pedido es un número de días, 0 o más.'), 'err');
         return Promise.resolve(false);

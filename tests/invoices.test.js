@@ -278,7 +278,8 @@ function deletionProblems(Fk) {
 function makeTab(sb, srcOf) {
   const store = new Map();
   const ctx = {
-    console, setTimeout, clearTimeout, AbortController, URLSearchParams,
+    console: { log() {}, info() {}, warn() {}, error() {} },   // host.js logs the raw text of what it puts in words (audit #70)
+    setTimeout, clearTimeout, AbortController, URLSearchParams,
     fetch: sb.fetchFn(),
     localStorage: { getItem: k => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) },
     location: { search: '', hash: '', href: '', reload() {}, replace() {} },
@@ -375,7 +376,14 @@ function viewProblems(srcOf, data) {
     const ctx = {};
     vm.createContext(ctx);
     vm.runInContext('var LANG = "en";\n' + sliceConst(page, 'T') + '\n' +
-      slices(page, ['t', 'esc', 'fmtDateDisplay', 'invoiceRows', 'invStatus', 'invoicesTableHtml']), ctx);
+      slices(page, ['t', 'esc', 'fmtDateDisplay', 'invoiceRows', 'invStatus', 'invoicesTableHtml', 'getFilters']), ctx);
+    // Custom dates picked the wrong way round are read as the same window (audit #70).
+    const box = { 'vendor-filter': 'ALL', 'date-from': '2026-12-20', 'date-to': '2026-12-01' };
+    ctx.document = { getElementById: id => ({ value: box[id] }) };
+    const f = ctx.getFilters();
+    box['date-to'] = '';
+    const open = ctx.getFilters();
+    if (!same([f.dateFrom, f.dateTo, open.dateFrom, open.dateTo], ['2026-12-01', '2026-12-20', '2026-12-20', ''])) out.push('tab: the dates sent: ' + JSON.stringify([f, open]));
     const all = ctx.invoiceRows(withOdd(data), 'ALL'), sysco = ctx.invoiceRows(withOdd(data), 'Sysco');
     if (!same([all.expected, all.scanned, all.missing], [EXP, SCAN, MISS])) out.push('tab: counts ' + JSON.stringify([all.expected, all.scanned, all.missing]));
     if (!same([sysco.expected, sysco.scanned], [SYSCO.length, SYSCO.filter(o => o.invoice).length]) || sysco.orders.some(o => o.vendor !== 'Sysco')) {
@@ -440,6 +448,8 @@ const CONTROLS = [
     find: "stat(scanned, 'invScanned', 'ok')", replace: "stat(orders.length, 'invScanned', 'ok')" },
   { name: 'phone view: the vendor\'s name unescaped', file: 'template/index.html',
     find: "'<span class=\"inv-vendor\">' + escapeHtml(o.vendor) + '</span>'", replace: "'<span class=\"inv-vendor\">' + o.vendor + '</span>'" },
+  { name: 'tab: dates the wrong way round are refused', file: 'apps-script/OrderHistory.html',
+    find: 'var turned = from && to && from > to;', replace: 'var turned = false;' },
   { name: 'tab: the vendor filter ignored', file: 'apps-script/OrderHistory.html',
     find: "    if (vendorFilter && vendorFilter !== 'ALL') orders = orders.filter(function(o) { return o.vendor === vendorFilter; });\n", replace: '' },
   { name: 'tab: no "Not scanned yet" tag', file: 'apps-script/OrderHistory.html',

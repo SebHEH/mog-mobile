@@ -28,6 +28,10 @@
 //     it's worked out again, a replay that would change another item's card, a
 //     deleted area with an item kept elsewhere, and a phone's one-day add
 //     applied for good, which changes that item alone
+//   - a session that ran out in the app is renewed under an Undo, an Apply and
+//     a Dismiss too, with no PIN card (audit #68); a save whose answer was lost,
+//     sent again, lands once (#69); a server's or a browser's own words reach
+//     the console, never the person (#70)
 //   - a token in the URL goes to the gate's validate-first path
 // Planted-defect controls in host.js (and catalogEdit.js's save order) must
 // each be caught.
@@ -86,7 +90,8 @@ function makeServer() {
 function makeTab(sb, slug, srcOf, opts) {
   const store = new Map((opts && opts.storage) || []);
   const ctx = {
-    console, setTimeout, clearTimeout, AbortController, URLSearchParams,
+    console: { log() {}, info() {}, warn() {}, error() {} },   // host.js logs the raw text of what it puts in words (audit #70)
+    setTimeout, clearTimeout, AbortController, URLSearchParams,
     fetch: sb.fetchFn(),
     localStorage: { getItem: k => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) },
     location: { search: (opts && opts.search) || '', hash: '', href: '', reload() {}, replace(u) { ctx.__replaced = u; } },
@@ -272,7 +277,110 @@ async function runSuite(srcOf) {
     try { await e.t.tool(e.tok, 'commitUpsertItem', pagePayload(t2, { name: 'Tofu' })); } catch (x) { /* refused is fine too */ }
     const t3 = s.tables.items.find(i => i.id === 'ITEM-0003');
     if (t3.par !== 15 || t3.pack !== 'BOX') fail('expired', 'the draft saved again after a second conflict: ' + JSON.stringify(t3));
+    // Undo, Apply and Dismiss after the session ran out: done, with no PIN card
+    // (audit #68). An Undo and an Apply still refuse what someone changed since.
+    const own = makeServer(), st = own.stores.get('zzedit');
+    const said = [];
+    let cards = 0;
+    const page = async () => {
+      const shell = { lang: () => 'en', open() {}, token: async () => own.handle('mog_editor_login', { p_slug: 'zzedit', p_pin: '4321' }).data.token };
+      const t = makeTab(own, 'zzedit', srcOf, { search: '?embed=1', globals: { parent: { MOG_SHELL: shell },
+        mgeReshowGate_: () => { cards++; }, mgeConfirm_: o => { said.push(o.msg.en); if (o.onConfirm) o.onConfirm(); } } });
+      await t.run('editorAuth', '4321');
+      return { t, host: t.ctx.__MOG_EDITOR_HOST__ };
+    };
+    const settle = () => new Promise(r => setTimeout(r, 20));
+    const par = () => st.tables.items.find(i => i.id === 'ITEM-0002').par;
+    const setPar = async p => { const x = await page(); await x.t.tool(x.t.H().token, 'commitUpsertItem', pagePayload(clone(st.tables.items.find(i => i.id === 'ITEM-0002')), { par: p })); };
+    const flag = (qid, to) => ({ qid, at: 'fake', cycle: '2026-10-18', by: 'Maria', active: true, review: 'open', kind: 'par_today', vendor: 'Amazon', id: 'ITEM-0002', parBefore: 1, parAfter: to });
+    await setPar(7);
+    let u = await page();
+    st.sessions.clear();
+    u.host.overview.undo(u.t.H().changes[0].id); await settle();
+    if (par() !== 1 || cards) fail('expired', 'Undo after the session ran out: par ' + par() + ', ' + cards + ' PIN cards');
+    st.quickEdits = [flag(921, 4), flag(922, 6)];
+    u = await page();
+    st.sessions.clear();
+    await u.host.doReview(u.t.H().reviews.find(r => r.id === 921), 'applied');
+    st.sessions.clear();
+    await u.host.doReview(u.t.H().reviews.find(r => r.id === 922), 'dismissed');
+    if (par() !== 4 || st.quickEdits.map(q => q.review).join() !== 'applied,dismissed' || cards) fail('expired', 'Apply and Dismiss after the session ran out: par ' + par() + ', ' + st.quickEdits.map(q => q.review).join() + ', ' + cards + ' PIN cards');
+    st.quickEdits = [flag(923, 6)];
+    u = await page();
+    await setPar(9);
+    st.sessions.clear(); said.length = 0;
+    await u.host.doReview(u.t.H().reviews[0], 'applied');
+    if (par() !== 9 || !/changed just now/.test(said.join())) fail('expired', 'Apply over their change: par ' + par() + ', said ' + said.join());
+    st.sessions.clear(); said.length = 0;
+    u.host.overview.undo(u.t.H().changes[0].id); await settle();
+    if (par() !== 9 || !/has changed since/.test(said.join())) fail('expired', 'Undo over their change: par ' + par() + ', said ' + said.join());
   } catch (e) { fail('expired', 'threw: ' + (e.stack || e)); }
+
+  // ---- A save that landed, its answer lost, sent again (audit #69) ----
+  try {
+    const lost = async (fn, args, again, between) => {
+      const own = makeServer(), st = own.stores.get('zzedit');
+      const t = makeTab(own, 'zzedit', srcOf), tok = (await t.run('editorAuth', '4321')).token, real = t.ctx.fetch;
+      let n = 0;
+      t.ctx.fetch = async (u, o) => { const r = await real(u, o); if (/apply$/.test(u) && ++n === 1) throw new TypeError('Failed to fetch'); return r; };
+      const go = async a => { try { await t.tool(tok, fn, ...a); return 'saved'; } catch (e) { return e.message; } };
+      const one = await go(args);
+      if (between) await between(own);
+      const two = await go(again || args);
+      return { one, two, st, t, log: (st.changeLog || []).length };
+    };
+    const mint = { mode: 'add', name: 'Mint', vendor: 'Sysco', pack: 'CS', par: 3, active: true, useMult: true, eligibleVendors: [], areaName: 'Walk-in' };
+    const areas = ['Walk-in', 'Dry Storage', 'Freezer'].map(n => ({ name: n, origName: n }));
+    for (const [what, fn, args] of [['an added item', 'commitUpsertItem', [mint]],
+      ['an added vendor', 'commitSaveVendor', [{ mode: 'add', name: 'Costco', mults: [1, 0, 0, 0, 0, 0, 0], cutoff: '', meName: '', contact: {} }]],
+      ['a renamed vendor', 'commitSaveVendor', [{ mode: 'edit', name: 'Amazon', newName: 'Amazon Business', mults: [1, 0, 0, 0, 0, 0, 0], cutoff: '', meName: '', contact: {} }]],
+      ['an added area', 'commitStorageAreasDraft', [[{ name: 'Bar', origName: null }].concat(areas)]],
+      ['a deleted item', 'commitDeleteItem', ['ITEM-0003']],
+      ['an import', 'commitImportItems', [{ newVendors: ['Costco'], items: [{ name: 'Mint', primaryVendor: 'Costco', eligible: [], sku: '', category: '' }] }]]]) {
+      const r = await lost(fn, args);
+      if (!/did not answer/.test(r.one) || r.two !== 'saved' || r.log !== 1) fail('lost', what + ': "' + r.one + '", then "' + r.two + '", ' + r.log + ' changes logged');
+      if (!sameTables(r.st.tables, r.t.H().tables)) fail('lost', what + ': the editor\'s copy differs from Supabase');
+    }
+    // The draft corrected before the second click: not a second Mint.
+    let r = await lost('commitUpsertItem', [mint], [Object.assign({}, mint, { par: 4 })]);
+    if (r.st.tables.items.filter(i => i.name === 'Mint').length !== 1 || !/Someone else changed this/.test(r.two)) fail('lost', 'an add corrected and sent again: ' + r.two + ', ' + r.st.tables.items.filter(i => i.name === 'Mint').length + ' Mints');
+    // Another item instead: both are there.
+    r = await lost('commitUpsertItem', [mint], [Object.assign({}, mint, { name: 'Basil' })]);
+    if (r.two !== 'saved' || r.st.tables.items.filter(i => i.name === 'Mint' || i.name === 'Basil').length !== 2) fail('lost', 'another item after a lost answer: ' + r.two);
+    // Someone puts Rice in the new area before it's saved again: Rice stays there.
+    r = await lost('commitStorageAreasDraft', [[{ name: 'Bar', origName: null }].concat(areas)], null, async own => {
+      const t = makeTab(own, 'zzedit', srcOf), tok = (await t.run('editorAuth', '4321')).token;
+      await t.tool(tok, 'commitUpsertItem', { mode: 'edit', lookup: 'ITEM-0005', name: 'Rice', vendor: 'Sysco', pack: 'BAG', par: 4, active: true, useMult: true, eligibleVendors: [], areaName: 'Bar' });
+    });
+    if (r.two !== 'saved' || !r.st.tables.pickRows.some(p => p.id === 'ITEM-0005' && p.area === 'Bar')) fail('lost', 'Rice left the new area: ' + r.two);
+  } catch (e) { fail('lost', 'threw: ' + (e.stack || e)); }
+
+  // ---- What went wrong, in the person's language (audit #70) ----
+  try {
+    for (const es of [false, true]) {
+      const own = makeServer(), raw = [];
+      const t = makeTab(own, 'zzedit', srcOf, { storage: [['mog_edit_lang', es ? 'es' : 'en']], globals: { console: Object.assign({}, console, { error: (...a) => raw.push(a.map(x => (x && x.message) || String(x)).join(' ')) }) } });
+      const tok = (await t.run('editorAuth', '4321')).token;
+      const says = async (fn, ...a) => { raw.length = 0; try { await t.tool(tok, fn, ...a); return 'saved'; } catch (e) { return e.message; } };
+      const check = (what, got, want, logged) => {
+        if (got !== want) fail('words', (es ? 'es ' : 'en ') + what + ' says: ' + got);
+        if (!logged.test(raw.join())) fail('words', (es ? 'es ' : 'en ') + what + ': the console has ' + raw.join());
+      };
+      const edit = { mode: 'edit', lookup: 'ITEM-0002', name: 'Tape', vendor: 'Amazon', pack: 'EA', par: 200000, active: true, useMult: false, eligibleVendors: ['Amazon'], areaName: '' };
+      const handle = own.handle.bind(own);
+      own.handle = (fn, b) => (/editor_(apply|undo)$/.test(fn) ? { ok: false, error: 'REJECTED: new row for relation "items" violates check constraint' } : handle(fn, b));
+      const refused = es ? 'No se pudo completar. Revisa lo que escribiste, o recarga la página e inténtalo de nuevo.' : 'That didn’t go through. Check what you typed, or reload the page and try again.';
+      check('a refused save', await says('commitUpsertItem', edit), refused, /violates check constraint/);
+      own.handle = handle;
+      own.httpFor.mog_editor_apply = 503;
+      check('HTTP 503', await says('commitUpsertItem', Object.assign({}, edit, { par: 2 })),
+            es ? 'El servidor tuvo un problema (HTTP 503). Inténtalo de nuevo en un minuto.' : 'The server had a problem (HTTP 503). Try again in a minute.', /PGRST202/);
+      delete own.httpFor.mog_editor_apply;
+      own.down = true;
+      check('no connection', await says('commitUpsertItem', Object.assign({}, edit, { par: 2 })),
+            es ? 'El servidor no respondió. Revisa la conexión e inténtalo de nuevo.' : 'The server did not answer. Check the connection and try again.', /Failed to fetch/);
+    }
+  } catch (e) { fail('words', 'threw: ' + (e.stack || e)); }
 
   // ---- Count lists and cards stay in step (2026-12-22) ----
   try {
@@ -301,7 +409,7 @@ async function runSuite(srcOf) {
     await x.b.t.tool(x.b.tok, 'commitSetItemsVendor', ['ITEM-0002'], 'Chef Center', true);
     const lime = { id: 'ITEM-0001', area: 'Freezer' };
     const first = await saveAs(x.a, 'commitReorderPickPath', 'Chef Center', [lime, { id: 'ITEM-0003', area: 'Freezer' }]);
-    if (!/Item not found/.test(first)) fail('lists', 'the save on a deleted item answered ' + (first || 'saved'));
+    if (!/Someone else changed this/.test(first)) fail('lists', 'the save on a deleted item answered ' + (first || 'saved'));
     const second = await saveAs(x.a, 'commitReorderPickPath', 'Chef Center', [lime]);
     if (!/Someone else changed this/.test(second)) fail('lists', 'the draft saved again after a failed save answered ' + (second || 'saved'));
     if (x.card('ITEM-0002') !== 'Amazon,Sysco,Chef Center' || !/Chef Center@/.test(x.lists('ITEM-0002'))) fail('lists', 'Tape lost Chef Center: ' + x.card('ITEM-0002') + ' ' + x.lists('ITEM-0002'));
@@ -583,8 +691,18 @@ const CONTROLS = [
     find: '      if (!was || !now) return null;                     // a row they added or removed\n', replace: '' },
   { name: 'the same draft saved again overwrites theirs (#66)', scenario: 'merge',
     find: '      H.tables = drawn.tables; H.version = drawn.version;\n', replace: '' },
-  { name: 'a save after the session ran out overwrites theirs (#105)', scenario: 'expired',
-    find: '        if (!own) { H.tables = held.tables; H.version = held.version; }\n', replace: '' },
+  { name: 'a renewed session loads fresh tables under the page\'s draft (#105)', scenario: 'expired',
+    find: '    H.token = fresh;\n    return post(', replace: '    H.token = fresh;\n    await refresh();\n    return post(' },
+  { name: 'a session that ran out is not renewed under an Undo or an Apply (#68)', scenario: 'expired',
+    find: '    const fresh = await SHELL.token(params.p_token);', replace: '    const fresh = null;' },
+  { name: 'a save whose answer was lost is sent as a new one (#69)', scenario: 'lost',
+    find: '      if (pass === 1 && landed(first.ops)) return first.result;\n', replace: '' },
+  { name: 'an add corrected after a lost answer lands twice (#69)', scenario: 'lost', file: CE_FILE,
+    find: "if (!was && !now && op.t === 'items' && ", replace: "if (false && op.t === 'items' && " },
+  { name: 'the server\'s own words reach the person (#70)', scenario: 'words',
+    find: '      throw refused(r);\n    }\n  }\n', replace: '      throw new Error(r.error);\n    }\n  }\n' },
+  { name: 'the browser\'s own words reach the person (#70)', scenario: 'words',
+    find: "if (!e || (e.name !== 'AbortError' && e.name !== 'TypeError')) throw e;", replace: "if (!e || e.name !== 'AbortError') throw e;" },
   { name: 'a draft saved again after a second conflict overwrites theirs (#105)', scenario: 'expired',
     find: '      H.tables = drawn.tables; H.version = drawn.version;\n', replace: '' },
   { name: 'a draft saved again after a failed save takes a vendor off someone else\'s item', scenario: 'lists',

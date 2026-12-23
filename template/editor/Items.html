@@ -853,7 +853,7 @@
         if (parChanged) markAdjusted(it.id);
         return reload().then(function () {
           S.busy = false;
-          var warn = res.areaError ? T(' The storage area didn’t save: ', ' El área no se guardó: ') + res.areaError : '';
+          var warn = res.areaError ? T(' The storage area didn’t save. Choose it again.', ' El área no se guardó. Elígela de nuevo.') : '';
           if (edit) {
             S.draft = draftFrom(byId(res.id)); S.base = JSON.stringify(S.draft); S.dirty = false; mgeSetLeaveGuard_(null);
             renderPanel(); setStatus(T('Saved.', 'Guardado.') + warn, warn ? 'err' : 'ok');
