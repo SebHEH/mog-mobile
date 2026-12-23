@@ -13,5 +13,8 @@ node_modules/
 .DS_Store
 Thumbs.db
 
+# Python (validate.py imports build.py)
+__pycache__/
+
 # Editor previews for Supabase test stores (build.py --preview): never published
 _preview/

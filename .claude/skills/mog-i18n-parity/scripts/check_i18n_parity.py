@@ -3,17 +3,19 @@
 
 The old version of this file was a full fork of
 ~/.claude/skills/i18n-parity-checker/scripts/check_i18n_parity.py whose ONLY
-intentional divergence was the `--all` glob target (MOG's modals live in
-apps-script/*.html, not the repo root). Per the checker-script-sync skill's
+intentional divergence was the `--all` glob target (MOG's pages live in
+apps-script/ and template/, not the repo root). Per the checker-script-sync skill's
 "push toward fewer copies" rule, the fork is now a wrapper: `--all` is expanded
-HERE to apps-script/*.html and everything else — all parsing logic, modes,
+HERE to MOG's pages and everything else — all parsing logic, modes,
 output, exit codes — is the canonical script's. Parser fixes land in the
 canonical copy, never here.
 
 Usage (unchanged):
     python scripts/check_i18n_parity.py <modal.html> [<modal2.html> ...]
-    python scripts/check_i18n_parity.py --all        # every apps-script/*.html + template/index.html
+    python scripts/check_i18n_parity.py --all        # every apps-script/*.html and template/editor/*.html + template/index.html
 
+On the Manage pages (template/editor/) it compares the en/es spans; their other
+strings are T('English', 'Spanish') calls, which it doesn't read.
 `--all` also checks the PWA's template/index.html (its per-entry `T` glossary,
 compared entry by entry by the canonical checker since 2026-10-01). build.py
 copies the template into every store folder, so the copies are not checked
@@ -40,10 +42,13 @@ def main(argv):
                  "\nSync global skills first (Claude-SKills repo: sync-skills.ps1).")
     args = argv[1:]
     if "--all" in args:
-        files = sorted(glob.glob(os.path.join(ROOT, "apps-script", "*.html")))
-        if not files:
-            print("--all matched no files under apps-script/")
-            return 2
+        files = []
+        for folder in ("apps-script", os.path.join("template", "editor")):
+            found = sorted(glob.glob(os.path.join(ROOT, folder, "*.html")))
+            if not found:
+                print("--all matched no files under " + folder)
+                return 2
+            files += found
         pwa = os.path.join(ROOT, "template", "index.html")
         if not os.path.exists(pwa):
             print("--all: template/index.html not found, so the PWA glossary would go unchecked")

@@ -13,7 +13,8 @@
 //     missed, or a generated page edited by hand: it fails;
 //   - a store still on the old build carries its own stores.json: its address,
 //     name, concept and storage key, its Supabase slug, its theme and icon;
-//   - a folder per store in stores.json, and no other built store folder.
+//   - a folder per store in stores.json, and no other built store folder;
+//   - a build that fails writes nothing, however late it fails (audit #85).
 // Each has a planted-defect control, and each legal canary state passes.
 //
 // Run bare: node tests/build_output.test.js. A passing run ends with "build_output: ALL PASS".
@@ -22,6 +23,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const F = require('./fake_apps_script.js');
 
 const REPO = path.resolve(__dirname, '..');
 const PY = process.env.PYTHON || 'python';
@@ -49,7 +51,7 @@ function build(edit) {
     for (const n of INPUTS) fs.cpSync(path.join(REPO, n), path.join(dir, n), { recursive: true });
     if (edit) edit(dir);
     const r = spawnSync(PY, ['-B', path.join(dir, 'build.py')], { encoding: 'utf8' });
-    if (r.status !== 0) throw new Error('build.py: ' + (r.stderr || r.stdout || String(r.error)).slice(-400));
+    if (r.status !== 0) throw Object.assign(new Error('build.py: ' + (r.stderr || r.stdout || String(r.error)).slice(-400)), { left: storeFolders(dir) });
     return read(dir, storeFolders(dir).concat('hq', 'supabase', 'index.html'));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
@@ -128,6 +130,21 @@ try {
     const f = check(built, files, stores, canary);
     say(ok ? !f.length : f.length > 0, (ok ? 'allowed: ' : 'control caught: ') + what + (ok || !f.length ? '' : ' (' + f[0].slice(0, 90) + ')'), f);
   }
+
+  // HQ's page is built after the stores: with it broken, no store folder may be there.
+  const leftBy = planted => {
+    try {
+      build(d => {
+        const edit = (f, a, b) => fs.writeFileSync(path.join(d, f), F.plant(fs.readFileSync(path.join(d, f), 'utf8'), a, b));
+        edit('template/hq/index.html', '/*__MOG_HQ__*/null', 'null');
+        if (planted) edit('build.py', '            build_all(True)', '            pass');
+      });
+    } catch (e) { if (!e.left) throw e; return e.left; }
+    throw new Error('build.py took an HQ page with no placeholder');
+  };
+  const left = leftBy(false);
+  say(!left.length, 'a build that fails writes nothing', left);
+  say(leftBy(true).length > 0, 'control caught: build.py writes before everything is rendered');
 } catch (e) { say(false, 'threw: ' + (e.stack || e)); }
 console.log(failed ? 'build_output: ' + failed + ' FAILED' : 'build_output: ALL PASS');
 process.exit(failed ? 1 : 0);

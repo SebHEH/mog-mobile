@@ -88,7 +88,7 @@ function sqlRowKeys() {
   return out;
 }
 function sqlReserved() {
-  const m = /if v_slug in \(([^)]*)\) then/.exec(SQL);
+  const m = /if v_slug in \(([^)]*)\) then/.exec(SQL39);
   return m ? m[1].split(',').map(s => s.trim().replace(/^'|'$/g, '')) : [];
 }
 
@@ -355,7 +355,7 @@ function buildChecks(plant) {
     'sys.path.insert(0, ' + JSON.stringify(REPO) + ')',
     'import build',
     'stores = json.loads(sys.argv[1])',
-    'out = {}',
+    'out = {"reserved": sorted(build.RESERVED_SLUGS)}',
     'try:',
     '    build.validate_stores([dict(slug="nodeploy", concept="Roll Play", location="X BOH", ns="s_nodeploy")])',
     '    out["noEditor"] = "accepted"',
@@ -381,6 +381,7 @@ function buildChecks(plant) {
   const line = (r.stdout || '').split('\n').find(l => l.indexOf('RESULT ') === 0);
   if (!line) { fail('build', 'python: ' + (r.stderr || r.stdout).slice(-400)); return fails; }
   const out = JSON.parse(line.slice(7));
+  if (JSON.stringify(out.reserved) !== JSON.stringify(sqlReserved().sort())) fail('build', 'reserved ' + out.reserved + ' vs the SQL\'s ' + sqlReserved());
   if (out.noEditor !== 'refused') fail('build', 'a store with no /exec and no app editor was accepted');
   if (out.api !== false) fail('build', 'the page still carries an /exec address');
   if (!/"zzhq26"/.test(out.hub) || /"zzhq26t"/.test(out.hub) || !/"rpr"/.test(out.hub)) fail('build', 'the hub list: ' + out.hub.slice(0, 200));
@@ -417,6 +418,8 @@ const PLANTS = [
     old: "['counts', 'count'],", neu: '' },
   { name: 'the hub lists a test store', where: 'build', bites: 'build',
     py: code => code.replace('import build', 'import build\n_inj = build.inject_hub_registry\ndef _all(stores, d):\n    return _inj([dict(e, test=False) if e.get("test") else e for e in stores], d)\nbuild.inject_hub_registry = _all') },
+  { name: 'a reserved address missing from build.py', where: 'build', bites: 'build',
+    py: code => code.replace('import build', 'import build\nbuild.RESERVED_SLUGS = build.RESERVED_SLUGS - {"docs"}') },
   { name: 'build.py takes a store with neither /exec nor the app editor', where: 'build', bites: 'build',
     py: code => code.replace('import build', 'import build\n_v = build.validate_stores\nbuild.validate_stores = lambda s: _v([dict(e, editor="supabase") for e in s])') }
 ];

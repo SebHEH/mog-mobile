@@ -11,7 +11,7 @@ description: Audit the MOG PWA layer — template/index.html (~6100 lines) + tem
 
 - **In scope:** `template/index.html` + `template/sw.js` only. This is the PWA layer — ships via `python build.py` + git push (GitHub Pages), never clasp. Bump `CACHE_VERSION` in `template/sw.js` on any shell change.
 - **Out of scope:** the `apps-script/*.html` modals (→ `appsscript-codebase-audit`), the `.gs` backend, the generated `<slug>/` dirs (overwritten by build — never edit; audit the `template/` source).
-- **i18n note:** the PWA does NOT use a `var T = {en, es}` glossary. It localizes inline with `state.lang === 'en' ? '...' : '...'`. So `mog-i18n-parity` does NOT apply here — finding unlocalized strings is a manual grep (see below).
+- **i18n note:** most strings are in the `T` glossary (`{ en, es }` per entry), which `mog-i18n-parity`'s `--all` compares. The rest switch inline with `state.lang === 'en' ? '...' : '...'`: finding an unlocalized one is a manual grep (see below).
 
 ## Standing finding categories (where the bugs hide)
 
@@ -44,7 +44,7 @@ Also worth a glance but historically clean: XSS in hand-built HTML (vendor names
    python .claude/skills/mog-pwa-audit/scripts/pwa_scan.py
    ```
 
-   It prints, for `template/index.html`: [1] `getElementById`/`$('…')` references with no matching `id=` in the markup (the **dead-gate detector** — this is the check that catches the `uiIsInteractive_` class of bug), [2a] undefined CSS vars with **no fallback** (high signal — render as nothing, the `--text-1` class of typo), [2b] undefined vars **with** a fallback (low signal — harmless, always resolves to the fallback), and [3] leftover `console.log/debug/info` lines. Exit is **advisory** (1 if any candidates, 0 if clean) — a hit is a *candidate to eyeball*, not a confirmed bug (a dynamically-created id and a dead reference look identical to a grep; only you can tell them apart). The scanner removes the mechanical 80%; the categories below are the 20% it can't judge.
+   It prints, for `template/index.html` and each Manage page in `template/editor/`: [1] `getElementById`/`$('…')` references with no matching `id=` in the markup (the **dead-gate detector** — this is the check that catches the `uiIsInteractive_` class of bug), [2a] undefined CSS vars with **no fallback** (high signal — render as nothing, the `--text-1` class of typo), [2b] undefined vars **with** a fallback (low signal — harmless, always resolves to the fallback), and [3] leftover `console.log/debug/info` lines. Exit is **advisory** (1 if any candidates, 0 if clean) — a hit is a *candidate to eyeball*, not a confirmed bug (a dynamically-created id and a dead reference look identical to a grep; only you can tell them apart). The scanner removes the mechanical 80%; the categories below are the 20% it can't judge.
 
 1. **Read the whole file, not excerpts.** It's ~6100 lines but cohesive; an audit that skims misses the dead-gate class of bug (the gate looked fine in isolation — only reading it against the markup revealed the mismatch). Budget for a full read of `index.html` + `sw.js`.
 2. **Cross-check every DOM reference against the markup.** This is the single highest-yield move — every `getElementById`/`querySelector`/`classList` call is a claim about the HTML that may have rotted.

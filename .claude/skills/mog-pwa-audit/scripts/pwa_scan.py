@@ -8,7 +8,7 @@ misses things. This script does them in <1s so the human pass starts from a
 list of concrete candidates and spends its judgment on the categories that
 actually need it (unlocalized strings, stale comments, class-mismatch logic).
 
-What it scans (all in template/index.html unless noted):
+What it scans, in template/index.html and each Manage page in template/editor/:
 
   1. Dangling DOM-id references — every getElementById('X') / $('X') whose 'X'
      never appears as id="X"/id='X' in the markup. THIS is the check that would
@@ -42,7 +42,7 @@ from pathlib import Path
 
 # scripts -> mog-pwa-audit -> skills -> .claude -> repo root
 REPO_ROOT = Path(__file__).resolve().parents[4]
-DEFAULT_FILE = REPO_ROOT / "template" / "index.html"
+DEFAULT_FILES = [REPO_ROOT / "template" / "index.html"] + sorted((REPO_ROOT / "template" / "editor").glob("*.html"))
 
 # getElementById('x'), getElementById("x"), and the $('x') / $("x") helper.
 _ID_REF_RE = re.compile(r"""(?:getElementById|\$)\(\s*['"]([^'"]+)['"]\s*\)""")
@@ -88,18 +88,7 @@ def scan(text):
     }
 
 
-def main(argv):
-    target = DEFAULT_FILE
-    if len(argv) >= 3 and argv[1] == "--file":
-        target = Path(argv[2])
-    elif len(argv) > 1:
-        print(__doc__)
-        return 2
-
-    if not target.is_file():
-        print("ERROR: file not found: " + str(target))
-        return 2
-
+def report(target):
     text = target.read_text(encoding="utf-8", errors="replace")
     r = scan(text)
     print("Scanned: " + str(target))
@@ -150,7 +139,23 @@ def main(argv):
 
     print("RESULT: %s (advisory -- every hit needs the human eyeball the skill describes)"
           % ("CANDIDATES FOUND" if found else "clean"))
-    return 1 if found else 0
+    print("")
+    return found
+
+
+def main(argv):
+    targets = DEFAULT_FILES
+    if len(argv) >= 3 and argv[1] == "--file":
+        targets = [Path(argv[2])]
+    elif len(argv) > 1:
+        print(__doc__)
+        return 2
+
+    for target in targets:
+        if not target.is_file():
+            print("ERROR: file not found: " + str(target))
+            return 2
+    return 1 if any([report(t) for t in targets]) else 0
 
 
 if __name__ == "__main__":

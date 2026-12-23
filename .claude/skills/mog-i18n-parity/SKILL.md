@@ -13,7 +13,7 @@ Every modal session that touches strings used to end with a hand-count — *"102
 python .claude/skills/mog-i18n-parity/scripts/check_i18n_parity.py --all
 ```
 
-`--all` scans every `apps-script/*.html` plus the PWA's `template/index.html`. Or pass explicit files:
+`--all` scans every `apps-script/*.html`, the Manage pages in `template/editor/` and the PWA's `template/index.html`. Or pass explicit files:
 
 ```
 python .claude/skills/mog-i18n-parity/scripts/check_i18n_parity.py apps-script/ManageItems.html
@@ -24,11 +24,11 @@ Exit code 0 = parity everywhere (skips count as pass), 1 = at least one mismatch
 ## What it checks (two auto-detected modes)
 
 - **Mode B — JS glossary** (`var T = { en: {...}, es: {...} }`): the 6 interactive modals (AdminReset, ManageItems, ManageVendors, OrderHistory, ReorderPickPath, StorageAreas). Compares the two key sets and reports keys missing from either side, duplicate keys, and order drift (a key inserted in one block but appended in the other — passes the count test but warns here).
-- **Mode A — dual-span** (`class="en"` / `class="es"`): no page uses it since HowToUse was retired (2026-10-20); kept for any future static-help page. Compares span counts; each `.en` content span needs a sibling `.es`.
+- **Mode A — dual-span** (`class="en"` / `class="es"`): the six Manage pages in `template/editor/`. Their other strings are `T('English', 'Spanish')` calls, which the script doesn't read: check those by eye. Compares span counts; each `.en` content span needs a sibling `.es`.
 - **Per-entry glossary** (`T = { titles: {...}, msg: { key: { en: '...', es: '...' } } }`): the PWA's `template/index.html`. Every entry must hold both `en` and `es`, and a key declared twice in one section is reported (the second silently wins). A problem names the key path: `MISSING from T.es (present in EN): msg.today   [line L]`. The 10 store folders are `build.py` copies of the template, so checking it covers them. The root hub page is not checked: its `<body class="en">` is a language-mode class, which the dual-span count would misread as an untranslated span.
 - **Neither → SKIP** (counts as pass): English-only or non-bilingual files.
 
-Baseline (2026-10-20, `--all` passes 10, skips 2): StorageAreas 14 keys, template/index.html 208 entries; read the other counts off a clean `--all` run. Import Vendor's 6 keys left ManageVendors on 2026-10-20. If a count drops below these after an edit, you removed a key — intended or not, the script tells you which one.
+Baseline (2026-12-23, `--all` passes 16, skips 2): template/index.html 295 entries; read the other counts off a clean `--all` run. If a count drops below these after an edit, you removed a key — intended or not, the script tells you which one.
 
 ## How to read a failure
 
@@ -39,7 +39,7 @@ Baseline (2026-10-20, `--all` passes 10, skips 2): StorageAreas 14 keys, templat
 
 ## The script is a thin wrapper — logic lives in the canonical
 
-`scripts/check_i18n_parity.py` is a logic-free wrapper over the canonical `~/.claude/skills/i18n-parity-checker/scripts/check_i18n_parity.py` (converted from a full fork on 2026-06-10 per the [[checker-script-sync]] push-toward-fewer-copies rule). The wrapper's only job is expanding `--all` to `apps-script/*.html` plus `template/index.html` before delegating; all parsing logic, modes, and exit codes are the canonical's. Parser fixes land in the canonical copy, never here — if this wrapper ever grows parsing logic, that's drift.
+`scripts/check_i18n_parity.py` is a logic-free wrapper over the canonical `~/.claude/skills/i18n-parity-checker/scripts/check_i18n_parity.py` (converted from a full fork on 2026-06-10 per the [[checker-script-sync]] push-toward-fewer-copies rule). The wrapper's only job is expanding `--all` to `apps-script/*.html`, `template/editor/*.html` and `template/index.html` before delegating; all parsing logic, modes, and exit codes are the canonical's. Parser fixes land in the canonical copy, never here — if this wrapper ever grows parsing logic, that's drift.
 
 ## Composition with other skills
 

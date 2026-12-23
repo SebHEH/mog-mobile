@@ -28,6 +28,8 @@ Usage:
                               # _preview/ (git-ignored); builds nothing else
 """
 
+import contextlib
+import io
 import json
 import os
 import re
@@ -91,12 +93,10 @@ EDITOR_PAGES  = {'index.html':    ('EditorHome', 'Editor', 'home'),
 EDITOR_ASSETS = ('catalogEdit.js', 'meImport.js', 'host.js')
 SCRIPTLET_RE  = re.compile(r'<\?!=\s*(.*?)\s*\?>', re.S)
 
-# Slugs that would collide with our repo structure.
-RESERVED_SLUGS = {
-    'template', '_build_scripts', 'sw.js', 'manifest.webmanifest',
-    'stores.json', 'build.py', 'readme', 'readme.md',
-    'hq',   # HQ control (generate_hq)
-}
+# Slugs that would collide with our repo structure: mog.store_create's list
+# (the gate hq_stores holds the two equal).
+RESERVED_SLUGS = {'hq', 'docs', 'icons', 'supabase', 'template', 'tests', 'scripts',
+                  'brand', 'assets', 'editor', 'preview'}
 
 # Supabase's rule (mog.stores, mog.provision_store, the Move this store to
 # Supabase prompt): a slug it refuses could be built and published but never
@@ -678,22 +678,30 @@ def main():
     supabase   = read_supabase_project()
     themes     = read_concept_themes()
 
-    print(f"[stores] generating {len(stores)} store directory(ies)"
-          + (" — DRY RUN, no writes" if dry_run else ""))
-    for entry in stores:
-        print(f"  {entry['concept']} — {entry['location']}  ({entry['slug']})")
-        generate_store(entry, template_html, template_sw, dry_run, order_math, supabase)
-        if entry.get('editor') == 'supabase':
-            generate_editor(os.path.join(ROOT, entry['slug']), entry, entry['slug'], entry['location'], supabase, themes, dry_run)
+    def build_all(dry):
+        print(f"[stores] generating {len(stores)} store directory(ies)"
+              + (" — DRY RUN, no writes" if dry else ""))
+        for entry in stores:
+            print(f"  {entry['concept']} — {entry['location']}  ({entry['slug']})")
+            generate_store(entry, template_html, template_sw, dry, order_math, supabase)
+            if entry.get('editor') == 'supabase':
+                generate_editor(os.path.join(ROOT, entry['slug']), entry, entry['slug'], entry['location'], supabase, themes, dry)
 
-    print("[hub] registry injection")
-    inject_hub_registry(stores, dry_run)
+        print("[hub] registry injection")
+        inject_hub_registry(stores, dry)
 
-    print("[hq] HQ control")
-    generate_hq(supabase, dry_run)
+        print("[hq] HQ control")
+        generate_hq(supabase, dry)
 
-    print("[close] Supabase's nightly close")
-    generate_close_shared(dry_run)
+        print("[close] Supabase's nightly close")
+        generate_close_shared(dry)
+
+    if not dry_run:
+        # A silent dry run first, so a bad input stops the build before the
+        # first write, not halfway through the stores (audit #85).
+        with contextlib.redirect_stdout(io.StringIO()):
+            build_all(True)
+    build_all(dry_run)
 
     print("[done]" + (" (dry-run, no files written)" if dry_run else ""))
 

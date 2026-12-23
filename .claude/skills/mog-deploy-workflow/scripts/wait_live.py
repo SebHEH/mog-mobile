@@ -24,7 +24,7 @@ landed a few commits back). --timeout is in minutes for Pages (default 10);
 --ci-timeout is in minutes for the CI run once Pages is live (default 30:
 GitHub has queued a gates run 20 minutes after the push, 2026-12-02). Exit 0 =
 live everywhere and gates passed; 1 = gates failed; 2 = timed out or refused
-(a CI time-out says whether the run had started).
+(a CI time-out says whether the run had started, or that GitHub didn't answer).
 
 Pure stdlib, Python 3.
 """
@@ -47,12 +47,13 @@ def git(*args):
 
 
 def fetch(url):
+    """(the text, '') or ('', why there is none)."""
     try:
         req = urllib.request.Request(url, headers={'User-Agent': 'mog-wait-live', 'Cache-Control': 'no-cache'})
         with urllib.request.urlopen(req, timeout=20) as r:
-            return r.read().decode('utf-8', 'replace')
-    except Exception:
-        return ''
+            return r.read().decode('utf-8', 'replace'), ''
+    except Exception as e:
+        return '', str(e)
 
 
 def main():
@@ -98,7 +99,7 @@ def main():
     tries = 0
     while waiting and time.time() < deadline:
         tries += 1
-        waiting = [(p, t) for p, t in waiting if t not in fetch(SITE + p + '?x=%d' % random.randrange(10 ** 9))]
+        waiting = [(p, t) for p, t in waiting if t not in fetch(SITE + p + '?x=%d' % random.randrange(10 ** 9))[0]]
         if waiting:
             print('try %d: %d of %d not live yet (%s)' % (tries, len(waiting), len(checks), ', '.join(sorted({p.split('/')[0] for p, _ in waiting}))))
             sys.stdout.flush()
@@ -109,9 +110,10 @@ def main():
     print('PAGES LIVE: %d files serve the new build (try %d)' % (len(checks), tries))
 
     ci_deadline = time.time() + a.ci_timeout * 60
-    last = None   # the run's status at the last look; None = no run yet
+    last, why = None, ''   # the run's status at the last look (None = no run yet); why GitHub didn't answer it
     while time.time() < ci_deadline:
-        runs = json.loads(fetch(RUNS + sha) or '{}').get('workflow_runs', [])
+        text, why = fetch(RUNS + sha)
+        runs = json.loads(text or '{}').get('workflow_runs', [])
         gates = [r for r in runs if r.get('name') == 'gates']
         if gates:
             last = gates[0].get('status')
@@ -119,8 +121,11 @@ def main():
                 ok = gates[0].get('conclusion') == 'success'
                 print('CI gates: %s  %s' % (gates[0].get('conclusion'), gates[0].get('html_url', '')))
                 sys.exit(0 if ok else 1)
-        time.sleep(20)
-    if last is None:
+        time.sleep(60)   # GitHub answers 60 calls an hour without a token
+    if why:
+        print('TIMED OUT: GitHub did not answer the last look for the gates run on %s (%s), so its result is not known; '
+              'Pages is live. Read https://github.com/SebHEH/mog-mobile/actions' % (sha[:7], why))
+    elif last is None:
         print('TIMED OUT: the gates run on %s has not started after %g minutes (GitHub queues it late '
               'sometimes); Pages is live. Rerun with a longer --ci-timeout, or read %s%s' % (sha[:7], a.ci_timeout, RUNS, sha))
     else:
