@@ -42,8 +42,6 @@
   // word (straight apostrophes, as the stores' rows have them).
   const NAMES = { 'roll-play': 'Roll Play', teasnyou: 'Teas\'n You', an: 'ĂN', leid: 'Lei\'d Poke' };
   const PREFIX = { 'roll-play': 'rp', teasnyou: 'tny', an: 'an', leid: 'leid' };
-  // mog.store_create's reserved web addresses: folders the site has at its root.
-  const RESERVED = ['hq', 'docs', 'icons', 'supabase', 'template', 'tests', 'scripts', 'brand', 'assets', 'editor', 'preview'];
   const TZ = [['America/New_York', 'Eastern (New York)'], ['America/Chicago', 'Central (Chicago)'], ['America/Denver', 'Mountain (Denver)'],
               ['America/Phoenix', 'Arizona (Phoenix)'], ['America/Los_Angeles', 'Pacific (Los Angeles)']];
   const LOCK = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-6z"/><path d="M11 16a1 1 0 1 0 2 0a1 1 0 0 0 -2 0"/><path d="M8 11v-4a4 4 0 1 1 8 0v4"/></svg>';
@@ -149,10 +147,12 @@
 
   function create(hq) {
     const { $, esc } = hq;
-    const K = { form: blank(), created: null, edit: null, edited: null, pinFor: null, mpOpen: false, busy: false, msg: {},
-                delFor: null, delPreview: null, delTyped: '', deleted: null };
+    const fresh = () => ({ form: blank(), created: null, edit: null, edited: null, pinFor: null, mpOpen: false, busy: false, msg: {},
+                           delFor: null, delPreview: null, delTyped: '', deleted: null });
+    const K = fresh();
+    // Sign out: no typed PIN, form or open Delete stays (audit #76).
+    function clear() { Object.assign(K, fresh()); for (const v of ['stores', 'newstore', 'editstore']) $('v-' + v).innerHTML = ''; }
     const data = () => hq.S.data;
-    const ready = () => !!data() && Object.prototype.hasOwnProperty.call(data(), 'managerPin');
     const when = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); };
     const items = st => (st.tables && Array.isArray(st.tables.items) ? st.tables.items.length : null);
     const status = (key, text, bad) => '<div class="status' + (bad ? ' bad' : '') + '" id="st-' + key + '-status" role="status">' + esc(text || '') + '</div>';
@@ -162,10 +162,10 @@
     // ---- The Stores page ----
     function pinTag(st) {
       if (st.pinSetAt) return '<span class="tag ok">Set here ' + esc(when(st.pinSetAt)) + (st.pinSetBy ? ' · ' + esc(st.pinSetBy) : '') + '</span>';
-      return st.hasPin ? '<span class="tag">From its Sheet</span>' : '<span class="tag warn">None</span>';
+      return st.hasPin ? '<span class="tag">Set before HQ</span>' : '<span class="tag warn">None</span>';
     }
     function closeTag(st) {
-      return st.closeDirect ? '<span class="tag ok">Supabase, 12:00 AM</span>' : '<span class="tag warn">' + (st.isTest ? 'Off' : 'Its Sheet, 3:30 AM') + '</span>';
+      return st.closeDirect ? '<span class="tag ok">Supabase, 12:00 AM</span>' : '<span class="tag warn">Off</span>';
     }
     function rowHtml(st) {
       const n = items(st);
@@ -220,7 +220,7 @@
     function managerCard() {
       const mp = data().managerPin, real = data().stores.filter(st => !st.isTest).length, all = data().stores.length;
       const m = msgOf('mp');
-      const tag = !mp ? '<span class="tag warn">Not one PIN yet: each Sheet set its own</span>'
+      const tag = !mp ? '<span class="tag warn">Not set yet</span>'
         : mp.everyStore ? '<span class="tag ok">One PIN for all ' + all + ' stores · set ' + esc(when(mp.setAt)) + ' by ' + esc(mp.setBy) + '</span>'
         : '<span class="tag warn">Not at every store: set it again</span>';
       const form = !K.mpOpen ? '' :
@@ -299,13 +299,10 @@
         '"</b>. Its page at /' + esc(d.slug) + '/ and its stores.json entry go in about 2 minutes.</span></div></div></section>';
     }
     function renderStores() {
+      if (!data()) return;   // signed out while Delete read what the store holds
       const head = '<div class="page-head"><div><h1 id="st-h">Stores</h1>' +
-        '<p>Every store, its PIN and its nightly close. A new store is made here, all in Supabase: no Sheet, no Apps Script.</p></div>' +
-        (ready() ? '<div class="actions"><button type="button" class="btn primary big" data-nav="newstore">New store</button></div>' : '') + '</div>';
-      if (!ready()) {
-        $('v-stores').innerHTML = head + '<section class="card"><p class="help" style="margin:0">This page needs schema v26 in Supabase. Until it runs, a store\'s PIN is set in its Sheet.</p></section>';
-        return;
-      }
+        '<p>Every store, its PIN and its nightly close. A new store is made here.</p></div>' +
+        '<div class="actions"><button type="button" class="btn primary big" data-nav="newstore">New store</button></div></div>';
       const all = data().stores, real = all.filter(st => !st.isTest), tests = all.filter(st => st.isTest);
       const keys = ORDER.concat(Array.from(new Set(real.map(st => st.concept))).filter(k => ORDER.indexOf(k) < 0));
       const groups = keys.map(k => [k, real.filter(st => st.concept === k)]).filter(g => g[1].length);
@@ -314,7 +311,7 @@
         '<div class="stats">' +
         stat('STORES', real.length, tests.length ? 'and ' + hq.plural(tests.length, 'test store') : 'no test stores') +
         stat('NIGHTLY CLOSE', real.filter(st => st.closeDirect).length + ' of ' + real.length, 'by Supabase, from 12:00 AM') +
-        stat('PINS SET HERE', real.filter(st => st.pinSetAt).length + ' of ' + real.length, 'the rest came from each Sheet') + '</div>' +
+        stat('PINS SET HERE', real.filter(st => st.pinSetAt).length + ' of ' + real.length, 'the rest were set before HQ') + '</div>' +
         (msgOf('list').text ? status('list', msgOf('list').text, msgOf('list').bad) : '') +
         createdCard() + editedCard() + deletedCard() + managerCard() +
         groups.map(g => '<section class="card" aria-label="' + esc(hq.conceptName(g[0])) + '"><div class="card-head">' +
@@ -329,7 +326,6 @@
     // ---- New store ----
     function brandOf() { return BRAND[K.form.concept] || BRAND['roll-play']; }
     function renderNew() {
-      if (!ready()) { hq.go('stores'); return; }
       const f = K.form, b = brandOf();
       const top = 'border-top:4px solid ' + b.line;
       const step = n => '<span class="step" style="background:' + b.solid + ';color:' + b.ink + '">' + n + '</span>';
@@ -411,7 +407,7 @@
     }
     function renderEdit() {
       const f = K.edit, st = f && hq.storeBy(f.slug);
-      if (!ready() || !f || !st) { hq.go('stores'); return; }
+      if (!f || !st) { hq.go('stores'); return; }
       const b = BRAND[f.concept] || BRAND['roll-play'], top = 'border-top:4px solid ' + b.line;
       const m = msgOf('es');
       const can = !editMissing(f) && editChanges(f).length > 0 && !K.busy;
@@ -457,6 +453,8 @@
     // lost with it (audit #116).
     const LOST = {
       edit: () => ' It may have saved: press Save changes again to be sure.',
+      pin: () => ' The PIN may have changed: save it again to be sure.',
+      managerPin: () => ' The PIN may have changed: save it again to be sure.',
       create: slug => ' The store may have been made: reload the page first. If it\'s listed, tell Claude "Publish ' + slug + '".',
       retire: slug => ' The store may be gone: reload the page first. If it is, tell Claude "Remove ' + slug + '".'
     };
@@ -464,10 +462,10 @@
       K.busy = true; K.lost = false;
       try {
         const r = await hq.rpc('mog_hq_stores', { p_token: hq.S.token, p_action: action, p_row: row });
-        if (!r.ok && r.error === 'SESSION_EXPIRED') { hq.signedOut('Your sign-in ran out. Sign in again.'); return null; }
+        if (!r.ok && r.error === 'SESSION_EXPIRED') { K.msg[key] = null; hq.signedOut('Your sign-in ran out. Sign in again.'); return null; }
         if (!r.ok) { say(key, String(r.error || 'Not saved.').replace(/^REJECTED: /, '').replace(/^./, c => c.toUpperCase()) + '.', true); return null; }
         return r.data;
-      } catch (err) { K.lost = true; say(key, err.message + (LOST[action] ? LOST[action](row.slug) : ''), true); return null; }
+      } catch (err) { K.lost = true; say(key, err.message.replace(/\.?$/, '.') + (LOST[action] ? LOST[action](row.slug) : ''), true); return null; }
       finally { K.busy = false; }
     }
     async function saveNew() {
@@ -503,9 +501,7 @@
       const row = editRow(f), d = await send('edit', row, 'es');
       if (!d) {
         if (K.lost) f.sent = Object.assign({}, f.sent, row);
-        let m = K.msg.es;
-        // Before schema v40, the server knows no edit action (v26's or v39's refusal).
-        if (m && /HQ can create a store,/.test(m.text)) m = { text: 'Edit store needs schema v40 in Supabase. Until it runs, a store can\'t be edited here.', bad: true };
+        const m = K.msg.es;
         editDerived(); if (m) say('es', m.text, m.bad); return;
       }
       // After a lost answer the server may say "nothing to change": the card
@@ -549,10 +545,6 @@
       const d = await send('retirePreview', { slug }, 'del');
       if (K.delFor !== slug) return;
       if (d) { K.delPreview = d; K.msg.del = null; }
-      // Before schema v39, the server knows no such action (v26's refusal).
-      else if (/HQ can create a store, or set a PIN or the manager PIN/.test((K.msg.del || {}).text || '')) {
-        K.msg.del = { text: 'Delete needs schema v39 in Supabase. Until it runs, a test store can\'t be deleted here.', bad: true };
-      }
       renderStores();
       const el = $('st-del-confirm'); if (el && el.focus) el.focus();
     }
@@ -630,9 +622,9 @@
       if (view === 'newstore') renderNew();
       if (view === 'editstore') renderEdit();
     }
-    return { views: ['stores', 'newstore', 'editstore'], render, click, input, change, K };
+    return { views: ['stores', 'newstore', 'editstore'], render, click, input, change, clear, K };
   }
 
   root.HQStores = { create, locationOf, suggestSlug, suggestAbbr, createRow, missing, blank, rowsSummary, confirmOk, ROW_WORDS,
-                    siteOf, formFrom, editRow, editMissing, editChanges, NAMES, RESERVED, BRAND, ORDER };
+                    siteOf, formFrom, editRow, editMissing, editChanges, NAMES, BRAND, ORDER };
 })(typeof window !== 'undefined' ? window : globalThis);

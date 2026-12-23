@@ -242,19 +242,7 @@
     .cell-in[aria-invalid="true"] { border: 2px solid var(--bad); }
     .note-box { padding: 12px 14px; border-radius: 12px; background: var(--ground); font-size: 14px; color: var(--ink2); }
     .note-box.warn { background: var(--warn-bg); color: var(--warn); }
-    /* The Elpis page's setup steps and store lines (schema v19) */
-    .el-step { display: flex; gap: 14px; align-items: flex-start; padding: 16px; margin: 6px 0; border-radius: 12px; border: 2px solid transparent; }
-    .el-step.cur { background: var(--ground); border-color: var(--ink); }
-    .el-dot { width: 30px; height: 30px; flex: none; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--line2); background: #fff; color: var(--muted);
-              display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 700; }
-    .el-dot.cur { background: var(--ink); border-color: var(--ink); color: #fff; }
-    .el-dot.ok { background: var(--ok); border-color: var(--ok); color: #fff; }
-    .el-body { flex: 1; min-width: 0; }
-    .el-body h3 { margin: 4px 0 8px; font-size: 16px; }
-    .el-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
-    .el-lines { margin-top: 10px; }
     .el-line { padding: 12px 0; border-bottom: 1px solid var(--hair); }
-    .el-fix { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--ground); font-size: 14px; }
     .err { margin: 0; font-size: 14px; font-weight: 600; color: var(--bad); }
     .panel h2 { font-size: 19px; }
     [id^="v-wh-"] > .status:empty { display: none; }
@@ -470,7 +458,7 @@
           <section class="card"><div class="scroll" id="links"></div><div class="status" id="links-status" role="status"></div></section>
         </section>
 
-        <!-- Stores and New store (schema v26), Edit store (v39); stores.js fills them -->
+        <!-- Stores and New store (schema v26), Edit store (v40); stores.js fills them -->
         <section class="view" id="v-stores" aria-labelledby="st-h" hidden></section>
         <section class="view" id="v-newstore" aria-labelledby="ns-h" hidden></section>
         <section class="view" id="v-editstore" aria-labelledby="es-h" hidden></section>
@@ -492,9 +480,8 @@
     const CFG = window.MOG_HQ || {};
     const CE = window.CatalogEdit;
     const CONCEPTS = CFG.concepts || {};
-    // The brand kit's concept marks; the others get their identity colour.
-    const MARK = { 'roll-play': 'rp-mark.svg', teasnyou: 'tny-mark.svg' };
-    const DOT = { 'roll-play': '#53D3A5', teasnyou: '#D1AA5D', leid: '#E81383', an: '#EB8534' };
+    // The brand kit's concept marks; no known concept gets a grey dot.
+    const MARK = { 'roll-play': 'rp-mark.svg', teasnyou: 'tny-mark.svg', an: 'an-mark.svg', leid: 'leid-mark.svg' };
     const SIDES = ['BOH', 'FOH'];
     const DAY = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
     const DAY3 = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -543,9 +530,8 @@
     function readKept() {
       try {
         S.remember = !!localStorage.getItem('mog_hq_token');
-        const st = S.remember ? localStorage : sessionStorage;
-        S.token = st.getItem('mog_hq_token'); S.roles = JSON.parse(st.getItem('mog_hq_roles') || 'null');
-      } catch (e) { S.token = null; S.roles = null; S.remember = false; }
+        S.token = (S.remember ? localStorage : sessionStorage).getItem('mog_hq_token');
+      } catch (e) { S.token = null; S.remember = false; }
     }
     function keep(key, v) {
       try {
@@ -554,9 +540,9 @@
       } catch (e) { /* signs in again next time */ }
     }
     function keepToken(t) { S.token = t; keep('mog_hq_token', t || null); if (!t) { keepRoles(null); S.remember = false; } }
-    // hq, warehouse or both, from the sign-in (schema v13); null = not known
-    // (a sign-in from before it), and load() asks for both.
-    function keepRoles(r) { S.roles = Array.isArray(r) ? r : null; keep('mog_hq_roles', S.roles ? JSON.stringify(S.roles) : null); }
+    // hq, warehouse or both, from the sign-in; null = HQ just opened, and
+    // load() asks for both: a role may have been given since (audit #77).
+    function keepRoles(r) { S.roles = Array.isArray(r) ? r : null; }
     // A remembered device's sign-in runs 30 days from now: asked at sign-in
     // and each time HQ opens there, so a device used monthly never asks
     // again. A sign-in that's over is load()'s to show; a server without v18
@@ -571,6 +557,8 @@
       keepToken(d.token);
       keepRoles(d.roles);
       await remember();
+      // Someone else than before: a fresh page, so nothing typed is left for them (audit #76).
+      if (S.name && S.name !== d.name) { location.reload(); return true; }
       return load();
     }
     // A kept sign-in carries on, a remembered device's 30 days starting
@@ -582,7 +570,7 @@
     // anywhere stops working.
     function signOut() {
       const t = S.token;
-      keepToken(null); S.data = null; if (WH) WH.clear(); showSignin('Signed out.');
+      keepToken(null); S.data = null; if (WH) WH.clear(); if (ST) ST.clear(); showSignin('Signed out.');
       if (t) rpc('mog_hq_signout', { p_token: t }).catch(() => { /* a server without v18: it runs out by itself */ });
     }
     const has = role => !S.roles || S.roles.indexOf(role) >= 0;
@@ -605,6 +593,7 @@
     // ---- Sign in ----
     function showSignin(msg) {
       $('app').hidden = true; $('signin').hidden = false; $('si-status').textContent = msg || '';
+      document.querySelectorAll('#app .status').forEach(el => { el.textContent = ''; });   // a save cut short said "Saving…"
       $('si-code-f').hidden = !S.invite; $('si-pass2-f').hidden = !S.invite;
       $('si-title').textContent = S.invite ? 'Use your HQ invite' : 'HQ sign in';
       $('si-pass-l').textContent = S.invite ? 'Choose a passphrase (12 characters or more)' : 'Passphrase';
@@ -642,6 +631,7 @@
         $('si-pass').value = ''; $('si-pass2').value = ''; $('si-code').value = '';
         S.invite = false;
         await signedIn(r.data, $('si-remember').checked);
+        $('si-remember').checked = false;   // the next person ticks it for themselves
       } catch (err) { $('si-status').textContent = err.message; }
       finally { $('si-go').disabled = false; }
     };
@@ -651,14 +641,16 @@
     // asked for only when the person has its role; with no roles known, both,
     // and the roles are what answered.
     async function load() {
-      const wantHq = has('hq'), wantWh = has('warehouse') && !!WH;
-      const res = await Promise.all([wantHq ? rpc('mog_hq_data', { p_token: S.token }) : null, wantWh ? WH.fetch() : null]);
+      const wantHq = has('hq'), wantWh = has('warehouse') && !!WH, token = S.token;
+      const res = await Promise.all([wantHq ? rpc('mog_hq_data', { p_token: token }) : null, wantWh ? WH.fetch() : null]);
+      if (S.token !== token) return false;   // signed out meanwhile
       const h = res[0], w = res[1], okHq = !!(h && h.ok), okWh = !!(w && w.ok);
+      if (!okHq && w && w.lost) throw new Error(w.lost);   // no answer isn't a sign-in that ran out
       if (!okHq && !okWh) {
         const e = (h && h.error) || (w && w.error) || 'SESSION_EXPIRED';
         keepToken(null); showSignin(e === 'SESSION_EXPIRED' || e === 'NOT_ALLOWED' ? 'Your sign-in ran out. Sign in again.' : e); return false;
       }
-      if (!S.roles) keepRoles((okHq ? ['hq'] : []).concat(okWh ? ['warehouse'] : []));
+      if (!S.roles && !(w && w.lost)) keepRoles((okHq ? ['hq'] : []).concat(okWh ? ['warehouse'] : []));
       S.data = okHq ? h.data : null;
       S.name = okHq ? h.data.name : w.data.name;
       if (okWh) WH.take(w.data);
@@ -667,7 +659,6 @@
       $('nav-hq').hidden = !okHq; $('nav-recent').hidden = !okHq;
       $('nav-wh').hidden = !okWh; $('nav-wh-history').hidden = !okWh;
       if (okHq) {
-        S.data.libraries = S.data.libraries || [];   // none before schema v12
         if (!S.rows.length) S.rows = [blankRow()];
         const first = conceptKeys().find(k => storesOf(k).length) || conceptKeys()[0];
         for (const v of ['rollout', 'vendor']) if (!S.concept[v]) S.concept[v] = first;
@@ -689,7 +680,7 @@
     function conceptName(k) { return CONCEPTS[k] || k || 'No concept'; }
     function storesOf(concept) { return S.data.stores.filter(s => (s.concept || '') === (concept || '')); }
     function markHtml(k) {
-      return MARK[k] ? '<img src="' + MARK[k] + '" alt="">' : '<span class="dot" style="background:' + (DOT[k] || '#b9b8b1') + '"></span>';
+      return MARK[k] ? '<img src="' + MARK[k] + '" alt="">' : '<span class="dot" style="background:#b9b8b1"></span>';
     }
     const plain = s => String(s || '').replace(/[’‘]/g, "'");
     // "Roll Play Rosslyn BOH" is "Rosslyn BOH" under its concept.
@@ -729,7 +720,7 @@
     }
     function tileHtml(view, s) {
       const on = !!S.pick[view][s.slug] && usable(s);
-      const meta = !usable(s) ? 'Still on the Sheet' : s.tables.items.length ? plural(s.tables.items.length, 'item') : 'Empty, ready to set up';
+      const meta = !usable(s) ? 'Not reachable' : s.tables.items.length ? plural(s.tables.items.length, 'item') : 'Empty, ready to set up';
       return '<button type="button" class="tile" data-tile="' + esc(s.slug) + '" data-view="' + view + '" aria-pressed="' + on + '"' + (usable(s) ? '' : ' disabled') + '>' +
         '<span class="box">' + TICK + '</span><span class="tile-text"><span class="tile-name">' + esc(shortName(s)) + '</span>' +
         '<span class="tile-meta">' + esc(meta) + '</span></span></button>';
@@ -1190,9 +1181,9 @@
         if (!r.ok) {
           if (r.error === 'SESSION_EXPIRED') { keepToken(null); showSignin('Your sign-in ran out. Sign in again; nothing was saved.'); return false; }
           S.busy = false;
-          await load();
+          const fresh = await load().catch(() => false);
           say('bad', r.error === 'CONFLICT'
-            ? 'Something changed since HQ loaded it (' + (r.detail || '') + '). Nothing was saved anywhere. HQ reloaded: check and save again.'
+            ? 'Something changed since HQ loaded it (' + (r.detail || '') + '). Nothing was saved anywhere. ' + (fresh ? 'HQ reloaded: check and save again.' : 'Reload the page, then save again.')
             : 'Nothing was saved anywhere: ' + r.error);
           return false;
         }
@@ -1210,7 +1201,9 @@
         say('good', done);
         return true;
       } catch (err) {
-        say('bad', 'Not saved: ' + err.message);
+        S.busy = false;
+        const fresh = await load().catch(() => false);
+        say('bad', err.message.replace(/\.?$/, '. ') + 'It may have saved: ' + (fresh ? 'check before you save it again.' : 'reload the page and check before you save it again.'));
         return false;
       } finally { S.busy = false; }
     }

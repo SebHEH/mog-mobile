@@ -26,7 +26,7 @@
       : names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names.join(''));
     const L = { sel: null, filter: 'running', confirm: null, more: {}, concept: null };
 
-    const all = () => (Array.isArray(hq.S.data.ltos) ? hq.S.data.ltos : []);
+    const all = () => hq.S.data.ltos;
     const ofConcept = () => all().filter(l => l.concept === L.concept);
     const byId = id => all().find(l => l.id === id) || null;
     const who = by => String(by || '').replace(/^HQ · /, '');
@@ -166,16 +166,10 @@
     // ---- The page ----
     function render() {
       if (!L.concept) L.concept = hq.S.concept.rollout || hq.conceptKeys()[0];
-      const known = Array.isArray(hq.S.data.ltos);
       $('lt-concept').innerHTML = '<span class="mark">' + hq.markHtml(L.concept) + '</span><label class="select"><span class="sr">Concept</span><select data-lto-concept>' +
         hq.conceptKeys().map(k => { const n = all().filter(l => l.concept === k).length;
           return '<option value="' + esc(k) + '"' + (k === L.concept ? ' selected' : '') + '>' + esc(hq.conceptName(k)) + (n ? ' · ' + plural(n, 'LTO') : '') + '</option>'; }).join('') +
         '</select>' + hq.CHEV + '</label>';
-      if (!known) {
-        $('lt-filters').innerHTML = '';
-        $('lt-cols').innerHTML = '<p class="empty">The LTO list needs schema v14 in Supabase.</p>';
-        return;
-      }
       const list = ofConcept(), running = list.filter(l => l.status === 'running');
       const shown = list.filter(l => L.filter === 'all' || (L.filter === 'running') === (l.status === 'running'));
       $('lt-filters').innerHTML = [['running', 'Running · ' + running.length], ['finished', 'Finished · ' + (list.length - running.length)], ['all', 'All · ' + list.length]]
@@ -252,7 +246,7 @@
     function badge() {
       const el = $('lt-badge');
       if (!el) return;
-      const n = Array.isArray(hq.S.data && hq.S.data.ltos) ? hq.S.data.ltos.filter(l => l.status === 'running').length : 0;
+      const n = hq.S.data ? all().filter(l => l.status === 'running').length : 0;
       el.hidden = !n; el.textContent = n;
     }
 
