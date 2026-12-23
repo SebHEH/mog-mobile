@@ -27,7 +27,8 @@
 //     Items opens on a link's filter; the Overview uses healthRows
 //   - kept: signed in again on their own PIN card, the two pages keep unsaved
 //     edits with Save drawn on, and load fresh with none; a half-typed rename
-//     counts as unsaved (audit #138)
+//     counts as unsaved; Escape over the import sheet leaves the item under it
+//     open, and the sheet unsaved (audit #138)
 // Each has a planted-defect control.
 //
 // Run bare: node tests/manage_pages.test.js
@@ -308,6 +309,13 @@ function problems(srcOf) {
     vm.runInContext("on['ar-list input']({ target: { id: 'ar-rename-input' } });", c);
     if (vm.runInContext('marked', c) !== 1) fail('kept', AREAS + ': a half-typed rename is not unsaved');
   }
+  for (const sheet of [false, true]) {
+    const keys = /document\.addEventListener\('keydown', function \(e\) \{[\s\S]*?\n {6}\}\);/.exec(srcOf(ITEMS))[0];
+    let closed = 0;
+    vm.runInNewContext(keys, { S: { panel: {} }, closePanel: () => { closed++; },
+      document: { querySelector: s => (sheet && s.indexOf('#mei-ov') >= 0 ? {} : null), addEventListener: (t, f) => f({ key: 'Escape' }) } });
+    if (closed !== (sheet ? 0 : 1)) fail('kept', ITEMS + ': Escape ' + (sheet ? 'over the import sheet closes the item under it' : 'no longer closes the open item'));
+  }
 
   // ---- wiring ----
   {
@@ -462,6 +470,8 @@ const CONTROLS = [
     find: '      if (MGE_LEAVE_GUARD) { renderBar(); return; }', replace: '      renderBar(); return;' },
   { name: 'a half-typed rename doesn\'t count as unsaved (#138)', scenario: 'kept', file: AREAS,
     find: "if (e.target.id === 'ar-rename-input') markDirty();", replace: "if (e.target.id === 'ar-rename-input') renderBar();" },
+  { name: 'Escape over the import sheet closes the item under it (#138)', scenario: 'kept', file: ITEMS,
+    find: ', #mei-ov', replace: '' },
   { name: 'the vendor panel outgrows a narrow window (#143)', scenario: 'wiring', file: VENDORS,
     find: 'inset: 0; align-self: stretch; z-index: 40;', replace: 'inset: 0; z-index: 40;' },
   { name: 'Items takes any view', scenario: 'wiring', file: ITEMS,
