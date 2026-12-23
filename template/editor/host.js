@@ -14,9 +14,7 @@
 //                           is sent with mog_editor_apply, then kept locally
 // It loads before the page's own scripts (build.py puts it first in <head>),
 // needs window.MOG_SUPABASE = { url, key, slug }, window.MOG_EDITOR_PAGE
-// (which page this is) and window.CatalogEdit. On sign-in it fills the data
-// the Apps Script page would have had baked in (VENDOR_TABLE, AREA_LIST,
-// PICK_DATA), which each page reads in its start-up function.
+// (which page this is) and window.CatalogEdit.
 //
 // Links: every page links the others as BASE_URL + '?page=<name>', and
 // build.py sets BASE_URL to index.html (Editor Home), so Editor Home sends
@@ -76,7 +74,8 @@
   // goes to the app, which opens it beside the sidebar.
   if (!SHELL && window.parent === window && typeof window.matchMedia === 'function' &&
       window.matchMedia('(pointer: fine) and (min-width: 900px)').matches) {
-    location.replace('../#' + ROUTE);
+    const filter = linkQuery(new URLSearchParams(location.search));
+    location.replace('../#' + ROUTE + (filter ? '?' + filter : ''));
     return;
   }
   if (SHELL) {
@@ -88,8 +87,7 @@
     const params = new URLSearchParams(location.search);
     const want = params.get('page');
     if (want && want !== 'editor' && PAGES[want]) {
-      params.delete('page');
-      const rest = params.toString();
+      const rest = linkQuery(params);
       location.replace(PAGES[want] + (rest ? '?' + rest : ''));
     }
   }
@@ -179,22 +177,16 @@
     H.reviews = data.reviews || [];   // schema v7: phones' "just today" edits waiting for review
     H.version = data.catalogVersion;
     H.store = data.store;
-    window.VENDOR_LIST = CE.vendorList(H.tables);
     if (data.store.abbr) window.MOG_ABBR = data.store.abbr;
     fillPage();
-    // Manage Items keeps its own item cache between opens; the tables here
-    // are always fresh, so mark that cache stale (its own invalidation key).
-    try { localStorage.setItem('mog_lastMutationTs', String(Date.now())); } catch (e) { /* no cache, no problem */ }
     mountChanges();
     return true;
   }
 
-  // What the Apps Script page would have had baked in, from the tables.
   // Editor Home's Health Check tile opens the Overview, where the Health
   // check is now; a tool not in the app shows as coming soon.
   function fillPage() {
-    if (PAGE === 'vendors') window.VENDOR_TABLE = CE.call(H.tables, 'getVendorTableData', []).result;
-    else if (PAGE === 'home' && Array.isArray(window.HOME_SECTIONS)) {
+    if (PAGE === 'home' && Array.isArray(window.HOME_SECTIONS)) {
       for (const sec of window.HOME_SECTIONS) {
         for (const c of sec.cards || []) {
           if (c.page === 'healthcheck') Object.assign(c, { page: 'overview', en: 'Overview', es: 'Resumen' });
@@ -207,15 +199,6 @@
   async function refresh() {
     const r = await rpc('mog_editor_get', { p_token: H.token });
     if (!r.ok || !adopt(r.data)) throw new Error('SESSION_EXPIRED');
-  }
-
-  function notDirect() {
-    setTimeout(function () {
-      if (typeof window.mgeErr_ === 'function') {
-        window.mgeErr_("This store's catalog is still edited in the Sheet's web editor.",
-                       'El catálogo de esta tienda todavía se edita en el editor de la hoja.');
-      }
-    }, 0);
   }
 
   // A tool call. Reads answer from the tables; a write is sent, and kept
@@ -263,7 +246,6 @@
         H.version = r.data.catalogVersion;
         H.changes.unshift({ id: r.data.changeId, at: new Date().toISOString(), by: by, label: out.label, undoes: null, undoneBy: null });
         renderChanges();
-        try { localStorage.setItem('mog_lastMutationTs', String(Date.now())); } catch (e) { /* see adopt */ }
         return out.result;
       }
       if (r.error === 'SESSION_EXPIRED' || r.error === 'EDITOR_NOT_DIRECT') throw new Error('SESSION_EXPIRED');
@@ -359,7 +341,6 @@
     editorAuth: async function (pin) {
       const r = await rpc('mog_editor_login', { p_slug: cfg.slug, p_pin: String(pin == null ? '' : pin) });
       if (r.ok && adopt(r.data)) { H.token = r.data.token; return { ok: true, token: r.data.token }; }
-      if (r.error === 'EDITOR_NOT_DIRECT') notDirect();
       return { ok: false, lockout: !!r.lockout, retryAfterMs: r.retryAfterMs };
     },
     editorPing: async function (token) {
@@ -381,14 +362,13 @@
       return { ok: false };
     },
     webedit_call: async function (token, fn, args) {
-      if (fn === 'pushCatalogNow') return { __mogEnvelope: 1, result: null };   // Supabase rebuilds it on every save
       if (SHELL && H.token) token = H.token;   // the session the app renewed, not the page's first one
       if (!H.tables || token !== H.token) {
         if (!token || !(await SERVER.editorPing(token)).ok) throw new Error('SESSION_EXPIRED');
       }
       const own = Object.prototype.hasOwnProperty.call(HOST_CALLS, fn) ? HOST_CALLS[fn] : null;
       const result = await (own ? own(args || []) : callTool(fn, args || []));
-      return { __mogEnvelope: 1, result: result, pushCatalog: false };
+      return { __mogEnvelope: 1, result: result };
     }
   };
 
@@ -419,26 +399,7 @@
     return proxy;
   }
 
-  window.google = {
-    script: {
-      get run() { return runner(); },
-      url: {
-        // A token in the URL (?t=) is handed to the gate's validate-first
-        // path instead of its optimistic one: the page can't start before
-        // the tables are here, so it must be checked (and loaded) first.
-        getLocation: function (cb) {
-          const parameter = {};
-          new URLSearchParams(window.location.search).forEach(function (v, k) { parameter[k] = v; });
-          if (parameter.t) {
-            try { localStorage.setItem('mog_edit_token', parameter.t); } catch (e) { /* the PIN still works */ }
-            delete parameter.t;
-          }
-          setTimeout(function () { cb({ parameter: parameter, hash: window.location.hash.replace(/^#/, '') }); }, 0);
-        }
-      },
-      host: { close: function () { if (SHELL) SHELL.open('overview'); else window.location.href = '../'; } }
-    }
-  };
+  window.google = { script: { get run() { return runner(); } } };
 
   // ---- The Changes panel ------------------------------------------------------
 

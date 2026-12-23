@@ -7,16 +7,13 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <?!= include('Styles'); ?>
   <script>
-    // Web-app delivery context (Editor.gs injects web:true; showOrderHistoryModal
-    // injects web:false → everything below stays inert in the Sheet dialog).
     var WEB_BOOT  = <?!= webBootJson ?>;
-    var MOG_WEB   = !!WEB_BOOT.web;
     var MOG_STORE = WEB_BOOT.store || '';
     var MOG_ABBR  = WEB_BOOT.abbr || '';
     var BASE_URL  = WEB_BOOT.base || '';
     var THEME     = WEB_BOOT.theme || {};
     var CONCEPT   = WEB_BOOT.concept || '';
-    var MOG_TOKEN = null;   // set by the PIN gate (web mode only)
+    var MOG_TOKEN = null;   // set by the PIN gate
   </script>
   <style>
 
@@ -30,8 +27,7 @@
     }
 
     .shell { display: flex; flex-direction: column; height: 100%; }
-    /* Web app only: make room for the breadcrumb bar above the modal without
-       overflowing. Gated on body.mge-web so the in-Sheet dialog is unchanged. */
+    /* Make room for the breadcrumb bar above the page without overflowing. */
     body.mge-web { display: flex; flex-direction: column; height: 100%; }
     body.mge-web .shell { height: auto; flex: 1 1 auto; min-height: 0; }
     .modal-footer {
@@ -328,16 +324,16 @@
     .en { display: inline; }
 
     /* ════════════════════════════════════════════════════════════════════
-       WEB EDITOR RE-SKIN — every rule scoped to body.mge-web, so the in-Sheet
-       dialog is byte-identical. Read-only viewer: shared band (EditorShell) +
+       WEB EDITOR RE-SKIN — every rule scoped to body.mge-web.
+       Read-only viewer: shared band (EditorShell) +
        pill tabs + toolbar filter + centered content at --shell-width. Concept
-       accent tokens come from EditorShell; :root holds Sheet-mode fallbacks.
+       accent tokens come from EditorShell.
        ════════════════════════════════════════════════════════════════════ */
     /* Web tokens (--web-accent*, --shadow, --font, --r, --r-sm, --muted,
        --faint) are defined once in EditorShell and inherited here. */
     body.mge-web { font-family: var(--font); background: var(--page); --shell-width: 1080px; }
     /* Natural page scroll (like Manage Items): release the nested flex scrollers so the
-       page is the single scroller and the header band scrolls away. Sheet dialog unaffected. */
+       page is the single scroller and the header band scrolls away. */
     html.mge-web { height: auto; overflow-y: auto; overflow-x: hidden; }
     body.mge-web { height: auto; min-height: 100vh; overflow: visible; }
     body.mge-web .shell { height: auto; flex: 0 0 auto; min-height: 0; }
@@ -695,19 +691,15 @@
   var cachedFilterSig = null;
   function filterSig(f) { return (f.vendorFilter||'') + '|' + (f.dateFrom||'') + '|' + (f.dateTo||''); }
 
-  /* ══ Server-call indirection (one source of truth, two hosts) ══
-     MIRPC() → shared mgeRpc_ (EditorShell): google.script.run in the Sheet, a
-     token-proxied generic dispatcher in the web app. The server's
-     webeditDispatch_ switch gates what's callable — no per-modal allowlist. */
   function MIRPC() { return mgeRpc_(); }
   function editorClose() { mgeEditorClose_(); }
 
   /* ══ INIT ══ */
-  // ── Mini-tour (web only; shared engine in EditorShell, info mode) ──
+  // ── Mini-tour (shared engine in EditorShell, info mode) ──
   var HISTORY_TOUR_STEPS = [
     { sel: null,
-      en: { title: 'A record of orders', body: 'Order History is read-only. Every time someone resets On Hand, that day’s order is logged here.' },
-      es: { title: 'Un registro de pedidos', body: 'El Historial es de solo lectura. Cada vez que alguien restablece En Stock, el pedido de ese día se registra aquí.' } },
+      en: { title: 'A record of orders', body: 'Order History is read-only. Each night’s close (just after midnight) logs that day’s order here.' },
+      es: { title: 'Un registro de pedidos', body: 'El Historial es de solo lectura. El cierre de cada noche (justo después de la medianoche) registra aquí el pedido de ese día.' } },
     { sel: '.filter-bar',
       en: { title: 'Filter what you see', body: 'Narrow by vendor and date range — 7 / 30 / 90 days, All Time, or custom. 🖨 Print exports whatever’s on screen.' },
       es: { title: 'Filtra lo que ves', body: 'Acota por proveedor y rango de fechas — 7 / 30 / 90 días, Todo o personalizado. 🖨 Imprimir exporta lo que está en pantalla.' } },
@@ -720,37 +712,25 @@
   ];
   function startHistoryTour() { toggleHelp(false); mgeStartTour_(HISTORY_TOUR_STEPS, { mode: 'info' }); }
   function replayHistoryTour() { startHistoryTour(); }
-  function maybeAutoStartHistoryTour_() {
-    var seen = false;
-    try { seen = localStorage.getItem('mog_history_tour_seen') === '1'; } catch (e) {}
-    if (seen) return;
-    try { localStorage.setItem('mog_history_tour_seen', '1'); } catch (e) {}
-    setTimeout(startHistoryTour, 500);
-  }
 
   function initOrderHistory_() {
-    if (MOG_WEB) {  // web: shared header band + breadcrumb; footer "Close" → editor home
-      mgeMountWebChrome_();  // EditorShell: adds mge-web, fills band, relocates lang/help
-      document.documentElement.classList.add('mge-web');  // unlock page scroll (html.mge-web)
-      setBreadcrumb_(
-        [{ en: 'Editor home', es: 'Inicio del editor', href: (BASE_URL || '') + '?page=editor' }],
-        { en: 'Order History', es: 'Historial de pedidos' }
-      );
-      var _cen = document.querySelector('.btn-close .en'); if (_cen) _cen.textContent = '← Editor home';
-      var _ces = document.querySelector('.btn-close .es'); if (_ces) _ces.textContent = '← Inicio';
-    }
+    // Shared header band + breadcrumb; footer "Close" → editor home.
+    mgeMountWebChrome_();  // EditorShell: adds mge-web, fills band, relocates lang/help
+    document.documentElement.classList.add('mge-web');  // unlock page scroll (html.mge-web)
+    setBreadcrumb_(
+      [{ en: 'Editor home', es: 'Inicio del editor', href: (BASE_URL || '') + '?page=editor' }],
+      { en: 'Order History', es: 'Historial de pedidos' }
+    );
+    var _cen = document.querySelector('.btn-close .en'); if (_cen) _cen.textContent = '← Editor home';
+    var _ces = document.querySelector('.btn-close .es'); if (_ces) _ces.textContent = '← Inicio';
     var today = new Date(), from = new Date(today);
     from.setDate(from.getDate() - 7);
     document.getElementById('date-to').value   = fmtD(today);
     document.getElementById('date-from').value = fmtD(from);
-    setLang(MOG_WEB ? mgeGetLang_() : 'en');   // web: open in the language chosen at the gate
+    setLang(mgeGetLang_());   // the language chosen at the gate
     loadBootstrap();   // single RPC: populates vendor dropdown + seeds Recent tab
-    // Per-tool mini-tour is REPLAY-ONLY by design (via the ? help "↻ Replay" button).
-    // Home flow-tour + setup wizard cover first-run orientation. Re-enable: if (MOG_WEB) maybeAutoStartHistoryTour_();
   }
-  window.onload = function() {
-    if (MOG_WEB) { mgeStartGate_(initOrderHistory_); } else { initOrderHistory_(); }
-  };
+  window.onload = function() { mgeStartGate_(initOrderHistory_); };
 
   // Single-RPC modal-open path: fetches vendor dropdown + initial Recent rows
   // in one server call. Tab switches and filter re-applies go through the

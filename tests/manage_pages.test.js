@@ -13,7 +13,7 @@
 //   - report: getStoreHealthReport's rows carry count, names, copies,
 //     minutes and cycleDate for the Overview's own words
 //   - rows: healthRows keeps only the checks that aren't OK, store checks
-//     first (close, PIN, phones), each with its link or fix; the setup card
+//     first (close, PIN), each with its link or fix; the setup card
 //     takes vendors' days, items' areas and pars; the OK store checks
 //     come back for the line under the rows
 //   - drafts: the two pages' draft rules (sliced from the pages, as they
@@ -166,11 +166,11 @@ function problems(srcOf) {
     t.vendors[0].mults = [0, 0, 0, 0, 0, 0, 0];
     t.items.push({ id: 'ITEM-0008', name: 'LIME', primaryVendor: null, pack: 'CS', par: 2, active: true, useMult: true, notes: '', sku: '', category: '', eligible: [], seq: 8 });
     t.items[1].eligible = ['Amazon', 'Sysco'];
-    const st = Object.assign({}, GOOD, { lockedForMs: 60000, phoneDirect: false, cycleDate: '2026-11-10', localNow: '2026-11-11 09:24' });
+    const st = Object.assign({}, GOOD, { lockedForMs: 60000, cycleDate: '2026-11-10', localNow: '2026-11-11 09:24' });
     const rep = report(t, st);
     const all = CE.healthRows(rep, false);
     const ids = all.rows.map(r => r.id).join();
-    if (ids !== 'nightly,lockout,phones,vendors_days,items_area,items_par,items_primary,backups_placed,item_names') fail('rows', 'rows ' + ids);
+    if (ids !== 'nightly,lockout,vendors_days,items_area,items_par,items_primary,backups_placed,item_names') fail('rows', 'rows ' + ids);
     if (all.storeOk.length) fail('rows', 'storeOk with every store check failing: ' + all.storeOk.join());
     const by = id => all.rows.find(r => r.id === id) || {};
     if (by('nightly').tone !== 'bad' || by('lockout').tone !== 'warn') fail('rows', 'tones ' + by('nightly').tone + '/' + by('lockout').tone);
@@ -181,14 +181,14 @@ function problems(srcOf) {
     if (!same(by('item_names').link, { page: 'items', q: 'Lime' })) fail('rows', 'item_names link ' + JSON.stringify(by('item_names').link));
     if (by('backups_placed').link || by('lockout').link) fail('rows', 'a fix row also links');
     if (by('lockout').minutes !== 1 || by('nightly').cycleDate !== '2026-11-10' || by('item_names').copies[0] !== 2) fail('rows', 'the words\' numbers');
-    if (by('items_area').count !== 2 || by('items_area').kind !== 'catalog' || by('phones').kind !== 'store') fail('rows', 'count or kind');
+    if (by('items_area').count !== 2 || by('items_area').kind !== 'catalog' || by('lockout').kind !== 'store') fail('rows', 'count or kind');
     const setup = CE.healthRows(rep, true).rows.map(r => r.id).join();
-    if (setup !== 'nightly,lockout,phones,items_primary,backups_placed,item_names') fail('rows', 'with the setup card: ' + setup);
+    if (setup !== 'nightly,lockout,items_primary,backups_placed,item_names') fail('rows', 'with the setup card: ' + setup);
     const one = tables(); one.vendors[2].mults = [0, 0, 0, 0, 0, 0, 0];
     const single = CE.healthRows(report(one), false);
     if (!same(single.rows.map(r => r.id), ['vendors_days', 'items_area', 'items_par'])) fail('rows', 'a store with three gaps: ' + single.rows.map(r => r.id).join());
     if (!same((single.rows[0] || {}).link, { page: 'vendors', open: 'Organic Butcher' })) fail('rows', 'one vendor link ' + JSON.stringify((single.rows[0] || {}).link));
-    if (single.storeOk.join() !== 'nightly,lockout,phones') fail('rows', 'storeOk ' + single.storeOk.join());
+    if (single.storeOk.join() !== 'nightly,lockout') fail('rows', 'storeOk ' + single.storeOk.join());
     const healthy = tables(); healthy.items[4].par = 2;
     healthy.pickRows.push({ vendor: 'Organic Butcher', id: 'ITEM-0005', area: 'Walk-in', shelfOrder: 30, seq: 9 });
     const quiet = CE.healthRows(report(healthy), false);
@@ -314,6 +314,8 @@ function problems(srcOf) {
     if (pages.manageQuery_('') !== '' || pages.manageQuery_(null) !== '') fail('wiring', 'no filter still added a query');
     if (!/openManage_\(page, query\)/.test(app) || !/const src = 'editor\/' \+ MANAGE_PAGES_\[page\] \+ '\?embed=1' \+ extra;/.test(app)) fail('wiring', 'the app does not pass the filter to the frame');
 
+    if ((app.match(/openManage_\(want, link\[1\]\)/g) || []).length !== 2) fail('wiring', 'an address\'s filter (#items?area=__none) does not reach the page');
+
     const host = srcOf(HOST);
     if (/healthcheck: 'healthcheck\.html'/.test(host)) fail('wiring', 'host.js still has the Health check page');
     const lp = /const LINK_PARAMS = (\[[^\]]*\]);/.exec(host);
@@ -377,8 +379,6 @@ const CONTROLS = [
     find: '      if (setupOpen && SETUP_COVERS.indexOf(c.id) >= 0) continue;', replace: '' },
   { name: 'no area opens the whole Items list', scenario: 'rows', file: CE_FILE,
     find: "      else if (c.id === 'items_area') link = { page: 'items', area: '__none' };", replace: "      else if (c.id === 'items_area') link = { page: 'items' };" },
-  { name: 'store checks not put first', scenario: 'rows', file: CE_FILE,
-    find: '    rows.sort((a, b) => (rank(a.id) - rank(b.id)) || (order.get(a) - order.get(b)));', replace: '' },
   { name: 'a deleted area is still sent', scenario: 'drafts', file: AREAS,
     find: '    function arKept(rows) { return rows.filter(function (r) { return !r.deleted; }); }',
     replace: '    function arKept(rows) { return rows.slice(); }' },
@@ -407,6 +407,8 @@ const CONTROLS = [
   { name: 'the app passes any query to the page', scenario: 'wiring', file: APP,
     find: "    for (const k of ['view', 'area', 'q', 'open', 'vendor']) { const v = params.get(k); if (v) out.set(k, v); }",
     replace: '    params.forEach(function (v, k) { if (v) out.set(k, v); });' },
+  { name: 'the app drops an address\'s filter', scenario: 'wiring', file: APP,
+    find: '      if (MANAGE_PAGES_[want]) return openManage_(want, link[1]);', replace: '      if (MANAGE_PAGES_[want]) return openManage_(want);' },
   { name: 'host.js drops the link\'s filter', scenario: 'wiring', file: HOST,
     find: "      SHELL.open(want === 'editor' ? 'overview' : want, linkQuery(params));", replace: "      SHELL.open(want === 'editor' ? 'overview' : want);" },
   { name: 'Items takes any view', scenario: 'wiring', file: ITEMS,

@@ -25,10 +25,9 @@
   </style>
 </head>
 <body class="lang-en">
-  <!-- Boot vars FIRST — EditorShell (included below) reads WEB_BOOT/MOG_WEB. -->
+  <!-- Boot vars FIRST — EditorShell (included below) reads them. -->
   <script>
     var WEB_BOOT  = <?!= webBootJson ?>;
-    var MOG_WEB   = !!(WEB_BOOT && WEB_BOOT.web);
     var MOG_STORE = (WEB_BOOT && WEB_BOOT.store)   || '';
     var MOG_ABBR  = (WEB_BOOT && WEB_BOOT.abbr)    || '';
     var BASE_URL  = (WEB_BOOT && WEB_BOOT.base)    || '';

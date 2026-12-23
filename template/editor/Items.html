@@ -174,13 +174,13 @@
     .pn-callout b { display: block; margin-bottom: 3px; }
     .pn-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; padding: 12px 22px; border-top: 1px solid #ecebe5; background: #fff; }
     .pn-status { flex-basis: 100%; font-size: 13px; min-height: 0; }
-    .pn-status.err { color: #a3261a; }
+    .pn-status.err { color: var(--danger-ink); }
     .pn-status.ok { color: #1a6b48; }
     /* Delete item sits apart from Save, below the footer (edit only). */
     .pn-dangerzone { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 22px 16px; border-top: 1px dashed #e2a59d; background: #fff; }
     .pn-dangerzone p { flex: 1 1 200px; margin: 0; font-size: 12.5px; color: #5f5e5a; line-height: 1.45; }
     .pn-dangerzone p b { color: #1f1e1b; }
-    .pn-danger { height: 36px; padding: 0 14px; border: 1px solid #a3261a; border-radius: 10px; background: #fff; color: #a3261a; font-weight: 600; font-size: 13px; cursor: pointer; }
+    .pn-danger { height: 36px; padding: 0 14px; border: 1px solid var(--danger-ink); border-radius: 10px; background: #fff; color: var(--danger-ink); font-weight: 600; font-size: 13px; cursor: pointer; }
     .pn-danger:hover { background: #fdf0ee; }
     .pn-another { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-right: auto; cursor: pointer; }
     .pn-btn { height: 40px; padding: 0 16px; border: 1px solid rgba(0,0,0,0.18); border-radius: 10px; background: #fff; font-weight: 600; cursor: pointer; }
@@ -190,14 +190,13 @@
     #it-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: min(560px, calc(100% - 32px)); z-index: 50;
                 background: #1f1e1b; color: #fff; border-radius: 12px; padding: 12px 16px; font-size: 14px; box-shadow: 0 10px 28px rgba(0,0,0,0.25); }
     #it-toast[hidden] { display: none; }
-    #it-toast.err { background: #8a2020; }
+    #it-toast.err { background: var(--danger-dark); }
   </style>
 </head>
 <body class="lang-en">
-  <!-- Boot vars FIRST — EditorShell (included below) reads WEB_BOOT/MOG_WEB. -->
+  <!-- Boot vars FIRST — EditorShell (included below) reads them. -->
   <script>
     var WEB_BOOT  = <?!= webBootJson ?>;
-    var MOG_WEB   = !!(WEB_BOOT && WEB_BOOT.web);
     var MOG_STORE = (WEB_BOOT && WEB_BOOT.store)   || '';
     var MOG_ABBR  = (WEB_BOOT && WEB_BOOT.abbr)    || '';
     var BASE_URL  = (WEB_BOOT && WEB_BOOT.base)    || '';

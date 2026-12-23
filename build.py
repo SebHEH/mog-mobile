@@ -88,9 +88,6 @@ EDITOR_PAGES  = {'index.html':    ('EditorHome', 'Editor', 'home'),
                  # from template/editor/ ('editor:<name>').
                  'changes.html':  ('editor:Changes', 'Changes', 'changes'),
                  'overview.html': ('editor:Overview', 'Overview', 'overview')}
-# Scriptlets the static pages start empty; host.js fills them from Supabase
-# after sign-in, before each page's start-up function reads them.
-EDITOR_EMPTY  = {'vendorListJson': '[]', 'vendorTableJson': '[]', 'areaListJson': '[]', 'pickDataJson': '{}'}
 EDITOR_ASSETS = ('catalogEdit.js', 'meImport.js', 'host.js')
 SCRIPTLET_RE  = re.compile(r'<\?!=\s*(.*?)\s*\?>', re.S)
 
@@ -346,10 +343,8 @@ def js_json(obj):
 
 
 def render_editor_page(page, title, name, boot, sb_cfg):
-    """apps-script/<page>.html as a static page. Its scriptlets are filled in
-    the way the /exec editor fills them (include() inserts a file as-is); the
-    data ones (EDITOR_EMPTY) start empty because host.js fills them from
-    Supabase before the page starts. Any other scriptlet fails the build.
+    """apps-script/<page>.html as a static page: include() inserts a file
+    as-is, webBootJson the store. Any other scriptlet fails the build.
     'editor:<name>' is template/editor/<name>.html, a page only the app's
     editor has; its includes still come from apps-script/."""
     if page.startswith('editor:'):
@@ -370,8 +365,6 @@ def render_editor_page(page, title, name, boot, sb_cfg):
                 fail(f"{src} includes {inc.group(1)}, which doesn't exist")
             with open(inc_path, 'r', encoding='utf-8') as f:
                 return f.read()
-        if expr in EDITOR_EMPTY:
-            return EDITOR_EMPTY[expr]
         if expr == 'webBootJson':
             return js_json(boot)
         fail(f"{src}: no static value for the scriptlet <?!= {expr} ?>")
@@ -401,7 +394,7 @@ def render_editor_page(page, title, name, boot, sb_cfg):
 def generate_editor(target_dir, entry, slug, location, supabase, themes, dry_run):
     """<target_dir>/editor/: every editor page plus the files it loads."""
     concept = CONCEPT_TO_THEME.get(entry['concept'], '')
-    boot = {'web': True, 'store': location, 'abbr': slug.upper(), 'base': 'index.html',
+    boot = {'store': location, 'abbr': slug.upper(), 'base': 'index.html',
             'theme': themes.get(concept, themes['default']), 'concept': concept}
     sb_cfg = {'url': supabase[0], 'key': supabase[1], 'slug': slug}
     out_dir = os.path.join(target_dir, 'editor')

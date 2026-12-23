@@ -34,7 +34,7 @@
     .ar-name { font-weight: 700; overflow-wrap: anywhere; }
     .ar-row.deleted .ar-name { color: #8a8984; text-decoration: line-through; }
     .ar-sub { font-size: 12.5px; color: #6b6a65; margin-top: 2px; }
-    .ar-row.deleted .ar-sub { color: #a3261a; }
+    .ar-row.deleted .ar-sub { color: var(--danger-ink); }
     .ar-new { display: inline-block; margin-left: 8px; font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px;
               background: var(--web-accent-soft, #e9f4ef); vertical-align: 1px; }
     .ar-btns { display: flex; align-items: center; gap: 6px; flex: none; }
@@ -42,7 +42,7 @@
               align-items: center; justify-content: center; cursor: pointer; padding: 0; }
     .ar-ico svg { width: 16px; height: 16px; }
     .ar-ico:disabled { opacity: 0.35; cursor: default; }
-    .ar-ico.danger { border-color: #e3b8b2; color: #a3261a; }
+    .ar-ico.danger { border-color: #e3b8b2; color: var(--danger-ink); }
     .ar-btn { height: 36px; padding: 0 12px; border-radius: 9px; border: 1px solid rgba(0,0,0,0.12); background: #fff; font-size: 13px; font-weight: 600; cursor: pointer; }
     .ar-btn:hover, .ar-ico:hover:not(:disabled) { background: #f5f4ed; }
     .ar-btn.primary { border: 0; background: var(--web-accent, #2d8c6b); color: var(--web-accent-text, #fff); font-weight: 700; }
@@ -51,7 +51,7 @@
     .ar-rename { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .ar-rename input { flex: 1 1 220px; height: 40px; padding: 0 12px; border-radius: 10px; border: 2px solid var(--web-accent, #2d8c6b); font-weight: 600; background: #fff; }
     .ar-hint { flex-basis: 100%; font-size: 12.5px; color: #6b6a65; }
-    .ar-err { flex-basis: 100%; font-size: 12.5px; color: #a3261a; font-weight: 600; }
+    .ar-err { flex-basis: 100%; font-size: 12.5px; color: var(--danger-ink); font-weight: 600; }
     .ar-err:empty { display: none; }
     .ar-empty { padding: 22px 20px; color: #5f5e5a; border-top: 1px solid #f0efea; }
     .ar-add { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 16px 14px 20px; border-top: 1px solid #ecebe5; background: #faf9f5; }
@@ -73,7 +73,7 @@
     #ar-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: min(560px, calc(100% - 32px)); z-index: 50;
                 background: #1f1e1b; color: #fff; border-radius: 12px; padding: 12px 16px; font-size: 14px; box-shadow: 0 10px 28px rgba(0,0,0,0.25); }
     #ar-toast[hidden] { display: none; }
-    #ar-toast.err { background: #8a2020; }
+    #ar-toast.err { background: var(--danger-dark); }
     #ar-toast a { color: #fff; font-weight: 700; margin-left: 6px; }
 
     @media (max-width: 899px) {
@@ -83,10 +83,9 @@
   </style>
 </head>
 <body class="lang-en">
-  <!-- Boot vars FIRST — EditorShell (included below) reads WEB_BOOT/MOG_WEB. -->
+  <!-- Boot vars FIRST — EditorShell (included below) reads them. -->
   <script>
     var WEB_BOOT  = <?!= webBootJson ?>;
-    var MOG_WEB   = !!(WEB_BOOT && WEB_BOOT.web);
     var MOG_STORE = (WEB_BOOT && WEB_BOOT.store)   || '';
     var MOG_ABBR  = (WEB_BOOT && WEB_BOOT.abbr)    || '';
     var BASE_URL  = (WEB_BOOT && WEB_BOOT.base)    || '';

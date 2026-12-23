@@ -9,8 +9,8 @@
 //     report shape
 //   - each catalog problem turns exactly its own row to a warning, naming
 //     what's wrong; an inactive item never counts
-//   - the store's rows: phones not on Supabase, last night's close missed
-//     (only after 4 AM), no cycle at all, a PIN lockout
+//   - the store's rows: last night's close missed
+//     (from 1 AM), no cycle at all, a PIN lockout
 //   - "Place backups": adds exactly the missing rows, in the item's own area
 //     at the end, logged and undoable through the host; a second run adds
 //     nothing; "Clear lockout" clears it
@@ -24,7 +24,7 @@ const { FakeSupabase, checkCatalogTables } = require('./fake_supabase.js');
 
 const SRC = file => F.source(null, file);
 const clone = x => JSON.parse(JSON.stringify(x));
-const IDS = ['phones', 'nightly', 'lockout', 'vendors_days', 'items_area', 'items_par', 'items_primary', 'backups_placed', 'item_names'];
+const IDS = ['nightly', 'lockout', 'vendors_days', 'items_area', 'items_par', 'items_primary', 'backups_placed', 'item_names'];
 
 function healthy() {
   return {
@@ -92,7 +92,7 @@ async function runSuite(srcOf) {
     const rep = report(healthy());
     if (rep.checks.map(c => c.id).join() !== IDS.join()) fail('healthy', 'rows: ' + rep.checks.map(c => c.id).join());
     if (rep.checks.some(c => c.status !== 'pass')) fail('healthy', 'not all pass: ' + JSON.stringify(rep.checks.filter(c => c.status !== 'pass')));
-    if (JSON.stringify(rep.summary) !== JSON.stringify({ pass: 9, warn: 0, fail: 0 })) fail('healthy', 'summary ' + JSON.stringify(rep.summary));
+    if (JSON.stringify(rep.summary) !== JSON.stringify({ pass: 8, warn: 0, fail: 0 })) fail('healthy', 'summary ' + JSON.stringify(rep.summary));
     if (rep.generatedAt !== 'Oct 19, 2026 3:30 PM' || rep.store !== 'Test Store') fail('healthy', 'header ' + rep.generatedAt + ' / ' + rep.store);
     if (rep.checks.some(c => c.destructive)) fail('healthy', 'a fix marked destructive');
   }
@@ -147,7 +147,6 @@ async function runSuite(srcOf) {
       else if (say && r.detail.indexOf(say) < 0) fail('store', id + ' does not say "' + say + '": ' + r.detail);
       return r;
     };
-    st({ phoneDirect: false }, 'phones', 'warn');
     st({ cycleDate: '2026-10-18', localNow: '2026-10-19 09:00' }, 'nightly', 'fail', 'still 2026-10-18');
     st({ cycleDate: '2026-10-18', localNow: '2026-10-19 00:40' }, 'nightly', 'pass');   // the close runs just after midnight
     st({ cycleDate: '2026-10-18', localNow: '2026-10-19 01:10' }, 'nightly', 'fail', 'did not run');   // still due at 1 AM (#38, #67)

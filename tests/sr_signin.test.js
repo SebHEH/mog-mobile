@@ -215,7 +215,7 @@ const PRELUDE = [
 const PHONE_FNS = ['api', 'isNetworkError_', 'readSaveQueue_', 'writeSaveQueue_', 'enqueueSave_',
   'drainSaveQueue_', 'drainSaveQueueRun_', 'pendingSaves_', 'isSaveRefusal_'];
 const UI_FNS = ['srTakeCode_', 'srSessionHere_', 'srForget_', 'srLetGo_', 'srSignedIn_', 'srSignIn_', 'srResume_',
-  'srSessionEnded_', 'setCountingName_', 'tryPin', 'signOut', 'liveTick_', 'showPinScreen', 'wireSwBusyProtocol_'];
+  'srSessionEnded_', 'setCountingName_', 'tryPin', 'signOut', 'liveTick_', 'showPinScreen', 'wireSwBusyProtocol_', 'manageGuard_'];
 
 function phoneScript(srcOf) {
   const html = srcOf(T_FILE);
@@ -622,8 +622,8 @@ const APP_CONTROLS = [
     find: "  if (srCode !== null) {\n    // Store Reports' link (srCode, taken at the top of BOOT): before the\n    // manager PIN and the kept PIN.\n    srSignIn_(srCode);\n  } else if (masterPin) {",
     replace: '  if (masterPin) {' },
   { name: 'the worker\'s reload not held off while the code is traded',
-    find: 'const busy = countsAreDirty_() || !!state.recipientsDirty || !!state.srSigningIn;',
-    replace: 'const busy = countsAreDirty_() || !!state.recipientsDirty;' },
+    find: 'const busy = countsAreDirty_() || !!state.recipientsDirty || !!state.srSigningIn || !!manageGuard_();',
+    replace: 'const busy = countsAreDirty_() || !!state.recipientsDirty || !!manageGuard_();' },
   { name: 'the busy flag never raised', find: '    state.srSigningIn = true;   // until the session is kept (wireSwBusyProtocol_)\n', replace: '' },
   { name: 'a PIN changed in HQ is sent at every tick (#128)',
     find: "const refused = body.error === 'Invalid PIN' && state.pin === pin;", replace: 'const refused = false;' },

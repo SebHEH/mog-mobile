@@ -4278,7 +4278,8 @@
     // An address with #history, #settings or a Manage page (#items, ...: a
     // reload, a bookmark, or an editor page opened by itself on a computer):
     // Today loads first as always (it runs the day checks), then that opens.
-    const want = managePageFor_((window.location.hash || '').replace('#', ''));
+    const link = (window.location.hash || '').replace('#', '').split('?');   // #items?area=__none: a page and its filter (host.js)
+    const want = managePageFor_(link[0]);
     if (want) {
       try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch (e) { /* the hash just stays */ }
     }
@@ -4289,7 +4290,7 @@
     const shown = (sending ? sending.then(function () { return switchTab('today'); }) : switchTab('today')).then(function () {
       if (want === 'history' && historyIsManage_()) return openManage_('history');
       if (want === 'history' || want === 'settings') return switchTab(want);
-      if (MANAGE_PAGES_[want]) return openManage_(want);
+      if (MANAGE_PAGES_[want]) return openManage_(want, link[1]);
     });
     // Once the home screen is up: "Who's counting?" on a device that hasn't
     // answered yet for this store (live counting, P2).
@@ -9049,12 +9050,18 @@
   // guard, the one its breadcrumb used). After that the page is loaded fresh
   // next time, so edits it was told to drop don't come back.
   function leaveManage_(proceed) {
-    if (state.currentView !== 'manage') { proceed(); return; }
-    let guard = null;
-    try { const w = $('manage-frame').contentWindow; guard = w && w.MGE_LEAVE_GUARD; } catch (e) { guard = null; }
-    if (typeof guard !== 'function') { proceed(); return; }
+    const guard = manageGuard_();
+    if (!guard) { proceed(); return; }
     guard(function () { state.managePage = null; proceed(); });
   }
+  // Set only while the open Manage page has unsaved edits.
+  function manageGuard_() {
+    if (state.currentView !== 'manage') return null;
+    try { const g = $('manage-frame').contentWindow.MGE_LEAVE_GUARD; return typeof g === 'function' ? g : null; } catch (e) { return null; }
+  }
+  // F5, Back or a closed tab over recipients not saved: the browser asks. A
+  // Manage page asks for itself (EditorShell), a count keeps its draft.
+  window.addEventListener('beforeunload', function (e) { if (state.recipientsDirty) e.preventDefault(); });
 
   async function openManage_(page, query) {
     if (!MANAGE_PAGES_[page] || !editorAvailable_()) return;
@@ -9125,10 +9132,11 @@
 
   // An address changed to #<Manage page> by hand (or a link to one).
   window.addEventListener('hashchange', function () {
-    const want = managePageFor_((window.location.hash || '').replace('#', ''));
+    const link = (window.location.hash || '').replace('#', '').split('?');
+    const want = managePageFor_(link[0]);
     if (!MANAGE_PAGES_[want] || $('screen-main').style.display === 'none') return;
-    if (state.currentView === 'manage' && state.managePage === want) return;
-    leaveManage_(() => openManage_(want));
+    if (state.currentView === 'manage' && state.managePage === want && !link[1]) return;
+    leaveManage_(() => openManage_(want, link[1]));
   });
 
   // What the Manage pages ask the app for (host.js, inside the frame).
@@ -9386,7 +9394,7 @@
       // Busy too while a code from Store Reports' link is being traded
       // (srSignIn_): the reload this worker gives a device on its first visit
       // would land after the code is used up and before the session is kept.
-      const busy = countsAreDirty_() || !!state.recipientsDirty || !!state.srSigningIn;
+      const busy = countsAreDirty_() || !!state.recipientsDirty || !!state.srSigningIn || !!manageGuard_();
       if (d.type === 'mog-busy-check') {
         // The SW reads silence as "not busy", so always answer when a port is
         // present rather than leaving it to time out.
@@ -9407,7 +9415,7 @@
     const pill = document.getElementById('ptr-indicator');
     if (pill) {
       pill.addEventListener('click', function () {
-        if (pill.classList.contains('update')) location.reload();
+        if (pill.classList.contains('update')) leaveManage_(async function () { if (await leaveAppScreen_()) location.reload(); });
       });
     }
   }

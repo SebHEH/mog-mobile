@@ -18,7 +18,10 @@
 //     #119: a typed count over 100000 leaves the last number; #121: a store
 //     update leaves the hub's caches, #131: and the other stores' pages; #122:
 //     neither worker keeps a failed icon file; #132: Manage's PIN card sends
-//     one PIN for Enter pressed twice, and its button works when it's back.
+//     one PIN for Enter pressed twice, and its button works when it's back;
+//   - #73: an unsaved edit in the open Manage page, or recipients not saved:
+//     the browser asks before a reload, the worker hears "busy", and the
+//     update pill asks before it reloads.
 // Each has a planted-defect control.
 //
 // Run bare: node tests/audit_low_app.test.js. A passing run ends with "audit_low_app: ALL PASS".
@@ -125,6 +128,36 @@ function pinCard(shell) {
   vm.runInContext(slices(shell, ['mgeShow_', 'mgeHide_', 'mgeErr_', 'mgeSubmit_', 'mgeOnAuth_']), ctx);
   const enter = pin => { el('mge-pin').value = pin; el('mge-pin').onkeydown({ keyCode: 13 }); };
   return { ctx, el, sent, run, enter };
+}
+
+// ---- #73 ---- what the worker hears, then a tap on the update pill: before and after the page's own question
+async function guardCase(template, unsaved, recipients) {
+  const on = {}, calls = { reloads: 0, asked: 0 };
+  const ctx = {
+    state: { currentView: recipients ? 'recipients' : 'manage', recipientsDirty: !!recipients }, hadControllerAtBoot: true,
+    $: () => ({ contentWindow: { MGE_LEAVE_GUARD: unsaved ? go => { calls.go = go; } : null } }),
+    document: { getElementById: () => ({ classList: { contains: () => true }, addEventListener: (t, f) => { on.tap = f; } }) },
+    navigator: { serviceWorker: { addEventListener: (t, f) => { on[t] = f; } } }, location: { reload() { calls.reloads++; } },
+    countsAreDirty_: () => false, showConfirm: async () => { calls.asked++; return false; }, t: k => k
+  };
+  vm.createContext(ctx);
+  vm.runInContext(slices(template, ['leaveManage_', 'manageGuard_', 'leaveAppScreen_', 'wireSwBusyProtocol_', 'wireAppUpdateWatch_']) +
+    '\nwireSwBusyProtocol_(); wireAppUpdateWatch_();', ctx);
+  const tick = () => new Promise(r => setImmediate(r));
+  let busy = null;
+  on.message({ data: { type: 'mog-busy-check' }, ports: [{ postMessage: m => { busy = m.busy; } }] });
+  on.tap(); await tick();
+  const before = calls.reloads;
+  if (calls.go) { calls.go(); await tick(); }
+  return [busy, before, calls.reloads, calls.asked].join();
+}
+// The browser's own question: does this file's beforeunload ask?
+function unloadCase(html, unsaved) {
+  const line = /window\.addEventListener\('beforeunload', .*\);/.exec(html);
+  let ask = null, asked = false;
+  vm.runInNewContext(line ? line[0] : '', { MGE_LEAVE_GUARD: unsaved ? () => {} : null, state: { recipientsDirty: unsaved }, window: { addEventListener: (t, f) => { ask = f; } } });
+  if (ask) ask({ preventDefault() { asked = true; } });
+  return asked;
 }
 const answer = (status, type) => ({ ok: status >= 200 && status < 300 && type !== 'opaque', status, type, clone() { return this; } });
 
@@ -301,6 +334,16 @@ async function suite(src) {
     c.ctx.mgeShow_('pin');
     if (c.el('mge-btn').disabled) bad('#132 Unlock works when the card comes back for an ended session');
   } catch (e) { bad('#132 threw: ' + e.message); }
+
+  // #73
+  try {
+    const open = await guardCase(template, true), clean = await guardCase(template, false), rec = await guardCase(template, false, true);
+    if (open !== 'true,0,1,0') bad('#73 an unsaved Manage edit: busy, and the pill reloads only after the page\'s question', open);
+    if (clean !== 'false,1,1,0') bad('#73 nothing unsaved: not busy, and the pill reloads', clean);
+    if (rec !== 'true,0,0,1') bad('#73 recipients not saved: the pill asks', rec);
+    if (!unloadCase(src[ES], true) || unloadCase(src[ES], false)) bad('#73 the browser asks while a Manage edit is unsaved, and only then');
+    if (!unloadCase(template, true) || unloadCase(template, false)) bad('#73 the browser asks while recipients are not saved, and only then');
+  } catch (e) { bad('#73 threw: ' + e.message); }
   if (/isAppsScriptApi_/.test(sw)) bad('#55 the worker\'s dead Apps Script check is gone');
 
   // #52
@@ -362,6 +405,12 @@ const CONTROLS = [
   { name: '#119 a count over 100000 is kept', file: T, find: '    if (val > 100000) {', replace: '    if (false) {' },
   { name: '#132 Enter twice sends the PIN twice', file: ES, find: '    if (btn && btn.disabled) return;', replace: '    ' },
   { name: '#132 Unlock stays off when the card is back', file: ES, find: '      if (b) b.disabled = false;', replace: '      ' },
+  { name: '#73 the worker isn\'t told of an unsaved Manage edit', file: T, find: ' || !!manageGuard_();', replace: ';' },
+  { name: '#73 the update pill reloads over it', file: T, find: 'leaveManage_(async function () { if (await leaveAppScreen_()) location.reload(); });', replace: 'location.reload();' },
+  { name: '#73 the pill reloads over recipients not saved', file: T, find: 'if (await leaveAppScreen_()) location.reload();', replace: 'location.reload();' },
+  { name: '#73 F5 drops an unsaved Manage edit', file: ES, find: 'if (MGE_LEAVE_GUARD) e.preventDefault();', replace: '' },
+  { name: '#73 F5 drops recipients not saved', file: T, find: 'if (state.recipientsDirty) e.preventDefault();', replace: '' },
+  { name: '#73 the browser asks with nothing unsaved', file: ES, find: 'if (MGE_LEAVE_GUARD) e.preventDefault();', replace: 'e.preventDefault();' },
   { name: '#52 the read drops the saves made while it was out', file: T, find: 'const snap = adoptSnapshot_(data); savedSince_(seq); return snap;', replace: 'const snap = adoptSnapshot_(data); return snap;' },
   { name: '#52 the saves aren\'t numbered', file: T, find: '    direct.saveSeq++;\n', replace: '' },
   { name: '#54 Sign out keeps the name', file: T, find: '      localStorage.removeItem(liveNameKey_());\n      const sib', replace: '      const sib' },
@@ -384,7 +433,7 @@ const CONTROLS = [
     }
     console.log('PASS  #50 one language switch; #51 the worker over a 404 and the icon CSS; #52 a read keeps the counts saved while it was out');
     console.log('PASS  #54 Sign out forgets the name, a PIN kept by another store is never tried; #55 labels follow the language; #56 the favicon');
-    console.log('PASS  #118 the other side\'s name; #119 a count over 100000; #121, #131 what a store update clears; #122 a failed icon file; #132 Manage\'s PIN card');
+    console.log('PASS  #73 an unsaved Manage edit asks before a reload; #118 the other side\'s name; #119 a count over 100000; #121, #131 what a store update clears; #122 a failed icon file; #132 Manage\'s PIN card');
     let missed = 0;
     for (const c of CONTROLS) {
       const planted = Object.assign({}, plain, { [c.file]: F.plant(plain[c.file], c.find, c.replace) });

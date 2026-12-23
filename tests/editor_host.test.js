@@ -7,7 +7,7 @@
 // and smoke_v8.sql):
 //   - sign-in: the PIN gate's editorAuth / editorPing, a store whose editor is
 //     still in the Sheet, a token from ANOTHER store refused (every store's
-//     editor shares one site's storage), the page's item cache marked stale
+//     editor shares one site's storage)
 //   - tool calls through webedit_call: reads answer from the tables, writes
 //     reach Supabase with who made them, and the next read shows them
 //   - another editor changing the same row: the save reloads and still lands,
@@ -19,8 +19,7 @@
 //   - Manage Vendors, Storage Areas (a swap, a deleted area's name reused) and
 //     Shelf to Sheet through the fake's link rules (a vendor's items let go
 //     before it goes, a renamed area carries its rows), each undone and redone
-//   - the other pages: Manage Vendors gets the data its Apps Script page had
-//     baked in, Editor Home sends ?page= on to the page's file, its Health
+//   - the other pages: Editor Home sends ?page= on to the page's file, its Health
 //     Check tile opens the Overview (2026-11-11), and tools not in the app
 //     show as coming soon (Storage areas and Shelf to Sheet read their data
 //     themselves since then: tests/manage_pages.test.js)
@@ -32,7 +31,8 @@
 //     a Dismiss too, with no PIN card (audit #68); a save whose answer was lost,
 //     sent again, lands once (#69); a server's or a browser's own words reach
 //     the console, never the person (#70)
-//   - a token in the URL goes to the gate's validate-first path
+//   - an editor link hands on its filter and nothing else, to the page or to
+//     the app: an old link's session token (?t=) stops there (audit #72)
 // Planted-defect controls in host.js (and catalogEdit.js's save order) must
 // each be caught.
 //
@@ -140,8 +140,6 @@ async function runSuite(srcOf) {
   r = await tab.run('editorAuth', '4321');
   if (!r.ok || !r.token) fail('sign-in', 'the right PIN did not sign in: ' + JSON.stringify(r));
   const token = r.token;
-  if (JSON.stringify(tab.ctx.VENDOR_LIST) !== '["Amazon","Chef Center","Sysco"]') fail('sign-in', 'VENDOR_LIST is ' + JSON.stringify(tab.ctx.VENDOR_LIST));
-  if (!tab.store.get('mog_lastMutationTs')) fail('sign-in', 'the page\'s item cache was not marked stale');
   if (!(await tab.run('editorPing', token)).ok) fail('sign-in', 'its own token does not ping');
   if ((await tab.run('editorPing', 'bogus')).ok) fail('sign-in', 'a bogus token pinged');
 
@@ -597,15 +595,10 @@ async function runSuite(srcOf) {
     if (!redo.ok || !sameTables(s.tables, tablesBefore)) fail('undo', 'undoing the undo does not give the change back');
   }
 
-  // ---- The other pages: the data each would have had baked in, Editor
-  // Home sending ?page= on, and tools not in the app shown as coming soon ----
+  // ---- The other pages: Editor Home sending ?page= on, and tools not in the
+  // app shown as coming soon ----
   {
     const t = s.tables;
-    const vtab = makeTab(sb, 'zzedit', srcOf, { page: 'vendors', globals: { VENDOR_TABLE: [] } });
-    await vtab.run('editorAuth', '4321');
-    if (JSON.stringify(vtab.ctx.VENDOR_TABLE) !== JSON.stringify(t.vendors.slice().sort((a, b) => a.name.localeCompare(b.name)).map(v => ({ name: v.name, mults: v.mults, cutoffTime: v.cutoff || null })))) {
-      fail('pages', 'Manage Vendors got ' + JSON.stringify(vtab.ctx.VENDOR_TABLE));
-    }
     // Storage areas and Shelf to Sheet (the app's own pages since
     // 2026-11-11) read their data through webedit_call.
     const atab = makeTab(sb, 'zzedit', srcOf, { page: 'areas' });
@@ -624,20 +617,14 @@ async function runSuite(srcOf) {
     await htab.run('editorAuth', '4321');
     if (JSON.stringify(sections[0].cards.map(c => c.live)) !== '[true,true,true,true,false]') fail('pages', 'Editor Home tiles: ' + JSON.stringify(sections[0].cards));
     if (sections[0].cards[3].page !== 'overview' || sections[0].cards[3].en !== 'Overview') fail('pages', 'the Health Check tile opens ' + sections[0].cards[3].page);
-    const jump = makeTab(sb, 'zzedit', srcOf, { page: 'home', search: '?page=vendors&t=abc' });
-    if (jump.ctx.__replaced !== 'vendors.html?t=abc') fail('pages', '?page=vendors went to ' + jump.ctx.__replaced);
+    const jump = makeTab(sb, 'zzedit', srcOf, { page: 'home', search: '?page=items&area=__none&t=abc' });
+    if (jump.ctx.__replaced !== 'items.html?area=__none') fail('pages', '?page=items went to ' + jump.ctx.__replaced);
     const hist = makeTab(sb, 'zzedit', srcOf, { page: 'home', search: '?page=history' });
     if (hist.ctx.__replaced !== 'history.html') fail('pages', '?page=history went to ' + hist.ctx.__replaced);
     const stay = makeTab(sb, 'zzedit', srcOf, { page: 'home', search: '?page=nosuchtool' });
     if (stay.ctx.__replaced) fail('pages', 'a page not in the app left Editor Home for ' + stay.ctx.__replaced);
     stats.pages = 1;
   }
-
-  // ---- A token in the URL goes to the validate-first path ----
-  const urlTab = makeTab(sb, 'zzedit', srcOf, { search: '?t=' + token });
-  const loc = await new Promise(resolve => urlTab.ctx.google.script.url.getLocation(resolve));
-  if (loc.parameter.t) fail('url', 'the URL token was handed to the optimistic path');
-  if (urlTab.store.get('mog_edit_token') !== token) fail('url', 'the URL token was not kept for the validate-first check');
 
   // ---- Inside the app (docs/MOG_OneApp_Spec.md U2): its session and language, never a PIN ----
   {
@@ -668,8 +655,8 @@ async function runSuite(srcOf) {
     const desk = { matchMedia: () => ({ matches: true }) };
     const alone = makeTab(sb, 'zzedit', srcOf, { page: 'vendors', top: true, globals: desk });
     if (alone.ctx.__replaced !== '../#vendors') fail('embed', 'Manage Vendors opened by itself went to ' + alone.ctx.__replaced);
-    const aloneHome = makeTab(sb, 'zzedit', srcOf, { page: 'home', search: '?page=items', top: true, globals: desk });
-    if (aloneHome.ctx.__replaced !== '../#items') fail('embed', 'Editor Home ?page=items by itself went to ' + aloneHome.ctx.__replaced);
+    const aloneHome = makeTab(sb, 'zzedit', srcOf, { page: 'home', search: '?page=items&view=setup&t=abc', top: true, globals: desk });
+    if (aloneHome.ctx.__replaced !== '../#items?view=setup') fail('embed', 'Editor Home ?page=items by itself went to ' + aloneHome.ctx.__replaced);
     const phone = makeTab(sb, 'zzedit', srcOf, { page: 'vendors', top: true, globals: { matchMedia: () => ({ matches: false }) } });
     if (phone.ctx.__replaced) fail('embed', 'a page on a phone left for ' + phone.ctx.__replaced);
     stats.embed = 1;
@@ -723,8 +710,8 @@ const CONTROLS = [
   { name: 'Apply adds the item to the list but not where it is stored', scenario: 'review',
     find: "    const out = CE.call(H.tables, 'commitSetVendorItems', [r.vendor, onList.concat([r.itemId])]);",
     replace: "    const out = CE.call(H.tables, 'commitSetVendorItems', [r.vendor, onList]);" },
-  { name: 'a URL token goes to the optimistic path', scenario: 'url',
-    find: '            delete parameter.t;', replace: '' },
+  { name: 'an old link\'s token goes on to the page', scenario: 'pages',
+    find: '      const rest = linkQuery(params);', replace: "      params.delete('page');\n      const rest = params.toString();" },
   { name: 'a vendor goes before its items let go of it', scenario: 'tools', file: CE_FILE,
     find: '.concat(renames, early, puts, late);', replace: '.concat(renames, early, late, puts);' },
   { name: 'Editor Home\'s Health Check tile goes nowhere', scenario: 'pages',
@@ -738,7 +725,9 @@ const CONTROLS = [
   { name: 'a call inside the app keeps the run-out session', scenario: 'embed',
     find: '      if (SHELL && H.token) token = H.token;   // the session the app renewed, not the page\'s first one', replace: '' },
   { name: 'an editor page opened by itself on a computer stays put', scenario: 'embed',
-    find: "    location.replace('../#' + ROUTE);", replace: '' }
+    find: "    location.replace('../#' + ROUTE + (filter ? '?' + filter : ''));", replace: '' },
+  { name: 'a page opened by itself loses its filter', scenario: 'embed',
+    find: "    location.replace('../#' + ROUTE + (filter ? '?' + filter : ''));", replace: "    location.replace('../#' + ROUTE);" }
 ];
 
 (async () => {
