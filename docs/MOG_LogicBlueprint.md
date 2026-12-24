@@ -1,6 +1,6 @@
 # MOG (Master Ordering Guide): Logic Blueprint
 
-`current_as_of: a1dc101 (2026-12-23) · covers: Layers 1 to 3, owner-verified via the blueprint questionnaire`
+`current_as_of: a21863f (2026-12-24) · covers: Layers 1 to 3, owner-verified via the blueprint questionnaire`
 · maintained in `docs/MOG_LogicBlueprint.md`
 <!-- Regenerate the presentable HTML any time with:
      python "$HOME/.claude/skills/project-logic-blueprint/scripts/render_blueprint_html.py" docs/MOG_LogicBlueprint.md -->
@@ -434,12 +434,12 @@ naive rebuild silently loses.*
 - **R29. Each concept keeps one standard item list per side (BOH, FOH): the concept library.**
   - A library item has a name, a pack, a main vendor, backup vendors and notes, with vendors by HQ's names. It has no par, no storage area and no stock: those stay each store's (R22).
   - A store's side comes from its location name (BOH or FOH), and the side picks its library.
-  - An empty library starts from one store's active items. An item name listed twice there becomes one item, its other vendors as backups. HQ then cleans it. Seeds: Rosslyn BOH and FOH for Roll Play, Tysons BOH and Rockville FOH for Teas'n You.
-  - Every save is the whole list and bumps a version. A save made from an older version is refused, and every save keeps the list it replaced.
+  - An empty library starts from one store's active items. An item name listed twice there becomes one item, its other vendors as backups. HQ then cleans it. Seeds: Founders BOH and FOH for Roll Play (2026-12-24), Tysons BOH and Rockville FOH planned for Teas'n You.
+  - Every save is the whole list and bumps a version. A save made from an older version is refused, and every save keeps the list it replaced. HQ can put an older list back, as a new version. A renamed item stays the same item and keeps its older names, so a store that still uses one of them is recognised.
   - Names are unique ignoring case, every item needs a main vendor, and a backup is never the main vendor.
-  - Setting up a store from its library works like an LTO rollout (R28): items arrive with no par and no area, and an item the store already has keeps its own settings. An LTO's items reach the library only when HQ makes the LTO standard (R31); both happen in one save or neither does.
+  - Setting up a store from its library works like an LTO rollout (R28): items arrive with no par and no area, and an item the store already has keeps its own settings. A new store can copy its storage areas, count order and delivery days from another store of the same concept and side, and its pars only when HQ ticks them. HQ offers new stores only, unless someone asks for the ones that already have items. What a store deleted or made inactive stays that way unless HQ ticks it for that store, and a vendor that is the store itself is left out. An LTO's items reach the library only when HQ makes the LTO standard (R31); both happen in one save or neither does.
   - A library never changes a store's catalog or the phones by itself.
-  - Why: the standard list of R22 needs one place to live, and a new store should start from it instead of typing its items. *(Confirmed: owner 2026-11-01, `docs/MOG_Warehouse_Spec.md` §1. The owner picked "no area, like an LTO" over carrying the library's storage areas into the store.)*
+  - Why: the standard list of R22 needs one place to live, and a new store should start from it instead of typing its items. *(Confirmed: owner 2026-11-01, `docs/MOG_Warehouse_Spec.md` §1. The owner picked "no area, like an LTO" over carrying the library's storage areas into the store. On 2026-12-24 the owner approved copying them from another store, for a new one.)*
 - **R30. HEH's warehouse (Happy Supply) keeps its own stock, apart from every store's catalog.**
   - The warehouse holds only what HEH stocks itself (king crab, shrimp), in its own storage locations (Berliner cold storage, a store's freezer). It is not the master item list: a store's other vendors never reach it.
   - Each person who signs in to HQ has a role: hq (the stores' catalogs, R28, R29), warehouse (only the warehouse), or both. The warehouse admin (Chef Dan) has warehouse only, so he can't change any store.

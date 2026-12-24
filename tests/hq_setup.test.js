@@ -32,7 +32,7 @@ const vm = require('vm');
 const F = require('./fake_apps_script.js');
 const { FakeSupabase } = require('./fake_supabase.js');
 
-const PAGE = 'template/hq/index.html', CEF = 'template/editor/catalogEdit.js', LTF = 'template/hq/ltos.js';
+const PAGE = 'template/hq/index.html', CEF = 'template/editor/catalogEdit.js', LTF = 'template/hq/ltos.js', VNF = 'template/hq/vendors.js';
 const PASS = 'correct horse battery';
 const clone = x => JSON.parse(JSON.stringify(x));
 const NONE = [0, 0, 0, 0, 0, 0, 0];
@@ -119,18 +119,24 @@ async function open(src, sb, opts) {
   opts = opts || {};
   const html = src[PAGE], hosts = {}, on = {}, sent = [], o = { sent, sb, on, lose: false, down: false, asks: [] };
   const cut = html.lastIndexOf('<script>'), body = html.slice(0, cut), script = html.slice(cut + 8, html.lastIndexOf('</script>'));
+  // The rows of a list, as renderLibTicks looks for them: Libraries' have a tick box, Vendors' don't.
+  const rowsOf = (sel, html) => (sel !== '.lwrap' ? [] : html.split('<div class="lwrap"').slice(1).map(row => {
+    const box = row.match(/<input[^>]*\sdata-libtick="[^>]*>/), el = box && parse(box[0]);
+    return { classList: { toggle() {} }, querySelector: () => el };
+  }));
   // An element with an id, in the page or in what the page wrote into one.
   const host = tag => {
     const el = parse(tag);
     let inner = '', kids = [];
     Object.defineProperty(el, 'innerHTML', { get: () => inner, set: v => { inner = String(v); kids.forEach(k => { if (hosts[k]) hosts[k].innerHTML = ''; delete hosts[k]; }); kids = add(inner); } });
     el.hidden = el.hasAttribute('hidden'); el.classList = { toggle() {}, add() {}, remove() {} }; el.style = {};
+    el.querySelectorAll = sel => rowsOf(sel, inner);
     return el;
   };
   const add = text => Array.from(text.matchAll(/<\w+[^>]*\sid="([\w-]+)"[^>]*>/g)).map(m => { hosts[m[1]] = host(m[0]); return m[1]; });
   add(body);
   // The setup's and the library's own boxes first: every view stays in the page.
-  const order = () => Object.keys(hosts).sort((a, b) => /^(su|lib)-/.test(b) - /^(su|lib)-/.test(a)).map(k => hosts[k]);
+  const order = () => Object.keys(hosts).sort((a, b) => /^(su|lib|vn)-/.test(b) - /^(su|lib|vn)-/.test(a)).map(k => hosts[k]);
   const findTag = re => { for (const text of order().map(h => h.innerHTML).concat(body)) for (const m of text.matchAll(/<(?:button|input|select)\b[^>]*>/g)) if (re.test(m[0])) return hosts[parse(m[0]).id] || parse(m[0]); return null; };
   const byId = id => hosts[id] || null;
   const store = new Map([['mog_hq_token', signIn(sb)], ['mog_hq_roles', '["hq"]']]);
@@ -139,7 +145,7 @@ async function open(src, sb, opts) {
   const concepts = { 'roll-play': 'Roll Play', teasnyou: 'Teas\'n You' };
   const ctx = { console, setTimeout, clearTimeout, AbortController, TextDecoder, location: { reload() { o.reloaded = true; } }, sessionStorage: storage, localStorage: none, scrollTo() {},
     confirm: text => { o.asks.push(text); return true; }, Blob: class { constructor(parts) { o.file = parts.join(''); } }, URL: { createObjectURL: () => 'blob:x', revokeObjectURL() {} },
-    document: { getElementById: byId, querySelectorAll: () => [], querySelector: s => (o.asked = findTag(new RegExp('\\s' + s.slice(1, -1)))), addEventListener: (k, f) => { on[k] = f; }, body: { appendChild() {} },
+    document: { getElementById: byId, querySelectorAll: sel => [].concat(...Object.values(hosts).map(h => rowsOf(sel, h.innerHTML))), querySelector: s => (o.asked = findTag(new RegExp('\\s' + s.slice(1, -1)))), addEventListener: (k, f) => { on[k] = f; }, body: { appendChild() {} },
       createElement: () => ({ click() { o.download = this.download; }, remove() {} }) },
     fetch: async (url, q) => {
       const fn = url.split('/rpc/')[1], p = JSON.parse(q.body);
@@ -148,6 +154,7 @@ async function open(src, sb, opts) {
       if (fn === 'mog_hq_data') await o.hold;
       if (opts.v45 && fn === 'mog_hq_library_log') return { status: 404, text: async () => '{}' };
       const r = sb.handle(fn, p);
+      if ((opts.v44 || opts.v45 || opts.v46) && fn === 'mog_hq_data') delete r.data.schema;
       if (opts.v44 && fn === 'mog_hq_data') for (const s of r.data.stores) delete s.dropped;
       if ((opts.v44 || opts.v45) && fn === 'mog_hq_data') for (const l of r.data.libraries) for (const it of l.items) { delete it.id; delete it.was; }
       if (o.lose && fn === 'mog_hq_apply') { o.lose = false; o.down = true; throw new Error('Failed to fetch'); }
@@ -158,6 +165,7 @@ async function open(src, sb, opts) {
   ctx.MOG_HQ = { url: 'https://fake.test', key: 'k', concepts };
   vm.runInContext(src[CEF], ctx, { filename: CEF });
   vm.runInContext(src[LTF], ctx, { filename: LTF });
+  vm.runInContext(src[VNF], ctx, { filename: VNF });
   vm.runInContext(F.plant(script, '    resume();\n  })();', '    window.T = { S, renderAll, rolloutPlan, vendorRowsHtml, storeBy, load, signedIn };\n    resume();\n  })();'), ctx, { filename: PAGE });
   o.idle = async () => { for (let i = 0; i < 30; i++) await new Promise(r => setImmediate(r)); };
   await o.idle();
@@ -469,19 +477,19 @@ const SCENARIOS = {
     if (now.filter(i => i.active && /mint/i.test(i.name)).map(i => i.name).join() !== 'Mint') bad('the same product active twice', JSON.stringify(now.map(i => [i.name, i.active])));
     if (!now.find(i => i.name === 'Pho broth').active) bad('the tick makes nothing active');
     o.T.S.view = 'ltos'; o.T.renderAll(); await o.press('data-lto-filter', 'finished'); await o.press('data-lto-sel', 'lto_test0001chefspho');
-    if (!/Active again Made active again since the end: at the store, or by a setup in HQ\./.test(o.text('lt-cols'))) bad('the LTO page says the store undid the end', o.text('lt-cols'));
+    if (!/Active again Made active again since the end: at the store, or by a setup in HQ\./.test(o.text('lt-detail'))) bad('the LTO page says the store undid the end', o.text('lt-detail'));
   },
   async rollback(src, bad) {
     const sb = withLto(world()), o = await open(src, sb), has = () => sb.stores.get('rpr').tables.items.some(i => i.name === 'Pho broth');
     o.T.S.view = 'ltos'; o.T.renderAll();
     await o.press('data-lto-sel', 'lto_test0001chefspho');
-    let h = o.html('lt-cols');
+    let h = o.html('lt-detail');
     const end = h.indexOf('data-lto-act="end"'), zone = h.indexOf('class="danger-zone"'), back = h.indexOf('data-lto-act="rollback"');
     if (end < 0 || zone < end || back < zone || h.slice(end, zone).indexOf('</div>') < 0) bad('Roll back isn\'t in its own area, after the rest');
     await o.press('data-lto-act', 'end');
-    if (/data-lto-typed/.test(o.html('lt-cols'))) bad('End this LTO asks for the name too');
+    if (/data-lto-typed/.test(o.html('lt-detail'))) bad('End this LTO asks for the name too');
     await o.press('data-lto-act', 'rollback');
-    h = o.html('lt-cols');
+    h = o.html('lt-detail');
     if (!/Type <b>Chef’s Fall Pho<\/b> to confirm/.test(h) || !o.find('data-lto-go').disabled) bad('Roll back works before the name is typed');
     const type = v => { const t = o.find('data-lto-typed'); t.value = v; o.on.input({ target: t }); return o.asked; };
     if (!type('Chef').disabled) bad('half the name is enough');
@@ -565,7 +573,7 @@ async function run(src, scenarios, only) {
 async function gate(gateName, scenarios, controls, passed) {
   const src = {};
   // LF, as CI's Linux runner has them.
-  for (const f of [PAGE, CEF, LTF]) src[f] = F.source(null, f).replace(/\r\n/g, '\n');
+  for (const f of [PAGE, CEF, LTF, VNF]) src[f] = F.source(null, f).replace(/\r\n/g, '\n');
   const wrong = await run(src, scenarios);
   if (wrong.length) { wrong.forEach(w => console.log('FAIL  ' + w)); console.log(gateName + ': FAILED'); process.exit(1); }
   console.log('PASS  ' + passed);

@@ -84,7 +84,7 @@ function world() {
   t = await save();
   chk('a lost answer says it may have saved', /It may have saved: press Save changes again to be sure/.test(t), t);
   t = await save();
-  chk('saving again still says to tell Claude "Update tnytf"', /is saved/.test(t) && /Update tnytf/.test(t), t);
+  chk('saving again still says to put it on the web, in plain words', /is saved/.test(t) && /Put it on the web/.test(t) && /whoever maintains the app/.test(t), t);
   await close();
 
   await edit('tnyt', 'es-site', 'Tysons East');

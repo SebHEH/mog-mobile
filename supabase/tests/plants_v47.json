@@ -1,0 +1,613 @@
+{
+ "smoke": "smoke_v47.sql",
+ "plants": [
+  {
+   "name": "no name is remembered",
+   "file": "schema_v47.sql",
+   "old": "    select s.slug, p_from, p_to from mog.stores s\n     where s.slug = p_slug and mog.hq_name_used(s.concept, p_from)",
+   "new": "    select s.slug, p_from, p_to from mog.stores s\n     where false and mog.hq_name_used(s.concept, p_from)",
+   "count": 1,
+   "row": "nothing remembered: HQ"
+  },
+  {
+   "name": "the rename doesn't look at HQ's names",
+   "file": "schema_v47.sql",
+   "old": "      perform mog.hq_links_follow(p_slug, op ->> 'from', op ->> 'to');\n",
+   "new": "",
+   "count": 1,
+   "row": "nothing remembered: HQ"
+  },
+  {
+   "name": "a name HQ and the store share is kept",
+   "file": "schema_v47.sql",
+   "old": "and (k.gives_way or (k.vendor = p_to and (select",
+   "new": "and (false or (false and (select",
+   "count": 1,
+   "row": "the first one's Undo"
+  },
+  {
+   "name": "every name is remembered, HQ's or not",
+   "file": "schema_v47.sql",
+   "old": "    select s.slug, p_from, p_to from mog.stores s\n     where s.slug = p_slug and mog.hq_name_used(s.concept, p_from)",
+   "new": "    select s.slug, p_from, p_to from mog.stores s\n     where s.slug = p_slug",
+   "count": 1,
+   "row": "a vendor HQ has no name for"
+  },
+  {
+   "name": "other capitals are remembered",
+   "file": "schema_v47.sql",
+   "old": "  if lower(p_from) <> lower(p_to) then\n    insert into mog.hq_vendor_links",
+   "new": "  if true then\n    insert into mog.hq_vendor_links",
+   "count": 1,
+   "row": "a vendor HQ has no name for"
+  },
+  {
+   "name": "an ended LTO counts",
+   "file": "schema_v47.sql",
+   "old": "where l.concept = p_concept and l.status = 'running' and mog.lto_swap_vendor(l.items, p_name, null)",
+   "new": "where l.concept = p_concept and mog.lto_swap_vendor(l.items, p_name, null)",
+   "count": 1,
+   "row": "a name only an LTO has"
+  },
+  {
+   "name": "backups aren't looked at",
+   "file": "schema_v47.sql",
+   "old": "or exists (select 1 from unnest(i.backups) b where lower(b) = lower(p_name))",
+   "new": "",
+   "count": 1,
+   "row": "a rename onto the name HQ remembers it by"
+  },
+  {
+   "name": "any store of any concept",
+   "file": "schema_v47.sql",
+   "old": "    raise exception 'REJECTED: % isn''t a % store', coalesce(v_bad, '(no store)'), coalesce(v_concept, '(none)');",
+   "new": "    null;",
+   "count": 1,
+   "row": "a rename at a store of another concept"
+  },
+  {
+   "name": "an LTO's version isn't looked at",
+   "file": "schema_v47.sql",
+   "old": "x ->> 'id' = r.id and x -> 'version' = to_jsonb(r.version)",
+   "new": "x ->> 'id' = r.id",
+   "count": 1,
+   "row": "an LTO at an older version"
+  },
+  {
+   "name": "an LTO HQ hadn't loaded is changed",
+   "file": "schema_v47.sql",
+   "old": "                   or (l.status = 'running' and mog.lto_swap_vendor(l.items, v_from, null) <> l.items))\n            order by l.id for update",
+   "new": "                   )\n            order by l.id for update",
+   "count": 1,
+   "row": "an LTO at an older version"
+  },
+  {
+   "name": "a missing LTO is let through",
+   "file": "schema_v47.sql",
+   "old": "  if v_n <> jsonb_array_length(p_lto -> 'ltos') then",
+   "new": "  if false then",
+   "count": 1,
+   "row": "an LTO that isn't there"
+  },
+  {
+   "name": "a taken name is let through",
+   "file": "schema_v47.sql",
+   "old": "  if v_how = 'rename' and lower(v_to) <> lower(v_from) and mog.hq_name_used(v_concept, v_to) then",
+   "new": "  if false then",
+   "count": 1,
+   "row": "a name that is taken by now"
+  },
+  {
+   "name": "a name that is gone is let through",
+   "file": "schema_v47.sql",
+   "old": "  if not mog.hq_name_used(v_concept, v_from)\n     and not exists",
+   "new": "  if false\n     and not exists",
+   "count": 1,
+   "row": "a name that is taken by now"
+  },
+  {
+   "name": "a library left behind is let through",
+   "file": "schema_v47.sql",
+   "old": "  if lower(v_to) is distinct from lower(v_from) and mog.hq_name_used(v_concept, v_from) then",
+   "new": "  if false then",
+   "count": 1,
+   "row": "a library that keeps the old name"
+  },
+  {
+   "name": "the LTO isn't renamed",
+   "file": "schema_v47.sql",
+   "old": "set items = mog.lto_swap_vendor(l.items, v_from, v_to), version",
+   "new": "set items = l.items, version",
+   "count": 1,
+   "row": "HQ renames: both libraries"
+  },
+  {
+   "name": "its version stays",
+   "file": "schema_v47.sql",
+   "old": ", version = l.version + 1\n   where l.concept = v_concept",
+   "new": "\n   where l.concept = v_concept",
+   "count": 1,
+   "row": "HQ renames: both libraries"
+  },
+  {
+   "name": "what a store calls it by the same name isn't looked at",
+   "file": "schema_v47.sql",
+   "old": "coalesce(k.vendor, v.name) as calls",
+   "new": "k.vendor as calls",
+   "count": 1,
+   "row": "the ticked store has the new name"
+  },
+  {
+   "name": "the old name stays remembered",
+   "file": "schema_v47.sql",
+   "old": "    delete from mog.hq_vendor_links k where k.slug = r.slug and lower(k.hq_name) = lower(v_from);",
+   "new": "",
+   "count": 1,
+   "row": "the ticked store has the new name"
+  },
+  {
+   "name": "merged, a store with both gets a name",
+   "file": "schema_v47.sql",
+   "old": "and (v_how = 'rename' or not exists (select 1 from mog.vendors v where v.slug = r.slug and lower(v.name) = lower(v_to)))",
+   "new": "",
+   "count": 1,
+   "row": "merged: remembered only where"
+  },
+  {
+   "name": "a vendor twice on an item",
+   "file": "schema_v47.sql",
+   "old": "where c.v is not null and lower(c.v) is distinct from lower(x.main)",
+   "new": "where c.v is not null",
+   "count": 1,
+   "row": "merged: no item has the vendor twice"
+  },
+  {
+   "name": "removed while main in an LTO",
+   "file": "schema_v47.sql",
+   "old": "    if v_how = 'remove' and exists",
+   "new": "    if false and exists",
+   "count": 1,
+   "row": "removed while it is a main vendor"
+  },
+  {
+   "name": "no kind is let through",
+   "file": "schema_v47.sql",
+   "old": "  if v_how is null or v_how not in ('rename', 'merge', 'remove') then",
+   "new": "  if false then",
+   "count": 1,
+   "row": "a rename of no kind"
+  },
+  {
+   "name": "no number for the page",
+   "file": "schema_v47.sql",
+   "old": "'name', v_name, 'schema', 47,",
+   "new": "'name', v_name,",
+   "count": 1,
+   "row": "privileges"
+  },
+  {
+   "name": "any zone name goes",
+   "file": "schema_v47.sql",
+   "old": "    if not exists (select 1 from pg_catalog.pg_timezone_names z where z.name = v_zone) then",
+   "new": "    if false then",
+   "count": 1,
+   "row": "time zone: a name nobody knows"
+  },
+  {
+   "name": "another date goes",
+   "file": "schema_v47.sql",
+   "old": "    if (now() at time zone v_zone)::date <> (now() at time zone mog.store_tz(v_slug))::date then",
+   "new": "    if false then",
+   "count": 1,
+   "row": "time zone: a name nobody knows"
+  },
+  {
+   "name": "the zone is not published",
+   "file": "schema_v47.sql",
+   "old": "v_changed && array['name', 'code', 'zone']",
+   "new": "v_changed && array['name', 'code']",
+   "count": 1,
+   "row": "time zone: one on the same date"
+  },
+  {
+   "name": "a test store is archived",
+   "file": "schema_v47.sql",
+   "old": "  if coalesce(s.is_test, false) then\n    raise exception 'REJECTED: % is a test store: delete",
+   "new": "  if false then\n    raise exception 'REJECTED: % is a test store: delete",
+   "count": 1,
+   "row": "archive: a test store is refused"
+  },
+  {
+   "name": "an open order does not stop it",
+   "file": "schema_v47.sql",
+   "old": "o.held_at is null and o.status in ('sent', 'shipped');",
+   "new": "false;",
+   "count": 1,
+   "row": "archive: refused with a place held"
+  },
+  {
+   "name": "only a sent order stops it",
+   "file": "schema_v47.sql",
+   "old": "o.held_at is null and o.status in ('sent', 'shipped');",
+   "new": "o.held_at is null and o.status in ('sent');",
+   "count": 1,
+   "row": "archive: refused with a place held"
+  },
+  {
+   "name": "a delivery not checked in does not stop it",
+   "file": "schema_v47.sql",
+   "old": "o.held_at is not null and o.status = 'ordered';",
+   "new": "false;",
+   "count": 1,
+   "row": "archive: refused with a place held"
+  },
+  {
+   "name": "any name archives it",
+   "file": "schema_v47.sql",
+   "old": "     <> lower(translate(s.location, chr(8216) || chr(8217), '''''')) then",
+   "new": "     is null then",
+   "count": 1,
+   "row": "archive: the look before it"
+  },
+  {
+   "name": "its sessions stay",
+   "file": "schema_v47.sql",
+   "old": "  delete from mog.sessions where slug = s.slug;\n  return jsonb_build_object('slug', s.slug, 'location', s.location, 'archived', true) || v_pair;",
+   "new": "  return jsonb_build_object('slug', s.slug, 'location', s.location, 'archived', true) || v_pair;",
+   "count": 1,
+   "row": "the sessions on its phones"
+  },
+  {
+   "name": "the night closes it",
+   "file": "schema_v47.sql",
+   "old": "       where s.close_direct and s.archived_at is null\n         and st.cycle_date < mog.night_local(s.slug, p_at)::date",
+   "new": "       where s.close_direct\n         and st.cycle_date < mog.night_local(s.slug, p_at)::date",
+   "count": 1,
+   "row": "archived: the night has no close"
+  },
+  {
+   "name": "its recap goes out",
+   "file": "schema_v47.sql",
+   "old": "on s.slug = st.slug and s.archived_at is null\n       where st.recap_due",
+   "new": "on s.slug = st.slug\n       where st.recap_due",
+   "count": 1,
+   "row": "archived: the night has no close"
+  },
+  {
+   "name": "its Sunday email goes out",
+   "file": "schema_v47.sql",
+   "old": "         and not s.is_test and s.archived_at is null\n         and exists (select 1 from mog.me_units",
+   "new": "         and not s.is_test\n         and exists (select 1 from mog.me_units",
+   "count": 1,
+   "row": "archived: the night has no close"
+  },
+  {
+   "name": "a late close is an alert",
+   "file": "schema_v47.sql",
+   "old": "       where s.close_direct and s.archived_at is null\n         and st.cycle_date < (mog.night_local",
+   "new": "       where s.close_direct\n         and st.cycle_date < (mog.night_local",
+   "count": 1,
+   "row": "archived: the night has no close"
+  },
+  {
+   "name": "a recap that gave up is an alert",
+   "file": "schema_v47.sql",
+   "old": " and st.recap_tries >= 3 and s.archived_at is null",
+   "new": " and st.recap_tries >= 3",
+   "count": 1,
+   "row": "archived: no alert about a recap"
+  },
+  {
+   "name": "the Sunday email and the feed are alerts",
+   "file": "schema_v47.sql",
+   "old": "s.unscanned_on and not s.is_test and s.archived_at is null\n",
+   "new": "s.unscanned_on and not s.is_test\n",
+   "count": 2,
+   "row": "archived: no alert about a recap"
+  },
+  {
+   "name": "a recap is claimed",
+   "file": "schema_v47.sql",
+   "old": "     or exists (select 1 from mog.stores x where x.slug = p_slug and x.archived_at is not null) then",
+   "new": "     or false then",
+   "count": 1,
+   "row": "archived: a claim or a close"
+  },
+  {
+   "name": "a close on its way goes through",
+   "file": "schema_v47.sql",
+   "old": "s.close_direct and s.archived_at is null) then",
+   "new": "s.close_direct) then",
+   "count": 1,
+   "row": "archived: a claim or a close"
+  },
+  {
+   "name": "the Sunday email is claimed",
+   "file": "schema_v47.sql",
+   "old": "if not found or s.is_test or s.archived_at is not null then",
+   "new": "if not found or s.is_test then",
+   "count": 1,
+   "row": "archived: a claim or a close"
+  },
+  {
+   "name": "it stays the other side",
+   "file": "schema_v47.sql",
+   "old": " and s.archived_at is null and o.archived_at is null\n",
+   "new": "\n",
+   "count": 1,
+   "row": "archived: it is nobody's other side"
+  },
+  {
+   "name": "PINs still sign in",
+   "file": "schema_v47.sql",
+   "old": "if not found or s.archived_at is not null then   -- v47: an archived store",
+   "new": "if not found then",
+   "count": 2,
+   "row": "archived: no sign-in"
+  },
+  {
+   "name": "a Store Reports code still signs in",
+   "file": "schema_v47.sql",
+   "old": "  if not found or s.archived_at is not null then\n    return jsonb_build_object('ok', false, 'error', 'Unknown store');\n  end if;\n  if not s.phone_direct then\n    return jsonb_build_object('ok', false, 'error', 'USE_EXEC');\n  end if;\n  v_snap",
+   "new": "  if not found then\n    return jsonb_build_object('ok', false, 'error', 'Unknown store');\n  end if;\n  if not s.phone_direct then\n    return jsonb_build_object('ok', false, 'error', 'USE_EXEC');\n  end if;\n  v_snap",
+   "count": 1,
+   "row": "archived: no sign-in"
+  },
+  {
+   "name": "Store Reports still gets a code",
+   "file": "schema_v47.sql",
+   "old": "and not s.is_test and s.archived_at is null\n                  where m.slug",
+   "new": "and not s.is_test\n                  where m.slug",
+   "count": 1,
+   "row": "archived: no sign-in"
+  },
+  {
+   "name": "Happy Supply lists it",
+   "file": "schema_v47.sql",
+   "old": "        from mog.stores s where s.archived_at is null), '[]'::jsonb));",
+   "new": "        from mog.stores s), '[]'::jsonb));",
+   "count": 1,
+   "row": "archived: Happy Supply"
+  },
+  {
+   "name": "its routes stay",
+   "file": "schema_v47.sql",
+   "old": "   where i.wh_product is not null and s.archived_at is null;",
+   "new": "   where i.wh_product is not null;",
+   "count": 1,
+   "row": "archived: Happy Supply"
+  },
+  {
+   "name": "its vendor names stay",
+   "file": "schema_v47.sql",
+   "old": "where not s.is_test and s.archived_at is null) y",
+   "new": "where not s.is_test) y",
+   "count": 1,
+   "row": "archived: Happy Supply"
+  },
+  {
+   "name": "HQ does not read when",
+   "file": "schema_v47.sql",
+   "old": "else jsonb_build_object('archivedAt', s.archived_at, 'archivedBy', s.archived_by) end",
+   "new": "else '{}'::jsonb end",
+   "count": 1,
+   "row": "archived: HQ still reads it"
+  },
+  {
+   "name": "HQ edits it",
+   "file": "schema_v47.sql",
+   "old": "    raise exception 'REJECTED: % is archived: bring it back first'",
+   "new": "    raise notice '%'",
+   "count": 1,
+   "row": "archived: HQ can"
+  },
+  {
+   "name": "HQ saves to it",
+   "file": "schema_v47.sql",
+   "old": "      if coalesce(p_lto ->> 'action', '') not in ('edit', 'end', 'rollback', 'standard')\n",
+   "new": "      if false\n",
+   "count": 1,
+   "row": "archived: HQ can"
+  },
+  {
+   "name": "an LTO cannot be edited at it",
+   "file": "schema_v47.sql",
+   "old": "not in ('edit', 'end', 'rollback', 'standard')\n",
+   "new": "not in ('end', 'rollback', 'standard')\n",
+   "count": 1,
+   "row": "LTO edit: its name, items"
+  },
+  {
+   "name": "an LTO goes to it",
+   "file": "schema_v47.sql",
+   "old": "    select s.location into v_bad from mog.stores s where s.slug = any (v_sent) and s.archived_at is not null limit 1;",
+   "new": "    select s.location into v_bad from mog.stores s where false;",
+   "count": 1,
+   "row": "no LTO is sent to an archived store"
+  },
+  {
+   "name": "an older LTO is saved over",
+   "file": "schema_v47.sql",
+   "old": "    if jsonb_typeof(p_lto -> 'version') is distinct from 'number' or v_row.version <> (p_lto ->> 'version')::numeric then",
+   "new": "    if false then",
+   "count": 1,
+   "row": "LTO edit: an older version"
+  },
+  {
+   "name": "an LTO with no items",
+   "file": "schema_v47.sql",
+   "old": "not between 1 and 200 then",
+   "new": "not between 0 and 200 then",
+   "count": 1,
+   "row": "LTO edit: an older version"
+  },
+  {
+   "name": "an LTO with no name",
+   "file": "schema_v47.sql",
+   "old": "    if coalesce(v_name, '') = '' or length(v_name) > 80 then",
+   "new": "    if false then",
+   "count": 1,
+   "row": "LTO edit: an older version"
+  },
+  {
+   "name": "a store it never went to",
+   "file": "schema_v47.sql",
+   "old": "where x.lto_id = v_id and x.slug = s ->> 'slug') limit 1;",
+   "new": "where true) limit 1;",
+   "count": 1,
+   "row": "LTO edit: an older version"
+  },
+  {
+   "name": "a running LTO is archived",
+   "file": "schema_v47.sql",
+   "old": "      if v_row.status = 'running' then",
+   "new": "      if false then",
+   "count": 1,
+   "row": "LTO edit: an older version"
+  },
+  {
+   "name": "what the edit added replaces what sending added",
+   "file": "schema_v47.sql",
+   "old": "set vendors_added = t.vendors_added || mog.json",
+   "new": "set vendors_added = mog.json",
+   "count": 1,
+   "row": "LTO edit: the vendors and backups"
+  },
+  {
+   "name": "who edited it is not kept",
+   "file": "schema_v47.sql",
+   "old": "           edited_at = now(), edited_by = p_by, version",
+   "new": "           version",
+   "count": 1,
+   "row": "LTO edit: its name, items"
+  },
+  {
+   "name": "archiving an LTO changes a store",
+   "file": "schema_v47.sql",
+   "old": "      if cardinality(v_slugs) > 0 then",
+   "new": "      if false then",
+   "count": 1,
+   "row": "a finished LTO is archived"
+  },
+  {
+   "name": "an LTO never comes back",
+   "file": "schema_v47.sql",
+   "old": "       set archived_at = case when v_act = 'archive' then now() end,",
+   "new": "       set archived_at = now(),",
+   "count": 1,
+   "row": "a finished LTO is archived"
+  },
+  {
+   "name": "the days in between are closed",
+   "file": "schema_v47.sql",
+   "old": "     where slug = s.slug and cycle_date < v_day;",
+   "new": "     where false;",
+   "count": 1,
+   "row": "brought back after some days"
+  },
+  {
+   "name": "the recap still owed goes out",
+   "file": "schema_v47.sql",
+   "old": "           recap_due = null, recap_tries = 0, recap_next_at = null\n     where slug = s.slug and cycle_date < v_day;",
+   "new": "           recap_tries = 0\n     where slug = s.slug and cycle_date < v_day;",
+   "count": 1,
+   "row": "brought back after some days"
+  },
+  {
+   "name": "the day it was in is started over",
+   "file": "schema_v47.sql",
+   "old": "     where slug = s.slug and cycle_date < v_day;",
+   "new": "     where slug = s.slug;",
+   "count": 1,
+   "row": "brought back on the day"
+  },
+  {
+   "name": "a name put aside stays remembered",
+   "file": "schema_v47.sql",
+   "old": "        delete from mog.hq_vendor_links k where k.slug = p_slug and k.gives_way and lower(k.hq_name) = lower(v_a ->> 'name');\n",
+   "new": "",
+   "count": 1,
+   "row": "a store renames its Sysco, then adds"
+  },
+  {
+   "name": "one that said what HQ says doesn't give way",
+   "file": "schema_v47.sql",
+   "old": "    update mog.hq_vendor_links k set gives_way = true\n     where k.slug",
+   "new": "    update mog.hq_vendor_links k set gives_way = true\n     where false and k.slug",
+   "count": 1,
+   "row": "the same when HQ had it under its own name"
+  },
+  {
+   "name": "a rename onto HQ's name leaves the one put aside",
+   "file": "schema_v47.sql",
+   "old": "and (k.gives_way or (k.vendor = p_to",
+   "new": "and (false or (k.vendor = p_to",
+   "count": 1,
+   "row": "the same when HQ had it under its own name"
+  },
+  {
+   "name": "one picked in HQ gives way",
+   "file": "schema_v47.sql",
+   "old": "where k.slug = p_slug and k.gives_way and lower(k.hq_name) = lower(v_a",
+   "new": "where k.slug = p_slug and lower(k.hq_name) = lower(v_a",
+   "count": 1,
+   "row": "one picked in HQ stays"
+  },
+  {
+   "name": "a name no list uses is dropped",
+   "file": "schema_v47.sql",
+   "old": "k.vendor = p_to and (select mog.hq_name_used(s.concept, p_to) from mog.stores s where s.slug = p_slug)",
+   "new": "k.vendor = p_to",
+   "count": 1,
+   "row": "a remembered name no list uses"
+  },
+  {
+   "name": "what an LTO added keeps the old name",
+   "file": "schema_v47.sql",
+   "old": "   where t.slug = p_slug\n     and (p_from = any",
+   "new": "   where false\n     and (p_from = any",
+   "count": 1,
+   "row": "a vendor or a backup an LTO added"
+  },
+  {
+   "name": "the backups an LTO added keep the old name",
+   "file": "schema_v47.sql",
+   "old": "case when (e.x -> 'vendors') ? p_from\n",
+   "new": "case when false\n",
+   "count": 1,
+   "row": "a vendor or a backup an LTO added"
+  },
+  {
+   "name": "HQ's rename makes a picked name give way",
+   "file": "schema_v47.sql",
+   "old": "(coalesce(r.by_itself, true) or lower(r.calls)",
+   "new": "(true or lower(r.calls)",
+   "count": 1,
+   "row": "what HQ picked for a store stays picked"
+  },
+  {
+   "name": "the other side isn't named",
+   "file": "schema_v47.sql",
+   "old": "from mog.stores o where o.slug = mog.store_sibling(s.slug)), '{}'::jsonb);\n  if p_confirm",
+   "new": "from mog.stores o where false), '{}'::jsonb);\n  if p_confirm",
+   "count": 1,
+   "row": "archive: the look before it"
+  },
+  {
+   "name": "a day never closed isn't named",
+   "file": "schema_v47.sql",
+   "old": "case when v_skip is null then",
+   "new": "case when true then",
+   "count": 1,
+   "row": "brought back after some days"
+  },
+  {
+   "name": "what an edit took out isn't kept",
+   "file": "schema_v47.sql",
+   "old": "case when p_lto ? 'takenOut' then",
+   "new": "case when false then",
+   "count": 1,
+   "row": "HQ reads the names an edit took out"
+  }
+ ]
+}

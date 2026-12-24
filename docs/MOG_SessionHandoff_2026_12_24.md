@@ -5,6 +5,8 @@
 **Outcome:** both are live at all 11 stores: app v0.48.2 / store cache v97 with HQ (12-23, evening), and the Manage pages' saves (12-24, morning: #144, with #154 to #157 found on the way). 63 gates, CI green.
 **Next session focus:** #158, #159 and #163, an older value saved over a newer one. The cases that fail today, and a fix for the first two, wait on a draft branch ("Where to start", below).
 
+**Later the same day: the HQ audit, P0 and P1's Libraries part, live.** It's the last block of this file, and the next session starts there; "Where to start" below comes after it.
+
 **STILL OUTSTANDING (since 2026-12-21):** TnY Rockville's pick sheet (https://claude.ai/artifact/TeScSgERAirnivhYne6jEE) has no answers (read 12-24, 9:23 AM ET): 68 items on both sides, to settle before Rockville FOH's first count.
 
 ---
@@ -91,6 +93,8 @@ The places and the traps, one by one:
 ---
 
 ## Rollback (newest first)
+
+**First take back the later session's releases** (the last block): these two were tried before those sat on top.
 
 1. The Manage pages' saves: `git revert --no-commit -X theirs b22741c f09fe63`.
 2. App v0.48.2 and HQ, only after step 1: `git revert --no-commit -X theirs ff8dfc1..0b2762a`. **Not by itself:** git lets it through without a conflict and the 63 gates pass, but then a Manage page signed in again on its own PIN card saves an old par over someone's newer one (`live_manage.js`: 2 of 59 wrong).
@@ -207,7 +211,7 @@ ff8dfc1 Tools: the gate runner judges a gate's own last line, not a warning on s
 
 On draft branches, none of it on `main`: `drafts/pars-158-159` (`d28cb03` and `c2f5fd8` the cases, `fad12ba` the fix for #158 and #159, `597c474` the two lines for #165, `88aff59` its gate) and `drafts/gold-153` (`065bb33` the canary part, `27bae0b` the hub's).
 
-## Opening prompt for next session
+## Opening prompt for next session (replaced by the one at the end of this file)
 
 ```
 First run git pull origin main, then read docs/MOG_CurrentState.md and docs/MOG_SessionHandoff_2026_12_24.md.
@@ -217,4 +221,102 @@ Next: #158, #159 and #163, an older value saved over a newer one. The places, th
 If Sunday 12-27, 8 AM ET has passed: first read how Rosslyn FOH's email went (mog.unscanned_runs, and mog.night_log step unscanned), then ask me about the other nine linked stores and about #115; never turn a store on without my yes.
 #124 ships with the next deploy of close (the draft is on drafts/audit-lows-2026-12-22). Both scheduled tasks on this computer stay off.
 Still waiting on me: the TnY Rockville pick sheet (https://claude.ai/artifact/TeScSgERAirnivhYne6jEE), and #111 tried once on a real phone.
+```
+
+---
+
+## Later session: the HQ audit, P0 and P1's Libraries part (12-24, 11:38 AM to 2:30 PM ET)
+
+**Asked for:** Sebastian's message with the "MOG HQ Logic & UI/UX Audit": P0 first, before Roll Play Fairfax is set up, then P1; P2 waits, to save usage. Never run "Set up stores from it" against a live store, never make up a par or a delivery day.
+**Outcome:** P0 (1 to 5) and P1's 8 to 16 are live at HQ, and every store has the shared code. 6, 7, 17 and 18 aren't started: the week's usage reached 96%, and his line is 95%.
+**Next session focus:** 6, 7, 17 and 18 as one release, after the weekly reset (Sunday 12-27, 10 AM ET).
+
+What was decided per point, and the facts for Fairfax (which store to copy from, what isn't copied): [docs/MOG_HQ_Audit_2026_12_24.md](MOG_HQ_Audit_2026_12_24.md).
+
+### What shipped
+
+- **P0** (HQ `14d5736`, the stores' copy `e056a43`): "Set up stores from it" ticks new stores only. A new store copies its areas, count order and days from a store you pick, pars only when ticked. What a store deleted, and a transfer vendor that is the store itself, stay out. A last step names everything, and what needs a look has to be ticked off first. LTO Roll back has its own area and needs the LTO's name typed. "Remove from the library" sits at the other end of the bar.
+- **P1, 8 to 16** (HQ `a21863f`, the stores' copy in the commit with these docs):
+  - the item panel has Previous, Next and Cancel, and nothing typed is lost without a question;
+  - History shows each save and what changed, with Restore;
+  - sort, a vendor filter, one form for the ticked items, a new order, CSV out and in;
+  - "Start from" lists the same side's stores, with the count that is loaded;
+  - a renamed item stays the same item, so a store that still has the old name isn't given it twice;
+  - the setup's last step folds long lists, offers inactive items with a tick, and lists a different pack or main vendor without changing it.
+- **Database:** `schema_v45.sql` (a setup is refused when the library changed or a store is of the other side; HQ gets what each store deleted) and `schema_v46.sql` (library items get an id and keep their older names; `mog_hq_library_log`). Both ran through the connector. No store's data and no library item changed: the 180 items and the 29 earlier saves read the same before and after.
+
+### Outstanding (this block)
+
+1. **6, 7, 17 and 18:** the decisions and what to watch are in the audit file. A round of three helpers (build, review, fix) cost 2 to 3% of the week each time.
+2. **The nightly backup didn't run on 12-24** (GitHub's billing; `docs/MOG_CurrentState.md`, In flight). Only Sebastian can fix it. Read `select max(at) from mog.backup_heartbeats;` before the next schema file. A copy of the libraries from before v46 is in this computer's scratchpad only, and may be gone.
+3. **Offered, no answer yet:** copy a vendor's order cutoff along with its days at a new store. Today the last step only lists them.
+4. **Left as it is:** a setup doesn't check that the store it copies from stayed the same since HQ loaded.
+5. **Not checked:** Safari, a real phone, a real HQ sign-in, a CSV opened in Excel itself, two people saving at once on the real database, a setup on real data, Undo at the store after a setup that made an item active again.
+6. **The browser checks of both releases** are on the branch `drafts/hq-audit-checks` (`drafts/live_p0.js`, 32 checks; `drafts/live_lib.js`, 43): start 6, 7, 17 and 18's from them, then delete the branch.
+7. **These docs weren't read cold by a helper** (usage). If something here doesn't match the code, the code is right.
+
+### Rollback (newest first)
+
+1. P1's pages: `git revert --no-commit -X theirs 66756ba c6d83a7 37c4905`, then `python build.py`.
+2. P0's, only after step 1 is committed: `git revert --no-commit -X theirs ef24aa6 a859ebe 9643cc4`; git stops on the audit file, so `git add docs/MOG_HQ_Audit_2026_12_24.md`, then `python build.py`.
+3. `node tests/run_all.js`, commit, push.
+
+Tried in a clone on 12-24: after step 1 HQ's files and two stores' copies equal those before P1 and the gates pass (64); after step 2 they equal those before P0. Schemas v45 and v46 can stay: the older pages work on them.
+
+### Validation
+
+```
+run_all: ALL PASS (65 gates)            (P1's final state, on this computer)
+run_pglite: ALL PASS                    (smoke_v45 18/18, smoke_v46 17/17, each run twice)
+test_backup_role, night_schedule: ALL PASS
+check_api.sh: 220 passed, 0 failed      (the live database, after v46)
+live_lib: 43 of 43, live_p0: 32 of 32   (the live HQ page; each failed on the page before its release)
+live_hq, live_boot: OK; live_manage: OK (59 checks, rprfo)
+CI gates: success                       (14d5736, e056a43, a21863f)
+```
+
+### Files touched (this block)
+
+- **Source:** `template/hq/index.html`, `template/hq/ltos.js`, `template/editor/catalogEdit.js` (shared by HQ and Manage).
+- **Supabase:** `schema_v45.sql` and `schema_v46.sql`, each with its smoke and plants file; `smoke_v11.sql`, `smoke_v12.sql`, `smoke_v14.sql`, `check_api.sh`.
+- **Tests:** `hq_setup.test.js` and `hq_library.test.js` are new (65 gates); `fake_supabase.js` and the older HQ gates follow.
+- **Generated:** `hq/` and the 11 stores' `editor/catalogEdit.js`.
+- **Docs:** this file, the audit file (new), `docs/MOG_CurrentState.md` and its archive, `docs/MOG_ProjectNotes.md`, `docs/MOG_LogicBlueprint.md` (R29) with its HTML, `docs/MOG_SupabaseMigration.md`, `docs/MOG_FileInventory.md`. **Skill:** `mog-deploy-workflow`, one rule.
+
+### Process lessons
+
+- **A rollback recipe is tried in a copy before it's told, and judged by the pages.** P0's first form stopped on a conflict in a doc and left HQ as it was, and the seven gates run on that state passed. [→ mog-deploy-workflow]
+- **The newest backup can be older than the data a schema file is about to touch.** The libraries were filled that morning, the last backup was from the day before: a copy (one read, saved to a file) and a fingerprint of the rows before and after settled it. [→ docs/MOG_CurrentState.md]
+- **A release's own browser checks go on a `drafts/` branch,** not only in the scratchpad: the next part of the same job starts from them. [→ docs/MOG_ProjectNotes.md]
+
+**Skill gate:** no cards this time (96% of the week). One rule went into `mog-deploy-workflow` under his standing rule (fold a lesson in straight away and show him). Checked: this session's errors and both rounds' reports; no correction from him, no rejected tool use.
+
+### Commits (this block; the last one, with these docs, isn't listed)
+
+```
+a21863f HQ, Libraries and Set up stores (P1, 8 to 16) at HQ and the canary rprfo
+66756ba HQ, Libraries and Set up stores: the ten points of the review
+c6d83a7 HQ, Set up stores: older names, inactive items, different packs, long lists (P1, 14 to 16)
+37c4905 HQ, Libraries: Previous and Next, the question, History, sort, bulk, order, CSV (P1, 8 to 13)
+32de613 Schema v46
+e056a43 The shared catalog code at every store, the ten after the canary; docs: P0 is live
+14d5736 The shared catalog code at the canary rprfo, and HQ (P0)
+ef24aa6 HQ, Set up stores: the ten points of the review (P0)
+ca71131 Schema v45: what HQ itself took off isn't deleted by the store
+a859ebe HQ, LTOs: Roll back in its own area, with the name typed (P0, 4)
+9643cc4 HQ, Set up stores and the bar with ticked items (P0, 1 to 3 and 5)
+1a0deef Schema v45
+669a777 docs: the 12-24 handoff put right after a cold read
+```
+
+### Opening prompt for next session
+
+```
+First run git pull origin main, then read docs/MOG_CurrentState.md and the last block of docs/MOG_SessionHandoff_2026_12_24.md (the HQ audit).
+Done 12-24: the HQ audit's P0 and P1's Libraries part (8 to 16) are live: schema v46, HQ, and the shared code at all 11 stores; 65 gates, CI green. Nothing waits to ship. "Set up stores from it" is safe for Roll Play Fairfax; never run one yourself, and never make up a par or a delivery day.
+Next: 6, 7, 17 and 18 of docs/MOG_HQ_Audit_2026_12_24.md as one release (schema_v47.sql); what was decided and what to watch is in that file, and the browser checks to start from are on drafts/hq-audit-checks. P2 waits.
+Then #158, #159 and #163 with Teas'n You's gold: "Where to start" in the same handoff.
+Before any schema file, check that the nightly backup runs again (select max(at) from mog.backup_heartbeats;): GitHub's billing stopped it on 12-24, and only I can fix that.
+If Sunday 12-27, 8 AM ET has passed: read how Rosslyn FOH's email went (mog.unscanned_runs, and mog.night_log step unscanned), then ask me about the other nine linked stores and about #115; never turn a store on without my yes.
+Both scheduled tasks on this computer stay off. Still waiting on me: the TnY Rockville pick sheet (https://claude.ai/artifact/TeScSgERAirnivhYne6jEE), and #111 tried once on a real phone.
 ```

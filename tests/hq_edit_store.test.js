@@ -43,7 +43,7 @@ const unesc = s => String(s).replace(/&#39;/g, '\'').replace(/&quot;/g, '"').rep
 const flush = () => new Promise(r => setImmediate(r));
 
 function loadModule(src) {
-  const ctx = { console, Date, Intl };
+  const ctx = { console, Date, Intl, document: { querySelectorAll: () => [] } };
   ctx.globalThis = ctx;
   vm.createContext(ctx);
   vm.runInContext(src, ctx, { filename: 'stores.js' });
@@ -117,7 +117,7 @@ function page(HQS, sb, tok) {
       if (P.lose && fn === 'mog_hq_stores') { P.lose = false; throw new Error('The server did not answer.'); }
       return r;
     },
-    storeBy: slug => S.data.stores.find(s => s.slug === slug),
+    SEARCH: '', storeBy: slug => S.data.stores.concat(S.data.archived).find(s => s.slug === slug),
     storeName: s => (s.location || s.slug) + (s.isTest && !/\(TEST\)\s*$/.test(s.location || '') ? ' (TEST)' : ''),
     shortName: s => { let n = String(s.location || s.slug); const cn = plain(conceptName(s.concept)); if (plain(n).toLowerCase().indexOf(cn.toLowerCase() + ' ') === 0) n = n.slice(cn.length + 1); return n; },
     conceptName, markHtml: () => '',
@@ -125,6 +125,8 @@ function page(HQS, sb, tok) {
       const r = sb.handle('mog_hq_data', { p_token: S.token });
       if (!r.ok) return false;
       S.data = JSON.parse(JSON.stringify(r.data));
+      if (P.v46) delete S.data.schema;
+      S.data.archived = S.data.stores.filter(s => s.archivedAt); S.data.stores = S.data.stores.filter(s => !s.archivedAt);   // as index.html's load
       P.ST.render(S.view);
       return true;
     },
@@ -215,7 +217,7 @@ async function checks(HQS, Fk) {
   if (!s.catalog || s.catalog.location !== 'Lei\'d Poke Tysons BOH') fail('save', 'the phones\' catalog: ' + (s.catalog && s.catalog.location));
   const after = P.stores();
   if (P.S.view !== 'stores' || after.indexOf('Lei\'d Poke Tysons BOH is saved') < 0 || after.indexOf('Name: Lei\'d Poke Tyson BOH (TEST) → Lei\'d Poke Tysons BOH') < 0
-      || !/Now a live store/.test(after) || !/"Update leidtyson"/.test(after) || !/Its page and the hub change/.test(after) || !/shows on the hub/.test(after)) {
+      || !/Now a live store/.test(after) || !/The hub and the store's own page show it after the next app update: ask whoever maintains the app\./.test(after)) {
     fail('save', 'the page after: ' + P.S.view + ' ' + after.slice(0, 160));
   }
   if (!/edited [^·<]* by Sebastian/.test(after)) fail('save', 'the row doesn\'t say who edited it');
@@ -226,7 +228,7 @@ async function checks(HQS, Fk) {
   await P.click({ 'data-st-edit-save': '1' });
   const a = P.stores();
   if (sb.stores.get('rpr').address !== '1 Rosslyn Way' || sb.stores.get('rpr').profile.location !== 'Roll Play Rosslyn BOH'
-      || !/Delivery address: 1 Rosslyn Way/.test(a) || /Name: /.test(a) || !/"Update rpr"/.test(a)) fail('save', 'an address alone: ' + a.slice(0, 160));
+      || !/Delivery address: 1 Rosslyn Way/.test(a) || /Name: /.test(a) || !/Put it on the web/.test(a)) fail('save', 'an address alone: ' + a.slice(0, 160));
 
   // A store in use can't become a test store (schema v42, audit #106): the
   // page shows why, keeps the form, and the store stays as it was.
@@ -244,7 +246,7 @@ async function checks(HQS, Fk) {
   P.type('abbr', 'tnytb');
   await P.click({ 'data-st-edit-save': '1' });
   const c = P.stores();
-  if (sb.stores.get('tnyt').profile.abbr !== 'TNYTB' || !/Store code: TNYTB/.test(c) || /Update tnyt/.test(c) || sb.stores.get('tnyt').catalog.abbr !== 'TNYTB') {
+  if (sb.stores.get('tnyt').profile.abbr !== 'TNYTB' || !/Store code: TNYTB/.test(c) || /Put it on the web/.test(c) || sb.stores.get('tnyt').catalog.abbr !== 'TNYTB') {
     fail('save', 'a code alone: ' + c.slice(0, 160));
   }
 
@@ -259,7 +261,7 @@ async function checks(HQS, Fk) {
   }
 
   // A lost answer (audit #116): it says it may have saved, Save stays open
-  // (typed back too), and the next save still says "Update <slug>".
+  // (typed back too), and the next save still says what's left for the web.
   await P.click({ 'data-st-edit': 'tnytf' });
   P.type('site', 'Tysons Galleria');
   P.lose = true;
@@ -270,7 +272,39 @@ async function checks(HQS, Fk) {
   P.type('site', 'Tysons Galleria');
   await P.click({ 'data-st-edit-save': '1' });
   const l = P.stores();
-  if (!/"Update tnytf"/.test(l) || l.indexOf('Name: Teas\'n You Tysons FOH → Teas\'n You Tysons Galleria FOH') < 0) fail('lost', 'the page after: ' + l.slice(0, 160));
+  if (!/Put it on the web/.test(l) || l.indexOf('Name: Teas\'n You Tysons FOH → Teas\'n You Tysons Galleria FOH') < 0) fail('lost', 'the page after: ' + l.slice(0, 160));
+
+  // The time zone (HQ audit 17): what follows it in words; refused at an hour
+  // when it's another date there; an answer lost; not offered before schema v47.
+  const rprZone = () => sb.stores.get('rpr').profile.timeZone, was = sb.nowMs;
+  const zone = async z => { await P.click({ 'data-st-edit': 'rpr' }); P.ST.change({ id: 'es-tz', value: z, getAttribute: () => null, hasAttribute: () => false }); };
+  await zone('America/Chicago');
+  if (!/id="es-tz".*The store's day ends at midnight there: the nightly close, the recap and the dates on its phones follow it\./.test(P.form().replace(/\n/g, ' '))) fail('zone', 'what follows it, in words');
+  if (P.els['st-es-status'].textContent !== 'Saves its time zone.' || P.els['es-save'].disabled) fail('zone', 'the status: ' + P.els['st-es-status'].textContent);
+  sb.nowMs = Date.parse('2026-12-10T05:30:00Z');   // 12:30 AM in New York, 11:30 PM the day before in Chicago
+  await P.click({ 'data-st-edit-save': '1' });
+  if (rprZone() !== 'America/New_York' || !/another date there right now.*Try again during the day\.$/.test(P.els['st-es-status'].textContent)) fail('zone', 'at another date there: ' + rprZone() + ' ' + P.els['st-es-status'].textContent);
+  sb.nowMs = was;
+  P.lose = true;
+  await P.click({ 'data-st-edit-save': '1' });
+  if (!/may have saved/.test(P.els['st-es-status'].textContent)) fail('zone', 'a lost answer: ' + P.els['st-es-status'].textContent);
+  await P.click({ 'data-st-edit-save': '1' });
+  if (rprZone() !== 'America/Chicago' || !/Time zone: [^<]*Central[^<]*\. Its day ends at midnight there/.test(P.stores()) || /Put it on the web/.test(P.stores())) fail('zone', 'saved: ' + rprZone() + ' ' + P.stores().slice(0, 1200));
+  if (sb.stores.get('rpr').catalog.timeZone !== 'America/Chicago') fail('zone', 'the phones\' catalog: ' + sb.stores.get('rpr').catalog.timeZone);
+  if (edit({ slug: 'rpr', timeZone: 'Mars/Base' }).ok || !pats.some(p => p.test(edit({ slug: 'rpr', timeZone: 'Mars/Base' }).error))) fail('zone', 'a name that is no time zone');
+  P.v46 = true; await P.load(); await P.click({ 'data-st-edit': 'rpr' });
+  if (/es-tz/.test(P.form())) fail('zone', 'offered before schema v47');
+  P.v46 = false; await P.load();
+
+  // Leaving with something typed (index.html asks before it goes).
+  await P.click({ 'data-st-edit': 'rpr' });
+  if (P.ST.unsaved()) fail('unsaved', 'asks with nothing typed');
+  P.type('address', '7 Left Behind Rd');
+  const u = P.ST.unsaved();
+  if (!u || u.what !== 'What you changed at Roll Play Rosslyn BOH isn\'t saved.') fail('unsaved', 'no question: ' + JSON.stringify(u));
+  else if (!(await u.save()) || sb.stores.get('rpr').address !== '7 Left Behind Rd') fail('unsaved', 'its Save: ' + sb.stores.get('rpr').address);
+  await P.click({ 'data-st-edit': 'rpr' }); P.type('address', 'x'); await P.click({ 'data-st-edit-cancel': '1' });
+  if (P.S.view !== 'stores' || P.ST.K.edit) fail('unsaved', 'Cancel keeps the form');
 
   // A pair that starts, then ends (audit #114): the card says so, and a save
   // that leaves the pair alone doesn't.
@@ -288,7 +322,7 @@ const PLANTS = [
   { name: 'the form keeps "(TEST)" in the site', where: 'page', bites: 'form',
     old: ".replace(/\\s*\\(TEST\\)\\s*$/i, '')", neu: '' },
   { name: 'the save drops the test tick', where: 'page', bites: 'save',
-    old: "address: String(f.address || '').trim(), isTest: !!f.isTest };", neu: "address: String(f.address || '').trim(), isTest: true };" },
+    old: "address: String(f.address || '').trim(), isTest: !!f.isTest, timeZone", neu: "address: String(f.address || '').trim(), isTest: true, timeZone" },
   { name: 'the test tick isn\'t a change', where: 'page', bites: 'form',
     old: "    if ('isTest' in r) out.push('test');", neu: '' },
   { name: 'the save sends the whole form', where: 'page', bites: 'old form',
@@ -304,7 +338,7 @@ const PLANTS = [
     old: 'const can = !editMissing(f) && editChanges(f).length > 0 && !K.busy;', neu: 'const can = !editMissing(f) && !K.busy;' },
   { name: 'no Edit button on the rows', where: 'page', bites: 'page',
     old: "<button type=\"button\" class=\"btn small\" data-st-edit=\"' + esc(st.slug) + '\">Edit</button> ", neu: '' },
-  { name: 'the card leaves out "Update <slug>"', where: 'page', bites: 'save',
+  { name: 'the card leaves out what is left for the web', where: 'page', bites: 'save',
     old: 'const web = e.web', neu: 'const web = false' },
   { name: 'a refusal is wiped off the screen', where: 'page', bites: 'refuse',
     old: 'editDerived(); if (m) say(\'es\', m.text, m.bad); return;', neu: 'editDerived(); return;' },
@@ -313,7 +347,12 @@ const PLANTS = [
   { name: 'the fake keeps the old name', where: 'fake', bites: 'save',
     old: 's.profile.location = loc; s.profile.abbr = abbr;', neu: 's.profile.abbr = abbr;' },
   { name: 'the fake leaves the phones\' catalog as it was', where: 'fake', bites: 'save',
-    old: "if (changed.indexOf('name') >= 0 || changed.indexOf('code') >= 0) this.editorPublish(s);", neu: '' },
+    old: "if (changed.some(c => c === 'name' || c === 'code' || c === 'zone')) this.editorPublish(s);", neu: '' },
+  { name: 'the zone isn\'t sent', where: 'page', bites: 'zone', old: "isTest: !!f.isTest, timeZone: f.timeZone };\n    const r", neu: "isTest: !!f.isTest };\n    const r" },
+  { name: 'the zone is offered before schema v47', where: 'page', bites: 'zone', old: "(v47() ? '<label class=\"field\">Time zone", neu: "(true ? '<label class=\"field\">Time zone" },
+  { name: 'the card says to put a zone on the web', where: 'page', bites: 'zone', old: "k !== 'code' && k !== 'zone'", neu: "k !== 'code'" },
+  { name: 'the fake moves a store to another date', where: 'fake', bites: 'zone', old: 'if (day(zone) !== day(zoneWas)) return', neu: 'if (false) return' },
+  { name: 'typing is left without a word', where: 'page', bites: 'unsaved', old: "return !f || K.busy || K.loading || !editChanges(f).length ? null", neu: 'return true ? null' },
   { name: 'the fake takes a name another store has', where: 'fake', bites: 'refuse',
     old: "if (Array.from(this.stores.entries()).some(([k, x]) => k !== slug && String(x.profile.location || '').toLowerCase() === loc.toLowerCase())) {",
     neu: 'if (false) {' },

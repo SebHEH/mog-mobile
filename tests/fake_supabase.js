@@ -613,10 +613,12 @@ class FakeSupabase {
     (this.nightLog || (this.nightLog = [])).push({ id: (this.nightLog.length + 1), slug, step, cycleDate: cycle || null,
                                                    ok: !!okFlag, detail: clone(detail || {}), at: new Date(this.nowMs).toISOString() });
   }
+  // The stores HQ hasn't archived (v47).
+  inUse() { return Array.from(this.stores.keys()).filter(k => !this.stores.get(k).archivedAt); }
   nightDue(atMs) {
     const at = atMs == null ? this.nowMs : atMs;
     const L = this.nightLocal(at);
-    const slugs = Array.from(this.stores.keys()).sort();
+    const slugs = this.inUse().sort();
     const out = [];
     for (const slug of slugs) {
       const s = this.stores.get(slug);
@@ -649,7 +651,7 @@ class FakeSupabase {
     const recent = g => logAt(g) > at - 24 * 3600000 && logAt(g) <= at;
     const log = this.nightLog || [];
     const last = rows => rows.slice().sort((a, b) => logAt(b) - logAt(a) || b.id - a.id)[0] || null;
-    const slugs = Array.from(this.stores.keys()).sort();
+    const slugs = this.inUse().sort();
     const out = [];
     for (const slug of slugs) {
       const s = this.stores.get(slug);
@@ -770,7 +772,7 @@ class FakeSupabase {
   }
   nightClose(slug, closing, newCycle, newDow, rows, at, ms) {
     const s = this.stores.get(slug);
-    const r = (s && s.closeDirect)
+    const r = (s && s.closeDirect && !s.archivedAt)
       ? this.closeCycleCore(slug, s, { p_slug: slug, p_closing: closing, p_new_cycle: newCycle, p_new_dow: newDow, p_rows: rows,
                                        p_todays_log: [], p_logged_at: at })
       : { ok: false, error: 'NOT_CLOSE_DIRECT' };
@@ -792,7 +794,7 @@ class FakeSupabase {
   nightRecapClaim(slug, atMs) {
     const s = this.stores.get(slug);
     const at = atMs == null ? this.nowMs : atMs;
-    if (!s || !s.state || !s.recapDue) return { due: false };
+    if (!s || !s.state || !s.recapDue || s.archivedAt) return { due: false };
     if (s.recapSentFor === s.recapDue) { s.recapDue = null; s.recapNextAt = null; return { due: false, reason: 'already sent' }; }
     if ((s.recapTries || 0) >= 3) return { due: false, reason: 'tried 3 times' };
     if (s.recapNextAt != null && s.recapNextAt > at) return { due: false, reason: 'next try later' };
@@ -851,10 +853,10 @@ class FakeSupabase {
     const side = st => (st.side != null ? st.side : sideFromLocation(st.profile && st.profile.location));
     const concept = st => (st.profile && st.profile.concept) || '';
     const s = this.stores.get(slug);
-    if (!s || !place(s) || (side(s) !== 'BOH' && side(s) !== 'FOH')) return [];
+    if (!s || s.archivedAt || !place(s) || (side(s) !== 'BOH' && side(s) !== 'FOH')) return [];
     const out = [];
     for (const [sl, o] of this.stores) {
-      if (sl === slug || (side(o) !== 'BOH' && side(o) !== 'FOH') || side(o) === side(s)) continue;
+      if (sl === slug || o.archivedAt || (side(o) !== 'BOH' && side(o) !== 'FOH') || side(o) === side(s)) continue;
       if (concept(o) === concept(s) && !!o.isTest === !!s.isTest && place(o) === place(s)) out.push(sl);
     }
     return out;
@@ -886,7 +888,7 @@ class FakeSupabase {
     if (fn === 'mog_login') {
       const slug = String(p.p_slug || '').trim().toLowerCase();
       const s = this.stores.get(slug);
-      if (!s) return err('Unknown store');
+      if (!s || s.archivedAt) return err('Unknown store');
       if (!s.phoneDirect) return err('USE_EXEC');
       if (s.lockedUntil) {
         if (s.lockedUntil > this.nowMs) return { ok: false, error: 'Too many attempts', lockout: true, retryAfterMs: s.lockedUntil - this.nowMs };
@@ -1375,6 +1377,7 @@ FakeSupabase.prototype.hqStores = function (by, p) {
   if (p.p_action === 'edit') {
     const slug = str('slug').trim().toLowerCase(), s = this.stores.get(slug);
     if (!s) return rej('there\'s no store ' + (slug || '(none)'));
+    if (s.archivedAt) return rej(s.profile.location + ' is archived: bring it back first');
     const cname = CONCEPT_NAMES_V26[s.profile.concept || ''];
     const side = s.side != null ? s.side : sideFromLocation(s.profile.location);
     const was = s.profile.location || null;
@@ -1402,6 +1405,13 @@ FakeSupabase.prototype.hqStores = function (by, p) {
     }
     if (!/^[A-Z0-9]{2,10}$/.test(abbr)) return rej('the store code is 2 to 10 capital letters or digits');
     if (address && address.length > 200) return rej('the address is 200 characters at most');
+    // v47: the time zone, refused when it's another date there right now (the SQL's rule).
+    const zoneWas = s.profile.timeZone || 'America/New_York', zone = sent('timeZone') ? str('timeZone').trim() : zoneWas;
+    if (zone !== zoneWas) {
+      const day = z => new Intl.DateTimeFormat('en-CA', { timeZone: z }).format(new Date(this.nowMs));
+      try { day(zone || 'none'); } catch (e) { return rej((zone || '(none)') + ' isn\'t a time zone'); }
+      if (day(zone) !== day(zoneWas)) return rej('it\'s another date there right now, so the store would close a day twice or leave one out. Try again during the day');
+    }
     const pairName = () => { const o = this.stores.get(this.siblingOf(slug)); return o ? o.profile.location : null; };
     const pairWas = pairName();
     const changed = [];
@@ -1409,11 +1419,12 @@ FakeSupabase.prototype.hqStores = function (by, p) {
     if ((s.profile.abbr || null) !== abbr) changed.push('code');
     if ((s.address || null) !== address) changed.push('address');
     if (!!s.isTest !== isTest) changed.push('test');
+    if (zone !== zoneWas) changed.push('zone');
     if (changed.length) {
-      s.profile.location = loc; s.profile.abbr = abbr; s.address = address; s.isTest = isTest;
+      s.profile.location = loc; s.profile.abbr = abbr; s.address = address; s.isTest = isTest; s.profile.timeZone = zone;
       s.editedAt = nowIso; s.editedBy = by;
     }
-    if (changed.indexOf('name') >= 0 || changed.indexOf('code') >= 0) this.editorPublish(s);
+    if (changed.some(c => c === 'name' || c === 'code' || c === 'zone')) this.editorPublish(s);
     const pair = pairName();   // v44 (audit #114): named only when the save ended or made a pair
     return ok(Object.assign({ slug, location: loc, was, abbr, address, isTest, wasTest: changed.indexOf('test') >= 0 ? !isTest : isTest,
                 changed, web: changed.some(c => c === 'name' || c === 'address' || c === 'test') },
@@ -1441,7 +1452,40 @@ FakeSupabase.prototype.hqStores = function (by, p) {
                           madeAt: s.createdAt || null, retiredAt: nowIso, retiredBy: by, rows });
     return ok({ slug, location: loc, rows, retired: true });
   }
-  return rej('HQ can create or edit a store, set a PIN or the manager PIN, or delete a test store');
+  // v47: mog.store_archive and mog.store_unarchive.
+  if (/^(archivePreview|archive|unarchive)$/.test(p.p_action)) {
+    const slug = str('slug').trim().toLowerCase(), s = this.stores.get(slug);
+    if (!s) return rej('there\'s no store ' + (str('slug').trim() || '(none)'));
+    const loc = s.profile.location, W = this.whState();
+    const mate = key => { const o = this.stores.get(this.siblingOf(slug)); return o ? { [key]: o.profile.location } : {}; };
+    if (p.p_action === 'unarchive') {
+      const day = this.today(), skip = {};
+      if (s.archivedAt && s.state && s.state.cycleDate < day) {
+        if (Array.from(this.countsIn(s, s.state.cycleDate).values()).some(c => c.onHand != null)) skip.skipped = s.state.cycleDate;
+        Object.assign(s.state, { cycleDate: day, dayOfWeek: DAYS[(new Date(day + 'T00:00:00Z').getUTCDay() + 6) % 7], emergencyOverride: false, vendorPicks: {}, todaysLog: [] });
+        Object.assign(s, { recapDue: null, recapTries: 0, recapNextAt: null });
+      }
+      delete s.archivedAt; delete s.archivedBy;
+      return ok({ slug, location: loc, archived: false, cycleDate: s.state ? s.state.cycleDate : null, ...mate('pair'), ...skip });
+    }
+    if (s.isTest) return rej(loc + ' is a test store: delete it instead');
+    if (s.archivedAt) return rej(loc + ' is archived already (by ' + s.archivedBy + ')');
+    const numbers = f => W.orders.filter(o => o.slug === slug && f(o)).map(o => o.number).sort().join(', ');
+    const open = numbers(o => o.heldAt == null && (o.status === 'sent' || o.status === 'shipped'));
+    if (open) return rej(loc + ' has a Happy Supply order that isn\'t finished (' + open + '): receive or cancel it first');
+    const held = numbers(o => o.heldAt != null && o.status === 'ordered');
+    if (held) return rej(loc + ' has a delivery that isn\'t checked in (' + held + '): check it in first');
+    const place = W.locations.filter(l => l.heldStore === slug).map(l => l.name).sort()[0];
+    if (place) return rej('the Happy Supply place ' + place + ' is held at ' + loc + ': move it to another store first');
+    const pairWas = mate('pairWas');
+    if (p.p_action === 'archivePreview') return ok({ slug, location: loc, archived: false, ...pairWas });
+    const same = v => v.trim().replace(/[\u2018\u2019]/g, '\'').replace(/\s+/g, ' ').toLowerCase();
+    if (same(str('confirm')) !== same(loc)) return rej('type ' + loc + ' to archive it');
+    s.archivedAt = nowIso; s.archivedBy = by;
+    s.sessions.clear();
+    return ok({ slug, location: loc, archived: true, ...pairWas });
+  }
+  return rej('HQ can create or edit a store, set a PIN or the manager PIN, or archive a store or delete a test store');
 };
 // mog.store_rows (v39): every table that names a store, by its key.
 FakeSupabase.prototype.storeRows = function (slug) {
@@ -1472,13 +1516,51 @@ FakeSupabase.prototype.hqState = function () {
                             ltos: new Map(), ltoStores: [] };
   return this.hq;
 };
+// mog.lto_swap_vendor (v47): an LTO's items with one vendor name in place of
+// another (null: taken off), no vendor twice on an item.
+const lowT = v => String(v == null ? '' : v).trim().toLowerCase();
+function swapVendor(items, from, to) {
+  const f = String(from).toLowerCase(), put = v => (lowT(v) === f ? to : v);
+  return items.map(it => {
+    const backs = Array.isArray(it.backups) ? it.backups : [], main = put(it.vendor);
+    if (lowT(it.vendor) !== f && !backs.some(b => lowT(b) === f)) return it;
+    const seen = [String(main).toLowerCase()];
+    return Object.assign({}, it, { vendor: main, backups: backs.map(put).filter(v => v !== null && seen.indexOf(v.toLowerCase()) < 0 && seen.push(v.toLowerCase())) });
+  });
+}
+const hasVendor = (items, name) => items.some(it => [it.vendor].concat(it.backups || []).some(v => lowT(v) === String(name).toLowerCase()));
+// mog.hq_name_used (v47)
+const hqNameUsed = (libs, ltos, concept, name) => Array.from(libs.values()).some(l => l.concept === concept && hasVendor(l.items, name)) ||
+  Array.from(ltos.values()).some(l => l.concept === concept && l.status === 'running' && hasVendor(l.items, name));
+// mog.lto_vendor_before (v47)
+function vendorBefore(ltos, stores, links, libs, lto, changes) {
+  const { how, concept, from, to } = lto, low = v => String(v).toLowerCase();
+  if (['rename', 'merge', 'remove'].indexOf(how) < 0) throw new Error('REJECTED: a vendor name is renamed, merged or removed');
+  if (!from || (how === 'remove') !== (to == null) || (how !== 'remove' && (!to || to !== to.trim() || to.length > 100 || to === from)) || (how === 'merge' && low(to) === low(from))) {
+    throw new Error('REJECTED: a vendor name becomes another one, of at most 100 characters');
+  }
+  if (!Array.isArray(lto.ltos)) throw new Error('REJECTED: the LTOs\' versions are missing');
+  const at = slug => (stores.get(slug) || { profile: {} }).profile.concept;
+  const stray = changes.find(c => at(c.slug) !== concept);
+  if (stray) throw new Error('REJECTED: ' + (stray.slug || '(no store)') + ' isn\'t a ' + (concept || '(none)') + ' store');
+  if (!hqNameUsed(libs, ltos, concept, from) && !links.some(l => at(l.slug) === concept && low(l.hqName) === low(from))) {
+    throw new Error('CONFLICT: "' + from + '" isn\'t one of HQ\'s vendor names any more');
+  }
+  if (how === 'rename' && low(to) !== low(from) && hqNameUsed(libs, ltos, concept, to)) throw new Error('CONFLICT: "' + to + '" is one of HQ\'s vendor names now');
+  const mine = Array.from(ltos.values()).filter(l => l.concept === concept && (lto.ltos.some(x => x.id === l.id) || (l.status === 'running' && hasVendor(l.items, from))));
+  for (const l of mine) {
+    if (l.status !== 'running' || !lto.ltos.some(x => x.id === l.id && x.version === l.version)) throw new Error('CONFLICT: LTO "' + l.name + '" was sent or changed since HQ loaded it');
+    if (how === 'remove' && l.items.some(it => lowT(it.vendor) === low(from))) throw new Error('REJECTED: "' + from + '" is a main vendor in LTO "' + l.name + '"');
+  }
+  if (mine.length !== lto.ltos.length) throw new Error('CONFLICT: an LTO with "' + from + '" isn\'t there any more');
+}
 // mog.lto_before over copies (v14): the LTO's checks, before any store
 // changes; send creates it. Throws REJECTED: / CONFLICT: as the SQL raises
 // them. changes are mog_hq_apply's p_changes.
 function ltoBefore(ltos, ltoStores, stores, by, lto, changes, nowIso) {
   if (lto == null) return;
   const act = lto.action, id = lto.id;
-  if (['send', 'more', 'end', 'rollback', 'standard'].indexOf(act) < 0) throw new Error('REJECTED: an LTO\'s action is send, more, end, rollback or standard');
+  if (['send', 'more', 'end', 'rollback', 'standard', 'edit', 'archive', 'unarchive'].indexOf(act) < 0) throw new Error('REJECTED: an LTO\'s action is send, more, edit, end, rollback, standard, archive or unarchive');
   if (typeof id !== 'string' || !/^lto_[a-z0-9]{8,40}$/.test(id)) throw new Error('REJECTED: no LTO called ' + (id == null ? '(none)' : id));
   const slugs = Array.from(new Set(changes.filter(c => !Array.isArray(c.ops) || c.ops.length).map(c => c.slug)));
   let sent = [];
@@ -1489,6 +1571,15 @@ function ltoBefore(ltos, ltoStores, stores, by, lto, changes, nowIso) {
     if (stray) throw new Error('REJECTED: a change at ' + stray + ', which the LTO isn\'t going to');
   }
   let concept;
+  if (act === 'edit') {   // v47
+    const nm = String(lto.name == null ? '' : lto.name).trim();
+    if (!nm || nm.length > 80) throw new Error('REJECTED: an LTO needs a name of at most 80 characters');
+    if (!Array.isArray(lto.items) || !lto.items.length || lto.items.length > 200) throw new Error('REJECTED: an LTO\'s items are a list of 1 to 200');
+    if (!Array.isArray(lto.stores)) throw new Error('REJECTED: what the edit added at the stores is missing');
+    const never = lto.stores.find(x => !ltoStores.some(r => r.ltoId === id && r.slug === x.slug));
+    if (never) throw new Error('REJECTED: this LTO never went to ' + (never.slug || '(no store)'));
+    if (!Array.isArray(lto.takenOut || []) || (lto.takenOut || []).length > 2000) throw new Error('REJECTED: the names taken out of an LTO are a list of at most 2000');
+  }
   if (act === 'send') {
     concept = lto.concept;
     const nm = String(lto.name == null ? '' : lto.name).trim();
@@ -1501,17 +1592,21 @@ function ltoBefore(ltos, ltoStores, stores, by, lto, changes, nowIso) {
   } else {
     const row = ltos.get(id);
     if (!row) throw new Error('REJECTED: no LTO called ' + id);
-    if (row.status !== 'running') {
+    const shelf = act === 'archive' || act === 'unarchive';
+    if (shelf && row.status === 'running') throw new Error('REJECTED: LTO "' + row.name + '" is running: end it first');
+    if (!shelf && row.status !== 'running') {
       throw new Error('REJECTED: LTO "' + row.name + '" is ' + ({ ended: 'ended', rolledback: 'rolled back' }[row.status] || 'standard') + ' already');
     }
     if (typeof lto.version !== 'number' || row.version !== lto.version) {
-      throw new Error('CONFLICT: LTO "' + row.name + '" was changed since HQ loaded it (by ' + (row.statusBy || row.createdBy) + ')');
+      throw new Error('CONFLICT: LTO "' + row.name + '" was changed since HQ loaded it (by ' + (row.archivedBy || row.statusBy || row.editedBy || row.createdBy) + ')');
     }
     concept = row.concept;
     const has = x => ltoStores.some(r => r.ltoId === id && r.slug === x);
     if (act === 'more') {
       const again = sent.find(has);
       if (again) throw new Error('REJECTED: LTO "' + row.name + '" already went to ' + again);
+    } else if (shelf) {
+      if (slugs.length) throw new Error('REJECTED: archiving an LTO changes no store');
     } else {
       const never = slugs.find(x => !has(x));
       if (never) throw new Error('REJECTED: LTO "' + row.name + '" never went to ' + never);
@@ -1520,11 +1615,19 @@ function ltoBefore(ltos, ltoStores, stores, by, lto, changes, nowIso) {
   if (act === 'send' || act === 'more') {
     const other = sent.find(x => { const s = stores.get(x); return !s || s.profile.concept !== concept; });
     if (other !== undefined) throw new Error('REJECTED: ' + (other || '(no store)') + ' isn\'t a ' + concept + ' store');
+    const gone = sent.map(x => stores.get(x)).find(s => s.archivedAt);
+    if (gone) throw new Error('REJECTED: ' + gone.profile.location + ' is archived: bring it back on the Stores page first');
   }
 }
 // mog.lto_after over copies (v14): the stores it went to, or its new status.
 function ltoAfter(ltos, ltoStores, by, lto, out, nowIso) {
   if (lto == null) return null;
+  if (lto.action === 'vendor') {   // v47, mog.lto_vendor_after's first half; followHqVendor is the other
+    for (const l of ltos.values()) {
+      if (l.concept === lto.concept && l.status === 'running' && hasVendor(l.items, lto.from)) { l.items = swapVendor(l.items, lto.from, lto.to == null ? null : lto.to); l.version++; }
+    }
+    return null;
+  }
   const row = ltos.get(lto.id);
   if (lto.action === 'send' || lto.action === 'more') {
     for (const x of lto.stores) {
@@ -1538,6 +1641,19 @@ function ltoAfter(ltos, ltoStores, by, lto, out, nowIso) {
                        vendorsAdded: (x.vendorsAdded || []).filter(v => typeof v === 'string'), backupsAdded: clone(x.backupsAdded || []) });
     }
     if (lto.action === 'more') row.version++;
+  } else if (lto.action === 'edit') {
+    for (const x of lto.stores) {
+      const at = ltoStores.find(r => r.ltoId === row.id && r.slug === x.slug);
+      at.vendorsAdded = at.vendorsAdded.concat(x.vendorsAdded || []);
+      at.backupsAdded = at.backupsAdded.concat(clone(x.backupsAdded || []));
+    }
+    Object.assign(row, { name: String(lto.name).trim(), items: clone(lto.items), editedAt: nowIso, editedBy: by,
+                         takenOut: clone(lto.takenOut || row.takenOut || []) });
+    row.version++;
+  } else if (lto.action === 'archive' || lto.action === 'unarchive') {
+    if (lto.action === 'archive') Object.assign(row, { archivedAt: nowIso, archivedBy: by });
+    else { delete row.archivedAt; delete row.archivedBy; }
+    row.version++;
   } else {
     row.status = { end: 'ended', rollback: 'rolledback' }[lto.action] || 'standard';
     row.statusAt = nowIso; row.statusBy = by; row.version++;
@@ -1652,7 +1768,10 @@ function hqRolesClean(roles) {
 // today" edits, the override's day picks, presence, and HQ's remembered
 // names (on update cascade). Called once the ops have applied.
 FakeSupabase.prototype.followVendorRenames = function (slug, s, ops) {
+  const H = this.hqState(), low = v => String(v).toLowerCase();
   for (const op of ops) {
+    // v47: a vendor added under exactly HQ's name
+    if (op && op.t === 'vendors' && !op.before && op.after) H.links = H.links.filter(l => !(l.slug === slug && l.givesWay && low(l.hqName) === low(op.after.name)));
     if (!op || op.rename !== 'vendors') continue;
     const from = op.from, to = op.to;
     for (const m of s.counts.values()) {
@@ -1669,8 +1788,33 @@ FakeSupabase.prototype.followVendorRenames = function (slug, s, ops) {
       delete s.state.vendorPicks[from];
     }
     for (const pr of s.presence.values()) if (pr.vendor === from) pr.vendor = to;
-    const H = this.hqState();
     for (const l of H.links) if (l.slug === slug && l.vendor === from) l.vendor = to;
+    // mog.hq_links_follow (v47)
+    const moved = v => (v === from ? to : v);
+    for (const r of H.ltoStores) {
+      if (r.slug !== slug) continue;
+      r.vendorsAdded = r.vendorsAdded.map(moved);
+      r.backupsAdded = r.backupsAdded.map(b => Object.assign({}, b, { vendors: (b.vendors || []).map(moved) }));
+    }
+    const used = v => hqNameUsed(H.libraries, H.ltos, s.profile.concept, v);
+    H.links = H.links.filter(l => !(l.slug === slug && low(l.hqName) === low(to) && (l.givesWay || (l.vendor === to && used(to)))));
+    if (low(from) === low(to)) continue;
+    if (used(from) && !H.links.some(l => l.slug === slug && low(l.hqName) === low(from))) H.links.push({ slug, hqName: from, vendor: to });
+    for (const l of H.links) if (l.slug === slug && low(l.hqName) === low(from) && l.vendor === to) l.givesWay = true;
+  }
+};
+// mog.lto_vendor_after's second half (v47): what HQ remembers under the name.
+FakeSupabase.prototype.followHqVendor = function (lto) {
+  const H = this.hqState(), low = v => String(v).toLowerCase();
+  for (const [slug, s] of this.stores) {
+    if (s.profile.concept !== lto.concept) continue;
+    const names = ((s.tables || {}).vendors || []).map(v => v.name);
+    const k = H.links.find(l => l.slug === slug && low(l.hqName) === low(lto.from)), calls = k ? k.vendor : names.find(n => low(n) === low(lto.from));
+    if (!calls) continue;
+    H.links = H.links.filter(l => l !== k);
+    if (lto.how === 'remove' || low(calls) === low(lto.to) || H.links.some(l => l.slug === slug && low(l.hqName) === low(lto.to))) continue;
+    if (lto.how === 'merge' && names.some(n => low(n) === low(lto.to))) continue;
+    H.links.push({ slug, hqName: lto.to, vendor: calls, givesWay: (!k || !!k.givesWay || low(calls) === low(lto.from)) && !names.some(n => low(n) === low(lto.to)) });
   }
 };
 FakeSupabase.prototype.hqLinks = function () {
@@ -1749,7 +1893,7 @@ FakeSupabase.prototype.handleHq = function (fn, p) {
       hasPin: !!s.pins.pin, phoneDirect: !!s.phoneDirect, closeDirect: !!s.closeDirect,
       recipients: (s.recipients || []).filter(r => r.active && String(r.email || '') !== '').length,
       managerPin: !!mp && s.pins.master === mp.pin,
-      dropped: droppedItems(s) }))
+      dropped: droppedItems(s), ...(s.archivedAt ? { archivedAt: s.archivedAt, archivedBy: s.archivedBy } : {}) }))
       .sort((a, b) => (a.concept < b.concept ? -1 : a.concept > b.concept ? 1 : 0) || (a.isTest - b.isTest) ||
                       String(a.location).localeCompare(String(b.location)) || (a.slug < b.slug ? -1 : 1));
     const recent = [];
@@ -1768,7 +1912,7 @@ FakeSupabase.prototype.handleHq = function (fn, p) {
                      vendorsAdded: clone(r.vendorsAdded), backupsAdded: clone(r.backupsAdded) })) }));
     const managerPin = mp ? { setAt: mp.setAt, setBy: mp.setBy,
                                everyStore: Array.from(this.stores.values()).every(s => s.pins.master === mp.pin) } : null;
-    return ok({ name, managerPin, stores, links: clone(this.hqLinks()).sort((a, b) => (a.hqName < b.hqName ? -1 : a.hqName > b.hqName ? 1 : 0) || (a.slug < b.slug ? -1 : 1)),
+    return ok({ name, schema: 47, managerPin, stores, links: this.hqLinks().map(l => ({ slug: l.slug, hqName: l.hqName, vendor: l.vendor })).sort((a, b) => (a.hqName < b.hqName ? -1 : a.hqName > b.hqName ? 1 : 0) || (a.slug < b.slug ? -1 : 1)),
                 libraries, ltos, recent: recent.slice(0, 50) });
   }
 
@@ -1811,12 +1955,16 @@ FakeSupabase.prototype.handleHq = function (fn, p) {
     const m = String(e.message);
     return m.indexOf('CONFLICT: ') === 0 ? err('CONFLICT', { detail: m.slice(10) }) : err(m.indexOf('REJECTED: ') === 0 ? m : 'REJECTED: ' + m);
   };
-  try { ltoBefore(ltosNext, ltoStoresNext, this.stores, by, lto, changes, nowIso); } catch (e) { return failed(e); }
+  try {
+    if (lto && lto.action === 'vendor') vendorBefore(ltosNext, this.stores, this.hqLinks(), H.libraries, lto, changes);
+    else ltoBefore(ltosNext, ltoStoresNext, this.stores, by, lto, changes, nowIso);
+  } catch (e) { return failed(e); }
   const ltoIds = new Set(ltosNext.keys());
   const next = new Map();
   for (const ch of changes.slice().sort((a, b) => (String(a.slug) < String(b.slug) ? -1 : 1))) {
     const s = this.stores.get(ch.slug);
     if (!s || !s.editorDirect) return err('REJECTED: ' + (ch.slug || '(no store)') + ' isn\'t on the app\'s editor');
+    if (s.archivedAt && ['edit', 'end', 'rollback', 'standard'].indexOf((lto || {}).action) < 0) return err('REJECTED: ' + s.profile.location + ' is archived: bring it back on the Stores page first');
     if (!Array.isArray(ch.ops)) return err('REJECTED: ' + ch.slug + ' ops must be an array');
     if (!ch.ops.length) continue;
     if (ch.ops.length > 5000) return err('REJECTED: too many changes at once for ' + ch.slug);
@@ -1847,8 +1995,12 @@ FakeSupabase.prototype.handleHq = function (fn, p) {
   let seq = this.changeSeq || 0;
   const outIds = Array.from(next.keys()).map(slug => ({ slug, changeId: ++seq }));
   let ltoOut;
-  try { ltoOut = ltoAfter(ltosNext, ltoStoresNext, by, lto, outIds, nowIso); } catch (e) { return failed(e); }
-  H.libraries = libsNext;
+  try {
+    ltoOut = ltoAfter(ltosNext, ltoStoresNext, by, lto, outIds, nowIso);
+    if (lto && lto.action === 'vendor' && String(lto.to).toLowerCase() !== lto.from.toLowerCase() && hqNameUsed(libsNext, ltosNext, lto.concept, lto.from)) {
+      throw new Error('CONFLICT: a library has "' + lto.from + '" on an item HQ hadn\'t loaded');
+    }
+  } catch (e) { return failed(e); }
   for (const g of logNext) H.libraryLog.push(Object.assign({ id: H.libraryLog.length + 1 }, g));
   H.ltos = ltosNext;
   H.ltoStores = ltoStoresNext;
@@ -1864,6 +2016,8 @@ FakeSupabase.prototype.handleHq = function (fn, p) {
     H.links = H.links.filter(k => !(k.slug === l.slug && k.hqName.toLowerCase() === hq.toLowerCase()));
     if (l.vendor) H.links.push({ slug: l.slug, hqName: hq, vendor: l.vendor });
   }
+  H.libraries = libsNext;   // after the stores' own renames, which look at HQ's names as they were
+  if (lto && lto.action === 'vendor') this.followHqVendor(lto);
   return ok({ by, changes: out, libraries: libsOut, lto: ltoOut });
 };
 
@@ -2292,7 +2446,7 @@ FakeSupabase.prototype.whData = function (name) {
       return out;
     }),
     // v21: every store item linked to an HQ item, its route beside what the store has now.
-    routes: Array.from(this.stores.entries()).flatMap(([slug, st]) => (st.tables ? st.tables.items : []).filter(it => it.whProduct != null)
+    routes: Array.from(this.stores.entries()).filter(x => !x[1].archivedAt).flatMap(([slug, st]) => (st.tables ? st.tables.items : []).filter(it => it.whProduct != null)
       .map(it => ({ slug, store: st.profile.location || slug, isTest: !!st.isTest, concept: st.profile.concept || '', itemId: it.id, item: it.name,
                     productId: it.whProduct, placeId: it.whPlace == null ? null : it.whPlace, vendor: it.whVendor == null ? null : it.whVendor,
                     mainVendor: it.primaryVendor == null ? null : it.primaryVendor, active: it.active === true, par: it.par == null ? null : it.par,
@@ -2316,11 +2470,11 @@ FakeSupabase.prototype.whData = function (name) {
     vendorNames: (() => {
       const seen = new Map();
       const names = this.hqLinks().map(l => l.hqName);
-      for (const s of this.stores.values()) if (!s.isTest && s.tables) for (const v of s.tables.vendors) names.push(v.name);
+      for (const s of this.stores.values()) if (!s.isTest && !s.archivedAt && s.tables) for (const v of s.tables.vendors) names.push(v.name);
       for (const n of names.slice().sort()) if (!seen.has(n.toLowerCase())) seen.set(n.toLowerCase(), n);
       return Array.from(seen.values()).sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : a < b ? -1 : 1));
     })(),
-    stores: Array.from(this.stores.entries()).map(([slug, s]) => ({ slug, location: s.profile.location || null, concept: s.profile.concept || '',
+    stores: Array.from(this.stores.entries()).filter(x => !x[1].archivedAt).map(([slug, s]) => ({ slug, location: s.profile.location || null, concept: s.profile.concept || '',
       side: s.side != null ? s.side : sideFromLocation(s.profile.location), isTest: !!s.isTest }))
       .sort((a, b) => (a.concept < b.concept ? -1 : a.concept > b.concept ? 1 : 0) || (a.isTest - b.isTest) ||
                       String(a.location).localeCompare(String(b.location)) || (a.slug < b.slug ? -1 : 1))
@@ -2702,7 +2856,7 @@ FakeSupabase.prototype.handleEditor = function (fn, p) {
   if (fn === 'mog_editor_login') {
     const slug = String(p.p_slug || '').trim().toLowerCase();
     const s = this.stores.get(slug);
-    if (!s) return err('Unknown store');
+    if (!s || s.archivedAt) return err('Unknown store');
     if (!s.editorDirect) return err('EDITOR_NOT_DIRECT');
     if (s.lockedUntil) {
       if (s.lockedUntil > this.nowMs) return err('Too many attempts', { lockout: true, retryAfterMs: s.lockedUntil - this.nowMs });
@@ -3145,7 +3299,7 @@ FakeSupabase.prototype.handleSrSigninNew = function (p) {
   const key = p.p_key == null ? '' : String(p.p_key).trim();
   if (!sr.keyHash || key === '' || sha256hex(key) !== sr.keyHash) return err('BAD_SIGNIN_KEY');
   const slug = String(p.p_slug == null ? '' : p.p_slug).trim().toLowerCase();
-  if (!this.sr.map.some(m => m.slug === slug && !m.isTest)) return err('UNKNOWN_STORE');
+  if (!this.sr.map.some(m => m.slug === slug && !m.isTest) || (this.stores.get(slug) || {}).archivedAt) return err('UNKNOWN_STORE');
   const name = String(p.p_name == null ? '' : p.p_name).replace(/\s+/g, ' ').trim().slice(0, 40).trim();
   const code = require('crypto').randomBytes(32).toString('hex');
   sr.codes.set(sha256hex(code), { slug, name, madeAt: this.nowMs, expiresAt: this.nowMs + 60000, usedAt: null });
@@ -3163,7 +3317,7 @@ FakeSupabase.prototype.handleSrSignin = function (p) {
   const c = this.srIn.codes.get(sha256hex(String(p.p_code == null ? '' : p.p_code).trim().toLowerCase()));
   if (!c || c.slug !== slug || c.usedAt !== null || !(c.expiresAt > this.nowMs)) return err('SIGNIN_EXPIRED');
   const s = this.stores.get(slug);
-  if (!s) return err('Unknown store');
+  if (!s || s.archivedAt) return err('Unknown store');
   if (!s.phoneDirect) return err('USE_EXEC');
   const snap = this.snapshot(slug, s, null, 'store');
   if (!snap.ok) return snap;

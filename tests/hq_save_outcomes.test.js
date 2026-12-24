@@ -225,7 +225,7 @@ async function seedSave(html, lost, back) {
   vm.createContext(c);
   const at = html.indexOf("if (t.id === 'seed-discard'"), end = html.indexOf('\n      }', html.indexOf("if (t.id === 'seed-save'", at)) + 8;
   if (at < 0 || end < 8) throw new Error('the card\'s buttons not found');
-  vm.runInContext(slices(html, ['libraryOf', 'libUnsure', 'libName', 'libStatus', 'btn', 'hasLog', 'renderLibraries', 'renderStart', 'renderSeed', 'saveLibrary', 'save']) +
+  vm.runInContext(slices(html, ['libraryOf', 'libUnsure', 'libName', 'libStatus', 'btn', 'hasLog', 'renderLibraries', 'renderStart', 'renderSeed', 'libPayload', 'saveHeld', 'saveLibrary', 'save']) +
     "\nconst libKey = (concept, side) => concept + '|' + side;\nasync function press(t) { " + html.slice(at, end) + ' }', c, { filename: IDX });
   const says = () => ['not saved yet', 'Nothing saved yet', 'BOH · empty', 'library is empty', 'reload the page to see it'].filter(w => (els['lib-bar'].innerHTML + els['lib-body'].innerHTML).indexOf(w) >= 0).join(', ');
   const r = {};

@@ -55,6 +55,10 @@ const LOCAL_FAIL_ROWS = {
   }],
   'smoke_v3.sql':  { why: V30_SYNC_CLOSED, rows: ['privileges: public key can call the new entry point'] },
   'smoke_v8.sql':  { why: V30_SYNC_CLOSED, rows: ['privileges: the public key can call the switch (it needs the sync key)'] },
+  'smoke_v15.sql': {
+    why: 'schema_v47 drops a remembered name that says what HQ says too, on purpose; smoke_v47 checks that, its Undo and what else an Undo puts back (these rows passed against v15 to v46)',
+    rows: ['rename: HQ\'s remembered name follows', 'undo: the old name comes back everywhere it went']
+  },
   'smoke_v17.sql': { why: V30_SYNC_CLOSED, rows: ['privileges: the public key can call HQ\'s Mark received and the close'] },
   'smoke_v26.sql': { why: V30_SYNC_CLOSED, rows: ['anon: mog_hq_stores open; the rules, the manager PIN table and the trigger closed'] },
   'smoke_v27.sql': { why: V30_SYNC_CLOSED, rows: ['anon: both stay open (the Sheets call them with the public key); mog.close_cycle stays closed'] }
