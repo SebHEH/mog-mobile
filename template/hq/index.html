@@ -20,7 +20,8 @@
          Libraries   each concept's standard items per side (schema v12),
                      started from a store, edited item by item, and sent
                      to stores like an LTO ("Set up stores from it")
-         Vendors     one vendor to many stores
+         Vendors     HQ's vendor names per concept: rename, merge, remove
+                     (vendors.js, schema v47); one vendor to many stores
          Stores      every store, its PIN and its nightly close; a new store
                      in one save; the one manager PIN (schema v26, stores.js)
        Each store's change is worked out by catalogEdit.js, the editor's own
@@ -35,6 +36,7 @@
   <script src="warehouse.js"></script>
   <script src="ltos.js"></script>
   <script src="stores.js"></script>
+  <script src="vendors.js"></script>
   <style>
     * { box-sizing: border-box; }
     :root { --ink: #1a1a1a; --ink2: #3d3d3a; --muted: #5f5e5a; --label: #64635e; --line: rgba(0,0,0,0.08); --line2: rgba(0,0,0,0.18);
@@ -229,6 +231,16 @@
     .confirm-title { font-size: 16px; font-weight: 700; }
     .danger-zone { padding-top: 18px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
     .danger-zone .confirm { align-self: stretch; }
+    /* Vendors (vendors.js) */
+    .vn-use { line-height: 1.5; }
+    .vn-own { padding: 14px 18px; border-bottom: 1px solid var(--hair); }
+    .vn-own > summary { font-weight: 600; cursor: pointer; }
+    .vn-store { padding: 12px 0; border-bottom: 1px solid var(--hair); }
+    .vn-store:last-child { border-bottom: 0; }
+    .vn-store .help { margin: 4px 0 0; }
+    .vn-store .check + .help { margin-left: 26px; }
+    .note-box .linkbtn { color: inherit; }
+    #vn-panel h2, #vn-list .n { overflow-wrap: anywhere; }
     .su-list { margin: 8px 0 0; padding-left: 20px; line-height: 1.5; }
     .su-list li + li { margin-top: 4px; }
     #v-setup .check.wide { display: flex; align-items: flex-start; margin-top: 14px; line-height: 1.45; }
@@ -263,8 +275,9 @@
     .toolbar .tools { flex: 1 0 100%; }
     label.lrow .ltick { padding-left: 0; }
     /* The list is long: its panel, and why a save wasn't taken, stay in view. */
-    #lib-status.bad:not(:empty) { position: sticky; top: 0; z-index: 2; margin: 0 -8px; padding: 10px 8px; background: var(--ground); color: var(--bad); }
-    @media (min-width: 1240px) { #lib-panel { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto; }
+    #lib-status.bad:not(:empty), #vn-status.bad:not(:empty) { position: sticky; top: 0; z-index: 2; margin: 0 -8px; padding: 10px 8px; background: var(--ground); color: var(--bad); }
+    @media (min-width: 1240px) { #lib-panel, #vn-panel { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto; }
+      #vn-status.bad:not(:empty) ~ #vn-body #vn-panel { top: 64px; max-height: calc(100vh - 80px); }
       #v-libraries:has(#lib-bulk:not([hidden])) #lib-panel { max-height: calc(100vh - 180px); } }
     #bk-what { max-height: 240px; overflow: auto; }
     dialog { width: min(440px, calc(100vw - 32px)); padding: 24px; border: 0; border-radius: 16px; color: inherit; }
@@ -359,7 +372,7 @@
       <button type="button" class="nav" data-nav="rollout"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 14l11 -11"/><path d="M21 3l-6.5 18a.55 .55 0 0 1 -1 0l-3.5 -7l-7 -3.5a.55 .55 0 0 1 0 -1l18 -6.5"/></svg>New LTO</button>
       <button type="button" class="nav" data-nav="ltos"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 7.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M3 6v5.17a2 2 0 0 0 .59 1.42l7.71 7.71a2.41 2.41 0 0 0 3.41 0l5.59 -5.59a2.41 2.41 0 0 0 0 -3.41l-7.71 -7.71a2 2 0 0 0 -1.42 -.59h-5.17a3 3 0 0 0 -3 3z"/></svg>LTOs<span class="badge" id="lt-badge" hidden></span></button>
       <button type="button" class="nav" data-nav="libraries"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v14a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1z"/><path d="M9 5a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v14a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1z"/><path d="M5 8h4"/><path d="M9 16h4"/><path d="M13.8 4.56l2.18 -.53c.56 -.13 1.13 .19 1.28 .73l3.7 13.42a1.02 1.02 0 0 1 -.64 1.22l-2.31 .57c-.56 .13 -1.13 -.19 -1.28 -.73l-3.7 -13.42a1.02 1.02 0 0 1 .77 -1.26z"/></svg>Libraries</button>
-      <button type="button" class="nav" data-nav="vendor"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 17a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/><path d="M15 17a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/><path d="M5 17h-2v-11a1 1 0 0 1 1 -1h9v12m-4 0h6m4 0h2v-6h-8m0 -5h5l3 5"/></svg>Vendors</button>
+      <button type="button" class="nav" data-nav="vendors"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 17a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/><path d="M15 17a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/><path d="M5 17h-2v-11a1 1 0 0 1 1 -1h9v12m-4 0h6m4 0h2v-6h-8m0 -5h5l3 5"/></svg>Vendors</button>
       <button type="button" class="nav" data-nav="links"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 15l6 -6"/><path d="M11 6l.46 -.54a5 5 0 0 1 7.07 7.07l-.53 .47"/><path d="M13 18l-.4 .53a5.07 5.07 0 0 1 -7.12 0a4.97 4.97 0 0 1 0 -7.07l.52 -.46"/></svg>Vendor names</button>
       <button type="button" class="nav" data-nav="stores"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21l18 0"/><path d="M3 7v1a3 3 0 0 0 6 0v-1m0 1a3 3 0 0 0 6 0v-1m0 1a3 3 0 0 0 6 0v-1h-18l2 -4h14l2 4"/><path d="M5 21l0 -10.15"/><path d="M19 21l0 -10.15"/><path d="M9 21v-4a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v4"/></svg>Stores</button>
       </div>
@@ -466,10 +479,23 @@
           <div class="bar" id="su-bar"></div>
         </section>
 
+        <!-- Vendors (vendors.js) -->
+        <section class="view" id="v-vendors" aria-labelledby="vn-h" hidden>
+          <div class="page-head">
+            <div><h1 id="vn-h">Vendors</h1>
+              <p>HQ's vendor names for each concept, and what each store calls them. A store's own vendors change only where you tick that store.</p></div>
+            <button type="button" class="btn" data-nav="vendor">Add a vendor to stores</button>
+          </div>
+          <div class="card toolbar" id="vn-bar"></div>
+          <div class="status" id="vn-status" role="status"></div>
+          <div id="vn-body"></div>
+        </section>
+
         <!-- Add a vendor -->
         <section class="view" id="v-vendor" aria-labelledby="vd-h" hidden>
           <div class="page-head">
-            <div><h1 id="vd-h">Add a vendor</h1>
+            <div><nav class="crumb" aria-label="Breadcrumb"><button type="button" data-nav="vendors">Vendors</button> › Add a vendor</nav>
+              <h1 id="vd-h" style="margin-top:8px">Add a vendor</h1>
               <p>One vendor for many stores. Each ticked store that doesn't have it gets it with these days, cutoff and contact as a start; a store that already has it is left as it is.</p></div>
           </div>
           <section class="card" id="vd-stores" aria-label="Stores"></section>
@@ -644,6 +670,10 @@
     // HQ → Stores and New store (schema v26).
     const ST = window.HQStores ? window.HQStores.create({ S, $, esc, plural, rpc, CHEV, storeBy, storeName, shortName, conceptName, markHtml,
       load: () => load(), go: v => go(v), signedOut: msg => { keepToken(null); S.data = null; showSignin(msg); } }) : null;
+    // HQ's vendor names (schema v47).
+    const VN = window.HQVendors ? window.HQVendors.create({ S, CE, $, esc, plural, lc, CHEV, SEARCH, btn, namesHtml: names => namesHtml(names), storesOf, conceptKeys, conceptName, markHtml,
+      shortName, usable, libName, vendorNames, vendorAt, showPanel, letGo, libPayload,
+      save: (plan, statusId, reset, libraries, lto) => saveHeld(['vn-bar', 'vn-body'], plan, statusId, reset, libraries, lto) }) : null;
 
     // ---- Sign in ----
     function showSignin(msg) {
@@ -1017,10 +1047,10 @@
     function renderNav() {
       document.querySelectorAll('.nav[data-nav]').forEach(b => {
         const v = b.getAttribute('data-nav');
-        if (v === S.view || (v === 'libraries' && S.view === 'setup') || (v === 'stores' && (S.view === 'newstore' || S.view === 'editstore'))) b.setAttribute('aria-current', 'page');
+        if (v === S.view || (v === 'libraries' && S.view === 'setup') || (v === 'vendors' && S.view === 'vendor') || (v === 'stores' && (S.view === 'newstore' || S.view === 'editstore'))) b.setAttribute('aria-current', 'page');
         else b.removeAttribute('aria-current');
       });
-      for (const v of ['rollout', 'libraries', 'setup', 'vendor', 'links', 'recent'].concat(WH ? WH.views : [], LT ? LT.views : [], ST ? ST.views : [])) $('v-' + v).hidden = S.view !== v;
+      for (const v of ['rollout', 'libraries', 'setup', 'vendors', 'vendor', 'links', 'recent'].concat(WH ? WH.views : [], LT ? LT.views : [], ST ? ST.views : [])) $('v-' + v).hidden = S.view !== v;
       if (WH) WH.badges();
       if (LT && S.data) LT.badge();
     }
@@ -1032,6 +1062,7 @@
       if (S.view === 'rollout') renderRollout();
       if (S.view === 'libraries') renderLibraries();
       if (S.view === 'setup') renderSetup();
+      if (S.view === 'vendors' && VN) VN.render();
       if (S.view === 'vendor') renderVendorView();
       if (S.view === 'links') renderLinks();
       if (S.view === 'recent') renderRecent();
@@ -1302,26 +1333,30 @@
       if (c) c.disabled = S.libSel !== NEW && !panelChanged();
     }
     // On a phone the panel is under the list: show it.
-    function showPanel() { const p = $('lib-panel'), l = p && p.previousElementSibling; if (l && p.offsetTop > l.offsetTop) p.scrollIntoView({ block: 'start' }); }
+    function showPanel(id) { const p = $(id || 'lib-panel'), l = p && p.previousElementSibling; if (l && p.offsetTop > l.offsetTop) p.scrollIntoView({ block: 'start' }); }
 
     // ---- Saving a library ----
     let libOut = null;   // the save that's out, until HQ has read the libraries again
+    // Nothing can be typed over a save that's out.
+    async function saveHeld(parts, ...what) {
+      for (const id of parts) $(id).inert = true;
+      try { return await (libOut = save(...what)); }
+      finally { libOut = null; for (const id of parts) $(id).inert = false; }
+    }
+    // A library as it's sent, at the version on screen; throws what's wrong with an item.
+    function libPayload(lib, items, label) {
+      return { concept: lib.concept, side: lib.side, version: lib.version, label,
+        items: CE.cleanLibrary(items).map(it => { const row = Object.assign({}, it); delete row.was; return row; }) };
+    }
     // done: what the page forgets once the save was taken, before HQ reads again.
     // true = saved; null = refused here (fix it and save again: the edit
     // stays); false = not saved by the server (HQ read the libraries again, and
     // the edit stays over what's there now).
     async function saveLibrary(key, items, label, extra, done) {
-      const lib = libraryOf(key), parts = ['lib-bar', 'lib-body', 'lib-bulk'];
       if (S.busy) return null;
-      let clean;
-      try { clean = CE.cleanLibrary(items); } catch (err) { libStatus('bad', err.message); return null; }
-      const payload = Object.assign({ concept: lib.concept, side: lib.side, version: lib.version, label,
-        items: clean.map(it => { const row = Object.assign({}, it); delete row.was; return row; }) }, extra || {});
-      // Nothing can be typed over a save that's out.
-      for (const id of parts) $(id).inert = true;
-      let ok = false;
-      try { ok = await (libOut = save([], 'lib-status', done || (() => {}), [payload])); }
-      finally { libOut = null; for (const id of parts) $(id).inert = false; }
+      let payload;
+      try { payload = Object.assign(libPayload(libraryOf(key), items, label), extra || {}); } catch (err) { libStatus('bad', err.message); return null; }
+      const ok = await saveHeld(['lib-bar', 'lib-body', 'lib-bulk'], [], 'lib-status', done || (() => {}), [payload]);
       if (S.data && S.view === 'libraries') renderLibraries();   // also when HQ couldn't read it again
       return ok;
     }
@@ -1344,13 +1379,14 @@
 
     // ---- Unsaved on this page: one question before anything leaves it ----
     function unsaved() {
+      if (S.view === 'vendors' && S.data && VN) return VN.unsaved();
       if (S.view !== 'libraries' || !S.data || !S.lib) return null;
       if (S.order && orderChanged()) return { what: 'The new order isn\'t saved.', save: saveOrder };
       if (S.bulk && Object.keys(S.bulk).some(k => S.bulk[k].trim())) return { what: 'The change to the ticked items isn\'t saved.', save: saveBulk };
       if (S.panel && !S.bulk && panelTyped()) return { what: S.libSel === NEW ? 'The new item isn\'t saved.' : 'What you changed in “' + S.panelBase.name + '” isn\'t saved.', save: savePanel };
       return null;
     }
-    function dropUnsaved() { S.panel = S.bulk = S.order = null; S.panelNote = ''; if (S.libSel === NEW) S.libSel = null; if (S.libMode === 'order') S.libMode = null; }
+    function dropUnsaved() { if (VN) VN.drop(); S.panel = S.bulk = S.order = null; S.panelNote = ''; if (S.libSel === NEW) S.libSel = null; if (S.libMode === 'order') S.libMode = null; }
     // The list and its panel (null), 'order', 'history' or 'csv'.
     function setMode(mode) {
       dropUnsaved(); S.csv = S.hist = null; S.libMode = mode;
@@ -1367,15 +1403,15 @@
       const u = unsaved();
       if (!u) return true;
       if (libOut) return libOut;   // its save is still out: go on once it was taken
-      if (S.busy) libStatus('bad', 'HQ is still saving something else. Try again in a moment.');
+      if (S.busy) (S.view === 'vendors' ? VN.status : libStatus)('bad', 'HQ is still saving something else. Try again in a moment.');
       if (S.busy || answer) return false;
       const how = await ask(u.what);
       if (how === 'save') return u.save();
-      if (how === 'discard') { dropUnsaved(); renderLibraries(); }
+      if (how === 'discard') { dropUnsaved(); renderAll(); }
       return how === 'discard';
     }
     const LEAVES = ['lib-add', 'lib-setup-btn', 'lib-send-ticked', 'lib-rm-ticked', 'lib-bulk-edit', 'lib-order', 'lib-history', 'pn-prev', 'pn-next'];
-    const leavesList = t => LEAVES.indexOf(t.id) >= 0 || ['data-nav', 'data-libside', 'data-libsel'].some(a => t.getAttribute(a) != null);
+    const leavesList = t => LEAVES.indexOf(t.id) >= 0 || ['data-nav', 'data-libside', 'data-libsel', 'data-vnsel'].some(a => t.getAttribute(a) != null);
     window.onbeforeunload = e => { if (unsaved()) { e.preventDefault(); return ''; } };
 
     // ---- The ticked items, edited together ----
@@ -1867,6 +1903,7 @@
       if (!S.data) return;
       if (ST && ST.click(t)) return;
       if (LT && LT.click(t)) return;
+      if (VN && VN.click(t)) return;
       const quick = t.getAttribute('data-quick');
       if (quick) { const v = t.getAttribute('data-view'); quickPick(v, quick); return renderStoresChanged(v); }
       const tile = t.getAttribute('data-tile');
@@ -2025,6 +2062,7 @@
       const main = t.getAttribute('data-main');
       if (main != null) { const r = S.rows[Number(main)]; r.vendor = t.value; r.backups = r.backups.filter(b => lc(b) !== lc(t.value)); renderRolloutItems(); return renderRolloutWork(); }
       if (LT && LT.change(t)) return;
+      if (VN && VN.change(t)) return;
       if (t.id === 'lib-concept') {
         const to = t.value, [was, side] = S.lib.split('|');
         if (unsaved()) { t.value = was; if (!(await letGo())) return; }
@@ -2048,6 +2086,7 @@
       if (!S.data) return;
       if (ST && ST.input(t)) return;
       if (LT && LT.input(t)) return;
+      if (VN && VN.input(t)) return;
       const row = t.getAttribute('data-row');
       if (row != null) { S.rows[Number(row)][t.getAttribute('data-k')] = t.value; return renderRolloutWork(); }
       if (t.id === 'ro-label') return renderRolloutWork();

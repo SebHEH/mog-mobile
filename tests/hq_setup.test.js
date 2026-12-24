@@ -32,7 +32,7 @@ const vm = require('vm');
 const F = require('./fake_apps_script.js');
 const { FakeSupabase } = require('./fake_supabase.js');
 
-const PAGE = 'template/hq/index.html', CEF = 'template/editor/catalogEdit.js', LTF = 'template/hq/ltos.js';
+const PAGE = 'template/hq/index.html', CEF = 'template/editor/catalogEdit.js', LTF = 'template/hq/ltos.js', VNF = 'template/hq/vendors.js';
 const PASS = 'correct horse battery';
 const clone = x => JSON.parse(JSON.stringify(x));
 const NONE = [0, 0, 0, 0, 0, 0, 0];
@@ -130,7 +130,7 @@ async function open(src, sb, opts) {
   const add = text => Array.from(text.matchAll(/<\w+[^>]*\sid="([\w-]+)"[^>]*>/g)).map(m => { hosts[m[1]] = host(m[0]); return m[1]; });
   add(body);
   // The setup's and the library's own boxes first: every view stays in the page.
-  const order = () => Object.keys(hosts).sort((a, b) => /^(su|lib)-/.test(b) - /^(su|lib)-/.test(a)).map(k => hosts[k]);
+  const order = () => Object.keys(hosts).sort((a, b) => /^(su|lib|vn)-/.test(b) - /^(su|lib|vn)-/.test(a)).map(k => hosts[k]);
   const findTag = re => { for (const text of order().map(h => h.innerHTML).concat(body)) for (const m of text.matchAll(/<(?:button|input|select)\b[^>]*>/g)) if (re.test(m[0])) return hosts[parse(m[0]).id] || parse(m[0]); return null; };
   const byId = id => hosts[id] || null;
   const store = new Map([['mog_hq_token', signIn(sb)], ['mog_hq_roles', '["hq"]']]);
@@ -148,6 +148,7 @@ async function open(src, sb, opts) {
       if (fn === 'mog_hq_data') await o.hold;
       if (opts.v45 && fn === 'mog_hq_library_log') return { status: 404, text: async () => '{}' };
       const r = sb.handle(fn, p);
+      if ((opts.v44 || opts.v45 || opts.v46) && fn === 'mog_hq_data') delete r.data.schema;
       if (opts.v44 && fn === 'mog_hq_data') for (const s of r.data.stores) delete s.dropped;
       if ((opts.v44 || opts.v45) && fn === 'mog_hq_data') for (const l of r.data.libraries) for (const it of l.items) { delete it.id; delete it.was; }
       if (o.lose && fn === 'mog_hq_apply') { o.lose = false; o.down = true; throw new Error('Failed to fetch'); }
@@ -158,6 +159,7 @@ async function open(src, sb, opts) {
   ctx.MOG_HQ = { url: 'https://fake.test', key: 'k', concepts };
   vm.runInContext(src[CEF], ctx, { filename: CEF });
   vm.runInContext(src[LTF], ctx, { filename: LTF });
+  vm.runInContext(src[VNF], ctx, { filename: VNF });
   vm.runInContext(F.plant(script, '    resume();\n  })();', '    window.T = { S, renderAll, rolloutPlan, vendorRowsHtml, storeBy, load, signedIn };\n    resume();\n  })();'), ctx, { filename: PAGE });
   o.idle = async () => { for (let i = 0; i < 30; i++) await new Promise(r => setImmediate(r)); };
   await o.idle();
@@ -565,7 +567,7 @@ async function run(src, scenarios, only) {
 async function gate(gateName, scenarios, controls, passed) {
   const src = {};
   // LF, as CI's Linux runner has them.
-  for (const f of [PAGE, CEF, LTF]) src[f] = F.source(null, f).replace(/\r\n/g, '\n');
+  for (const f of [PAGE, CEF, LTF, VNF]) src[f] = F.source(null, f).replace(/\r\n/g, '\n');
   const wrong = await run(src, scenarios);
   if (wrong.length) { wrong.forEach(w => console.log('FAIL  ' + w)); console.log(gateName + ': FAILED'); process.exit(1); }
   console.log('PASS  ' + passed);
