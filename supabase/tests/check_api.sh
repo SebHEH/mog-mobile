@@ -335,6 +335,11 @@ check "v42 helper: unscanned_feed_stale not exposed" 404 ''  -X POST "${J[@]}" -
 # schema v44 (no new entry point: the count-list check on every catalog save and Undo, and five smaller rules)
 check "v44 helper: pick_rows_astray not exposed"    404 ''   -X POST "${J[@]}" -d '{"p_slug":"rpr"}' "$(rpc pick_rows_astray)"
 
+# schema v45 (HQ's setup from a library: mog_hq_apply gains p_library, and is one function with
+# defaults now, so the three- to five-argument probes above hold). A bogus token only.
+check "v45 hq_apply with a library: bad token"      200 'SESSION_EXPIRED' -X POST "${J[@]}" -d '{"p_token":"bogus","p_changes":[],"p_links":[],"p_library":{"concept":"x","side":"BOH","version":0}}' "$(rpc mog_hq_apply)"
+check "v45 helper: dropped_items not exposed"       404 ''   -X POST "${J[@]}" -d '{"p_slug":"rpr"}' "$(rpc dropped_items)"
+
 echo "---"
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

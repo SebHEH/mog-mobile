@@ -58,9 +58,7 @@ declare
 begin
   -- ---- Lockdown ----
   perform pg_temp.chk('privileges: the public key can call the new save and the older ones',
-    has_function_privilege('anon', 'public.mog_hq_apply(text, jsonb, jsonb, jsonb, jsonb)', 'execute')
-      and has_function_privilege('anon', 'public.mog_hq_apply(text, jsonb, jsonb, jsonb)', 'execute')
-      and has_function_privilege('anon', 'public.mog_hq_apply(text, jsonb, jsonb)', 'execute')
+    has_function_privilege('anon', 'public.mog_hq_apply(text, jsonb, jsonb, jsonb, jsonb, jsonb)', 'execute')
       and has_function_privilege('anon', 'public.mog_hq_data(text)', 'execute'), null);
   perform pg_temp.chk('privileges: the public key cannot reach the LTO helpers or tables',
     not has_function_privilege('anon', 'mog.lto_before(text, jsonb, jsonb)', 'execute')

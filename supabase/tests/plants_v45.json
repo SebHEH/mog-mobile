@@ -1,0 +1,69 @@
+{
+ "smoke": "smoke_v45.sql",
+ "plants": [
+  {
+   "name": "version not checked",
+   "file": "schema_v45.sql",
+   "old": "if p_library -> 'version' is distinct from to_jsonb(coalesce(v_have, 0)) then",
+   "new": "if false then",
+   "count": 1,
+   "row": "an older version of the library"
+  },
+  {
+   "name": "side not checked",
+   "file": "schema_v45.sql",
+   "old": " or s.side is distinct from p_library ->> 'side')",
+   "new": ")",
+   "count": 1,
+   "row": "a store of the other side"
+  },
+  {
+   "name": "concept not checked",
+   "file": "schema_v45.sql",
+   "old": "(s.concept is distinct from p_library ->> 'concept' or s.side",
+   "new": "(s.side",
+   "count": 1,
+   "row": "a store of another concept"
+  },
+  {
+   "name": "links not checked",
+   "file": "schema_v45.sql",
+   "old": "union select k ->> 'slug' from jsonb_array_elements(coalesce(p_links, '[]'::jsonb)) k",
+   "new": "",
+   "count": 1,
+   "row": "a store of the other side"
+  },
+  {
+   "name": "undone deletes count",
+   "file": "schema_v45.sql",
+   "old": " and l.undone_by is null",
+   "new": "",
+   "count": 1,
+   "row": "a delete undone, then the item renamed"
+  },
+  {
+   "name": "an Undo counts",
+   "file": "schema_v45.sql",
+   "old": "and l.undoes is null and l.undone_by",
+   "new": "and l.undone_by",
+   "count": 1,
+   "row": "the store's Undo leaves it empty again"
+  },
+  {
+   "name": "there again counts",
+   "file": "schema_v45.sql",
+   "old": "lower(btrim(i.name)) = lower(x.name)",
+   "new": "false",
+   "count": 1,
+   "row": "there again under that name"
+  },
+  {
+   "name": "an old overload stays",
+   "file": "schema_v45.sql",
+   "old": "drop function if exists public.mog_hq_apply(text, jsonb, jsonb, jsonb, jsonb);",
+   "new": "",
+   "count": 1,
+   "row": "one mog_hq_apply"
+  }
+ ]
+}

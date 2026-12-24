@@ -52,8 +52,7 @@ begin
   -- ---- Lockdown ----
   perform pg_temp.chk('privileges: the public key can call HQ''s read and both saves',
     has_function_privilege('anon', 'public.mog_hq_data(text)', 'execute')
-      and has_function_privilege('anon', 'public.mog_hq_apply(text, jsonb, jsonb)', 'execute')
-      and has_function_privilege('anon', 'public.mog_hq_apply(text, jsonb, jsonb, jsonb)', 'execute'), null);
+      and has_function_privilege('anon', 'public.mog_hq_apply(text, jsonb, jsonb, jsonb, jsonb, jsonb)', 'execute'), null);
   perform pg_temp.chk('privileges: the public key cannot reach the library helpers or tables',
     not has_function_privilege('anon', 'mog.library_put(text, jsonb)', 'execute')
       and not has_function_privilege('anon', 'mog.side_from_location(text)', 'execute')

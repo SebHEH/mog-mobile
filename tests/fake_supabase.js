@@ -1549,6 +1549,18 @@ function sideFromLocation(loc) {
   const s = String(loc == null ? '' : loc);
   return /(^|[^A-Za-z0-9_])FOH($|[^A-Za-z0-9_])/i.test(s) ? 'FOH' : /(^|[^A-Za-z0-9_])BOH($|[^A-Za-z0-9_])/i.test(s) ? 'BOH' : null;
 }
+// mog.dropped_items (v45): what the store deleted and doesn't have now. A
+// delete undone isn't one, nor is an Undo that took added items back.
+function droppedItems(s) {
+  const low = v => String(v || '').trim().toLowerCase(), out = new Map();
+  for (const l of (s.changeLog || [])) {
+    if (l.undoes || l.undoneBy) continue;
+    for (const op of l.ops) if (op.t === 'items' && !op.after && low(op.before.name)) out.set(low(op.before.name), { name: op.before.name.trim(), at: l.at });
+  }
+  for (const it of s.tables.items) out.delete(low(it.name));
+  return Array.from(out.entries()).sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(x => x[1]);
+}
+
 // mog.library_put over a copy of the libraries: the new library, or throws
 // CONFLICT: / REJECTED: as the SQL raises them.
 function libraryPut(libs, log, by, lib, nowIso) {
@@ -1719,7 +1731,8 @@ FakeSupabase.prototype.handleHq = function (fn, p) {
       editedAt: s.editedAt || null, editedBy: s.editedBy || null,
       hasPin: !!s.pins.pin, phoneDirect: !!s.phoneDirect, closeDirect: !!s.closeDirect,
       recipients: (s.recipients || []).filter(r => r.active && String(r.email || '') !== '').length,
-      managerPin: !!mp && s.pins.master === mp.pin }))
+      managerPin: !!mp && s.pins.master === mp.pin,
+      dropped: droppedItems(s) }))
       .sort((a, b) => (a.concept < b.concept ? -1 : a.concept > b.concept ? 1 : 0) || (a.isTest - b.isTest) ||
                       String(a.location).localeCompare(String(b.location)) || (a.slug < b.slug ? -1 : 1));
     const recent = [];
@@ -1744,7 +1757,8 @@ FakeSupabase.prototype.handleHq = function (fn, p) {
   }
 
   // mog_hq_apply: work every store out first, write only when all of them took.
-  // p_libraries absent is the three-argument (v11) call; p_lto (v14) the LTO.
+  // p_libraries absent is the three-argument (v11) call; p_lto (v14) the LTO;
+  // p_library (v45) the library a setup was made from.
   const changes = p.p_changes, links = p.p_links == null ? [] : p.p_links;
   const libList = p.p_libraries == null ? [] : p.p_libraries;
   const lto = p.p_lto == null ? null : p.p_lto;
@@ -1752,6 +1766,20 @@ FakeSupabase.prototype.handleHq = function (fn, p) {
   if (!Array.isArray(links) || links.length > 1000) return err('links must be an array');
   if (!Array.isArray(libList) || libList.length > 20) return err('libraries must be an array of at most 20');
   if (lto !== null && (typeof lto !== 'object' || Array.isArray(lto))) return err('lto must be an object');
+  const from = p.p_library == null ? null : p.p_library;
+  if (from !== null && (typeof from !== 'object' || Array.isArray(from))) return err('library must be an object');
+  if (from) {
+    const lib = H.libraries.get(from.concept + '|' + from.side);
+    if (from.version !== (lib ? lib.version : 0)) {
+      return err('LIBRARY_CHANGED', { detail: lib ? 'version ' + lib.version + ' now, saved by ' + (lib.updatedBy || 'someone') : 'it isn\'t there any more' });
+    }
+    for (const slug of Array.from(new Set(changes.concat(links).map(x => x.slug))).sort()) {
+      const s = this.stores.get(slug);
+      if (s && (s.profile.concept !== from.concept || (s.side != null ? s.side : sideFromLocation(s.profile.location)) !== from.side)) {
+        return err('REJECTED: ' + (s.profile.location || slug) + ' isn\'t a ' + ({ 'roll-play': 'Roll Play' }[from.concept] || from.concept) + ' ' + from.side + ' store');
+      }
+    }
+  }
   const by = ('HQ · ' + name).slice(0, 40);
   const nowIso = new Date(now).toISOString();
   const ltosNext = new Map(Array.from(H.ltos.entries()).map(([k, v]) => [k, clone(v)]));

@@ -53,7 +53,7 @@ begin
     has_function_privilege('anon', 'public.mog_hq_claim(text, text, text)', 'execute')
       and has_function_privilege('anon', 'public.mog_hq_login(text, text)', 'execute')
       and has_function_privilege('anon', 'public.mog_hq_data(text)', 'execute')
-      and has_function_privilege('anon', 'public.mog_hq_apply(text, jsonb, jsonb)', 'execute'), null);
+      and has_function_privilege('anon', 'public.mog_hq_apply(text, jsonb, jsonb, jsonb, jsonb, jsonb)', 'execute'), null);
   perform pg_temp.chk('privileges: the public key cannot invite, remove or reach the helpers',
     not has_function_privilege('anon', 'mog.hq_invite(text)', 'execute')
       and not has_function_privilege('anon', 'mog.hq_remove_user(text)', 'execute')
