@@ -275,7 +275,7 @@
     .toolbar .tools { flex: 1 0 100%; }
     label.lrow .ltick { padding-left: 0; }
     /* The list is long: its panel, and why a save wasn't taken, stay in view. */
-    #lib-status.bad:not(:empty), #vn-status.bad:not(:empty) { position: sticky; top: 0; z-index: 2; margin: 0 -8px; padding: 10px 8px; background: var(--ground); color: var(--bad); }
+    #lib-status.bad:not(:empty), #vn-status.bad:not(:empty), #lt-status.bad:not(:empty) { position: sticky; top: 0; z-index: 2; margin: 0 -8px; padding: 10px 8px; background: var(--ground); color: var(--bad); }
     @media (min-width: 1240px) { #lib-panel, #vn-panel { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto; }
       #vn-status.bad:not(:empty) ~ #vn-body #vn-panel { top: 64px; max-height: calc(100vh - 80px); }
       #v-libraries:has(#lib-bulk:not([hidden])) #lib-panel { max-height: calc(100vh - 180px); } }
@@ -433,7 +433,7 @@
               <p>Every LTO HQ sent to this concept's stores. End one when it comes off the menu; roll one back when it was a mistake or a test.</p></div>
             <button type="button" class="btn primary" data-nav="rollout">New LTO</button>
           </div>
-          <div class="card toolbar"><div class="actions" id="lt-concept" style="align-items:center"></div><div class="actions" id="lt-filters" role="group" aria-label="Show"></div></div>
+          <div class="card toolbar"><div class="actions" id="lt-concept" style="align-items:center"></div><div class="actions" id="lt-filters" role="group" aria-label="Show"></div><div class="actions" id="lt-archived"></div></div>
           <div class="status" id="lt-status" role="status"></div>
           <div class="cols" id="lt-cols"></div>
         </section>
@@ -663,12 +663,12 @@
       save: (plan, statusId, reset) => save(plan, statusId, reset) }) : null;
     // The LTOs page (schema v14), given the helpers it shares with this page;
     // functions declared further down are hoisted.
-    const LT = window.HQLtos ? window.HQLtos.create({ S, CE, $, esc, plural, few, lc, CHEV, TICK, storeBy, storesOf, conceptKeys, conceptName,
-      markHtml, shortName, usable, vendorRowsHtml, previewHtml, libraryOf, libName,
+    const LT = window.HQLtos ? window.HQLtos.create({ S, CE, $, esc, plural, few, lc, CHEV, TICK, SEARCH, btn, storeBy, storesOf, conceptKeys, conceptName,
+      markHtml, shortName, usable, vendorAt, vendorRowsHtml, itemRowsHtml, previewHtml, libraryOf, libName, libPayload, letGo, toggleIn,
       libKey: (c, s) => libKey(c, s), rolloutPlan: (items, label, stores, lto) => rolloutPlan(items, label, stores, lto),
-      save: (plan, statusId, reset, libraries, lto) => save(plan, statusId, reset, libraries, lto) }) : null;
+      save: (plan, statusId, reset, libraries, lto) => saveHeld(['lt-concept', 'lt-cols'], plan, statusId, reset, libraries, lto) }) : null;
     // HQ → Stores and New store (schema v26).
-    const ST = window.HQStores ? window.HQStores.create({ S, $, esc, plural, rpc, CHEV, storeBy, storeName, shortName, conceptName, markHtml,
+    const ST = window.HQStores ? window.HQStores.create({ S, $, esc, plural, rpc, CHEV, SEARCH, storeBy, storeName, shortName, conceptName, markHtml,
       load: () => load(), go: v => go(v), signedOut: msg => { keepToken(null); S.data = null; showSignin(msg); } }) : null;
     // HQ's vendor names (schema v47).
     const VN = window.HQVendors ? window.HQVendors.create({ S, CE, $, esc, plural, lc, CHEV, SEARCH, btn, namesHtml: names => namesHtml(names), storesOf, conceptKeys, conceptName, markHtml,
@@ -739,6 +739,10 @@
       }
       if (!S.roles && !(w && w.lost)) keepRoles((okHq ? ['hq'] : []).concat(okWh ? ['warehouse'] : []));
       S.data = okHq ? h.data : null;
+      if (S.data) {   // v47: an archived store is only on the Stores page; nothing picks or counts it
+        S.data.archived = S.data.stores.filter(s => s.archivedAt);
+        S.data.stores = S.data.stores.filter(s => !s.archivedAt);
+      }
       S.name = okHq ? h.data.name : w.data.name;
       if (okWh) WH.take(w.data);
       $('signin').hidden = true; $('noload').hidden = true; $('app').hidden = false;
@@ -758,7 +762,7 @@
     }
 
     // ---- Stores and concepts ----
-    function storeBy(slug) { return S.data.stores.find(s => s.slug === slug); }
+    function storeBy(slug) { return S.data.stores.concat(S.data.archived).find(s => s.slug === slug); }
     function conceptKeys() {
       const keys = Object.keys(CONCEPTS);
       for (const s of S.data.stores) if (s.concept && keys.indexOf(s.concept) < 0) keys.push(s.concept);
@@ -1010,7 +1014,7 @@
           share.model = Object.assign({ names: theirs, guessed, places: c.places, pars: c.pars }, from.tables);
         }
         const look = su && { from, itself, guess, noVendor, next, differ: differ.filter(Boolean), dropped: at.dropped, back: at.back, days };
-        try { return { st, links, look, out: CE.call(st.tables, 'commitHqRollout', [share]) }; }
+        try { return { st, links, look, share, out: CE.call(st.tables, 'commitHqRollout', [share]) }; }
         catch (err) { return { st, links, look, error: err.message }; }
       });
     }
@@ -1081,17 +1085,20 @@
       renderRolloutWork();
     }
     function renderRolloutItems() {
-      const extra = [].concat.apply([], S.rows.map(r => [r.vendor].concat(r.backups)));
-      const choices = vendorChoices(S.concept.rollout, extra);
-      $('ro-items').innerHTML = S.rows.map((r, i) => '<div class="item">' +
-        '<div class="item-top"><span>ITEM ' + (i + 1) + '</span><button type="button" class="linkbtn" data-drop="' + i + '">Remove</button></div>' +
+      $('ro-items').innerHTML = itemRowsHtml(S.rows, S.concept.rollout, '');
+    }
+    // An LTO's items as boxes: New LTO (pre '') and a running LTO's Edit (pre 'e', ltos.js).
+    function itemRowsHtml(rows, concept, pre) {
+      const choices = vendorChoices(concept, [].concat.apply([], rows.map(r => [r.vendor].concat(r.backups))));
+      return rows.map((r, i) => '<div class="item">' +
+        '<div class="item-top"><span>ITEM ' + (i + 1) + '</span><button type="button" class="linkbtn" data-' + pre + 'drop="' + i + '">Remove</button></div>' +
         '<div class="grid4">' +
-        '<label class="field">Item name<input data-row="' + i + '" data-k="name" value="' + esc(r.name) + '" maxlength="300"></label>' +
-        '<label class="field">Pack<input data-row="' + i + '" data-k="pack" value="' + esc(r.pack) + '" maxlength="300" placeholder="e.g. CS (4 x 5 LB)"></label>' +
-        '<label class="field">Main vendor' + vendorSelectHtml('data-main="' + i + '"', r.vendor, choices) + '</label>' +
-        '<label class="field">Notes<input data-row="' + i + '" data-k="notes" value="' + esc(r.notes) + '" maxlength="1000"></label></div>' +
+        '<label class="field">Item name<input data-' + pre + 'row="' + i + '" data-k="name" value="' + esc(r.name) + '" maxlength="300"></label>' +
+        '<label class="field">Pack<input data-' + pre + 'row="' + i + '" data-k="pack" value="' + esc(r.pack) + '" maxlength="300" placeholder="e.g. CS (4 x 5 LB)"></label>' +
+        '<label class="field">Main vendor' + vendorSelectHtml('data-' + pre + 'main="' + i + '"', r.vendor, choices) + '</label>' +
+        '<label class="field">Notes<input data-' + pre + 'row="' + i + '" data-k="notes" value="' + esc(r.notes) + '" maxlength="1000"></label></div>' +
         '<div role="group" aria-label="Backup vendors for item ' + (i + 1) + '"><div class="chips-label">Backup vendors <span>· tap to add or remove · ' +
-        (r.backups.length ? r.backups.length + ' picked' : 'none yet') + '</span></div>' + chipsHtml('data-chip="' + i + '"', r.vendor, r.backups, choices) + '</div></div>').join('');
+        (r.backups.length ? r.backups.length + ' picked' : 'none yet') + '</span></div>' + chipsHtml('data-' + pre + 'chip="' + i + '"', r.vendor, r.backups, choices) + '</div></div>').join('');
     }
     // The LTO's id is made once per draft, so the preview and the save agree.
     function renderRolloutWork() {
@@ -1379,14 +1386,15 @@
 
     // ---- Unsaved on this page: one question before anything leaves it ----
     function unsaved() {
-      if (S.view === 'vendors' && S.data && VN) return VN.unsaved();
+      const part = S.data && { vendors: VN, ltos: LT, editstore: ST }[S.view];
+      if (part) return part.unsaved();
       if (S.view !== 'libraries' || !S.data || !S.lib) return null;
       if (S.order && orderChanged()) return { what: 'The new order isn\'t saved.', save: saveOrder };
       if (S.bulk && Object.keys(S.bulk).some(k => S.bulk[k].trim())) return { what: 'The change to the ticked items isn\'t saved.', save: saveBulk };
       if (S.panel && !S.bulk && panelTyped()) return { what: S.libSel === NEW ? 'The new item isn\'t saved.' : 'What you changed in “' + S.panelBase.name + '” isn\'t saved.', save: savePanel };
       return null;
     }
-    function dropUnsaved() { if (VN) VN.drop(); S.panel = S.bulk = S.order = null; S.panelNote = ''; if (S.libSel === NEW) S.libSel = null; if (S.libMode === 'order') S.libMode = null; }
+    function dropUnsaved() { for (const p of [VN, LT, ST]) if (p) p.drop(); S.panel = S.bulk = S.order = null; S.panelNote = ''; if (S.libSel === NEW) S.libSel = null; if (S.libMode === 'order') S.libMode = null; }
     // The list and its panel (null), 'order', 'history' or 'csv'.
     function setMode(mode) {
       dropUnsaved(); S.csv = S.hist = null; S.libMode = mode;
@@ -1403,7 +1411,7 @@
       const u = unsaved();
       if (!u) return true;
       if (libOut) return libOut;   // its save is still out: go on once it was taken
-      if (S.busy) (S.view === 'vendors' ? VN.status : libStatus)('bad', 'HQ is still saving something else. Try again in a moment.');
+      if (S.busy) ({ vendors: VN, ltos: LT }[S.view] || { status: libStatus }).status('bad', 'HQ is still saving something else. Try again in a moment.');
       if (S.busy || answer) return false;
       const how = await ask(u.what);
       if (how === 'save') return u.save();
@@ -1411,7 +1419,7 @@
       return how === 'discard';
     }
     const LEAVES = ['lib-add', 'lib-setup-btn', 'lib-send-ticked', 'lib-rm-ticked', 'lib-bulk-edit', 'lib-order', 'lib-history', 'pn-prev', 'pn-next'];
-    const leavesList = t => LEAVES.indexOf(t.id) >= 0 || ['data-nav', 'data-libside', 'data-libsel', 'data-vnsel'].some(a => t.getAttribute(a) != null);
+    const leavesList = t => LEAVES.indexOf(t.id) >= 0 || ['data-nav', 'data-libside', 'data-libsel', 'data-vnsel', 'data-lto-sel'].some(a => t.getAttribute(a) != null);
     window.onbeforeunload = e => { if (unsaved()) { e.preventDefault(); return ''; } };
 
     // ---- The ticked items, edited together ----
@@ -1850,7 +1858,8 @@
         const parts = [];
         if (n) parts.push('Saved at ' + plural(n, 'store') + '. Each store sees it in Manage → Changes, by ' + r.data.by + '.');
         if (libs.length) parts.push('Saved the ' + libs.map(l => libName(libKey(l.concept, l.side))).join(' and ') + (libs.length === 1 ? ' library.' : ' libraries.'));
-        const done = parts.join(' ') || 'Saved the vendor names. No store needed a change.';
+        const done = parts.join(' ') || (!lto || lto.action === 'vendor' ? 'Saved the vendor names. No store needed a change.' : lto.action === 'archive' ? 'Archived. It\'s behind Show archived.'
+          : lto.action === 'unarchive' ? 'Back in the list.' : 'Saved the LTO. No store needed a change.');
         // Saved everywhere: a reload that fails after it must not read as
         // "Not saved" (audit #75).
         try { await load(); }

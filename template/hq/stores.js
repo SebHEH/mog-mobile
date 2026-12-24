@@ -9,17 +9,22 @@
 //              PIN for every store at once
 //   New store  one form, one save (mog_hq_stores 'create'): the store is made
 //              in Supabase with phones, Manage and the nightly close on,
-//              today's cycle and no items; then Claude puts it on the web
-//              (stores.json, build.py)
+//              today's cycle and no items; its web page comes with the next
+//              app update (stores.json, build.py; skill mog-add-store)
 //   Edit store any store (schema v40, Donny 2026-12-10): its site (the place
-//              in its name), store code, delivery address and test tick, in
-//              one save (mog_hq_stores 'edit'); its web address, concept and
-//              side stay; then Claude updates its page ("Update <slug>")
+//              in its name), store code, time zone (schema v47), delivery
+//              address and test tick, in one save (mog_hq_stores 'edit'); its
+//              web address, concept and side stay; its web page and the hub
+//              follow with the next app update
 //   Delete     a test store only (schema v39, Sebastian 2026-12-10): a
 //              preview of what it holds (mog_hq_stores 'retirePreview'), its
 //              web address typed to confirm, one save ('retire'): the store
 //              and every row under it go, its address is retired for good;
-//              then Claude takes it off the web ("Remove <slug>")
+//              its web page goes with the next app update
+//   Archive    a real store (schema v47): the same panel, its name typed
+//              ('archivePreview', 'archive'): no sign-in, no close, no recap,
+//              in no list of HQ's; it keeps all it has, and "Bring it back"
+//              ('unarchive') makes it as it was
 //
 // The rules live in the SQL (mog.store_create, mog.store_set_pin,
 // mog.manager_pin_set, mog.store_retire, mog.store_edit); the page only suggests a web address and a store
@@ -99,8 +104,9 @@
   // The form for one store, and what it was when opened.
   function formFrom(st) {
     return { slug: st.slug, concept: st.concept, side: st.side, site: siteOf(st), abbr: st.abbr || '',
-             address: st.address || '', isTest: !!st.isTest,
-             was: { location: st.location || '', site: siteOf(st), abbr: st.abbr || '', address: String(st.address || '').trim(), isTest: !!st.isTest } };
+             address: st.address || '', isTest: !!st.isTest, timeZone: st.timeZone || 'America/New_York',
+             was: { location: st.location || '', site: siteOf(st), abbr: st.abbr || '', address: String(st.address || '').trim(), isTest: !!st.isTest,
+                    timeZone: st.timeZone || 'America/New_York' } };
   }
   // What the save sends (mog_hq_stores 'edit'): only what this form changed.
   // A key left out keeps what the store has now, so an old form never puts
@@ -108,7 +114,7 @@
   // answer was lost, so what it sent may be saved: those keys go again (#116).
   function editRow(f) {
     const v = { site: site(f.site), abbr: String(f.abbr || '').trim().toUpperCase(),
-                address: String(f.address || '').trim(), isTest: !!f.isTest };
+                address: String(f.address || '').trim(), isTest: !!f.isTest, timeZone: f.timeZone };
     const r = { slug: f.slug };
     for (const k of Object.keys(v)) if (v[k] !== f.was[k] || (f.sent && k in f.sent)) r[k] = v[k];
     return r;
@@ -119,13 +125,14 @@
     if (!String(f.abbr || '').trim()) return 'Type the store code.';
     return '';
   }
-  // What the save would change, in mog.store_edit's words: name, code, address, test.
+  // What the save would change, in mog.store_edit's words: name, code, address, test, zone.
   function editChanges(f) {
     const r = editRow(f), out = [];
     if ('site' in r || locationOf(f) !== f.was.location) out.push('name');
     if ('abbr' in r) out.push('code');
     if ('address' in r) out.push('address');
     if ('isTest' in r) out.push('test');
+    if ('timeZone' in r) out.push('zone');
     return out;
   }
 
@@ -142,17 +149,25 @@
     return ROW_WORDS.filter(w => Number(r[w[0]]) > 0)
       .map(w => { const n = Number(r[w[0]]); return n + ' ' + (n === 1 ? w[1] : (w[2] || w[1] + 's')); });
   }
-  // The Delete button waits for the web address, typed as the SQL compares it.
-  const confirmOk = (typed, slug) => !!slug && String(typed == null ? '' : typed).trim().toLowerCase() === slug;
+  // The Delete button waits for the web address, the Archive button for the
+  // store's name, typed as the SQL compares it.
+  const same = v => String(v == null ? '' : v).trim().replace(/[’‘]/g, '\'').replace(/\s+/g, ' ').toLowerCase();
+  const confirmOk = (typed, want) => !!want && same(typed) === same(want);
+  const LATER = 'after the next app update: ask whoever maintains the app';
+  const zoneName = z => (TZ.find(t => t[0] === z) || [z, z])[1];
+  function zoneOptions(z) {
+    return (TZ.some(t => t[0] === z) ? TZ : TZ.concat([[z, z]])).map(t => '<option value="' + t[0] + '"' + (t[0] === z ? ' selected' : '') + '>' + t[1] + '</option>').join('');
+  }
 
   function create(hq) {
     const { $, esc } = hq;
     const fresh = () => ({ form: blank(), created: null, edit: null, edited: null, pinFor: null, mpOpen: false, busy: false, loading: false, msg: {},
-                           delFor: null, delPreview: null, delTyped: '', deleted: null });
+                           delFor: null, delPreview: null, delTyped: '', deleted: null, q: '', archived: false });
     const K = fresh();
     // Sign out: no typed PIN, form or open Delete stays (audit #76).
     function clear() { Object.assign(K, fresh()); for (const v of ['stores', 'newstore', 'editstore']) $('v-' + v).innerHTML = ''; }
     const data = () => hq.S.data;
+    const v47 = () => data().schema >= 47;
     const when = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); };
     const items = st => (st.tables && Array.isArray(st.tables.items) ? st.tables.items.length : null);
     const status = (key, text, bad) => '<div class="status' + (bad ? ' bad' : '') + '" id="st-' + key + '-status" role="status">' + esc(text || '') + '</div>';
@@ -171,9 +186,9 @@
       const n = items(st);
       const made = st.createdBy ? ' · made in HQ ' + when(st.createdAt) + ' by ' + st.createdBy : '';
       const edited = st.editedBy ? ' · edited ' + when(st.editedAt) + ' by ' + st.editedBy : '';
-      const del = !st.isTest ? '' : ' <button type="button" class="btn small danger-line" data-st-del="' + esc(st.slug) + '" aria-expanded="' +
-        (K.delFor === st.slug) + '">Delete</button>';
-      return '<tr' + (K.pinFor === st.slug || K.delFor === st.slug ? ' class="sel"' : '') + '>' +
+      const del = !st.isTest && !v47() ? '' : ' <button type="button" class="btn small danger-line" data-st-del="' + esc(st.slug) + '" aria-expanded="' +
+        (K.delFor === st.slug) + '">' + (st.isTest ? 'Delete' : 'Archive') + '</button>';
+      return '<tr data-st-find="' + esc(findText(st)) + '"' + (K.pinFor === st.slug || K.delFor === st.slug ? ' class="sel"' : '') + '>' +
         '<td><span class="n">' + esc(st.isTest ? hq.storeName(st) : hq.shortName(st)) + '</span>' +
         '<span class="s">' + esc((st.abbr ? st.abbr + ' · ' : '') + '/' + st.slug + '/' + made + edited) + '</span></td>' +
         '<td class="num">' + (n == null ? '–' : n) + '</td><td class="num">' + (st.recipients == null ? '–' : st.recipients) + '</td>' +
@@ -182,9 +197,51 @@
         '<button type="button" class="btn small" data-st-pin="' + esc(st.slug) + '" aria-expanded="' +
         (K.pinFor === st.slug) + '">Change PIN</button>' + del + '</td></tr>';
     }
+    // What the search looks in: a store's name, concept, code and web address.
+    const findText = st => same([hq.storeName(st), hq.conceptName(st.concept), st.abbr, st.slug].join(' '));
+    // Rows hidden, not drawn again, so an open panel keeps what's typed in it.
+    function search() {
+      const q = same(K.q), rows = Array.from(document.querySelectorAll('#v-stores [data-st-find]')), hit = r => r.getAttribute('data-st-find').indexOf(q) >= 0;
+      for (const r of rows) r.hidden = !hit(r) && !r.classList.contains('sel');
+      for (const s of document.querySelectorAll('#v-stores [data-st-group]')) s.hidden = !!q && !Array.from(s.querySelectorAll('[data-st-find]')).some(r => !r.hidden);
+      const none = $('st-none'), put = data().archived.filter(st => findText(st).indexOf(q) >= 0).length;
+      if (none) { none.hidden = !q || rows.some(hit); none.textContent = 'No store matches.' + (put && !K.archived ? ' ' + hq.plural(put, 'archived store') + (put === 1 ? ' matches' : ' match') + ': Show archived stores.' : ''); }
+    }
+    // A real store's Archive: what stops, then its name typed.
+    function arcPanel(st, m, p) {
+      const li = t => '<li>' + t + '</li>';
+      return '<div class="confirm" role="group" aria-labelledby="st-del-h" style="margin-top:14px">' +
+        '<div class="confirm-title" id="st-del-h">Archive ' + esc(st.location || st.slug) + '</div>' +
+        (!p ? status('del', m.text || 'Reading what is open there…', m.bad) + '<div class="actions" style="justify-content:flex-end"><button type="button" class="btn" data-st-del-cancel="1">Cancel</button></div>' :
+        '<ul class="su-list" id="st-del-what" style="margin:0">' +
+          li('Its phones and Manage stop: everyone signed in there is signed out, and no PIN opens it, the manager PIN included.') +
+          li('Tonight\'s close and recap don\'t run, so <b>what was counted there today isn\'t ordered</b>.') +
+          li('HQ leaves it out of every list: LTOs, libraries, vendors and Happy Supply.') +
+          li('Nothing is deleted. Bring it back makes it as it was, its PIN included, and the nightly close goes on from that day.') +
+          li('The hub shows its tile until the next app update: ask whoever maintains the app.') + '</ul>' +
+        '<label class="field"><span>Type <b>' + esc(st.location || st.slug) + '</b> to confirm</span><input id="st-del-confirm" data-st-del-typed="1" maxlength="100" autocomplete="off" spellcheck="false" value="' + esc(K.delTyped) + '"></label>' +
+        status('del', m.text, m.bad) +
+        '<div class="actions" style="justify-content:flex-end"><button type="button" class="btn" data-st-del-cancel="1">Cancel</button>' +
+        '<button type="button" class="btn danger" id="st-del-go" data-st-del-go="1"' + (K.busy || !confirmOk(K.delTyped, delWant()) ? ' disabled' : '') + '>Archive store</button></div>') + '</div>';
+    }
+    // What has to be typed: a test store's web address, a real one's name.
+    function delWant() { const st = K.delFor && hq.storeBy(K.delFor); return !st ? '' : st.isTest ? st.slug : st.location || st.slug; }
+    // The archived ones, behind their button.
+    function archivedCard() {
+      const list = data().archived;
+      if (!list.length) return '';
+      return '<div class="actions"><button type="button" class="btn" data-st-archived="1" aria-expanded="' + K.archived + '">' + (K.archived ? 'Hide archived stores' : 'Show archived stores (' + list.length + ')') + '</button></div>' +
+        (!K.archived ? '' : '<section class="card" data-st-group aria-label="Archived stores"><div class="card-head"><h2>Archived stores</h2><span class="muted" style="font-size:13px">No sign-in, no nightly close, no recap.</span></div>' +
+          '<div class="scroll" style="margin-top:14px"><table><thead><tr><th>Store</th><th class="num">Items</th><th>Archived</th><th><span class="sr">Actions</span></th></tr></thead><tbody>' +
+          list.map(st => '<tr data-st-find="' + esc(findText(st)) + '"><td><span class="n">' + esc(hq.storeName(st)) + '</span><span class="s">' + esc((st.abbr ? st.abbr + ' · ' : '') + '/' + st.slug + '/') + '</span></td>' +
+            '<td class="num">' + (items(st) == null ? '–' : items(st)) + '</td><td>' + esc(when(st.archivedAt) + ' by ' + st.archivedBy) + '</td>' +
+            '<td style="text-align:right"><button type="button" class="btn small" data-st-back="' + esc(st.slug) + '">Bring it back</button></td></tr>').join('') + '</tbody></table></div>' +
+          '<p class="help">Bring it back makes a store as it was, its PIN included. Its nightly close and recap go on from that day; the days in between are not closed or mailed.</p></section>');
+    }
     // A test store's Delete: what it holds, then its web address typed.
     function delPanel(st) {
       const m = msgOf('del'), p = K.delPreview && K.delPreview.slug === st.slug ? K.delPreview : null;
+      if (!st.isTest) return arcPanel(st, m, p);
       const what = p ? rowsSummary(p.rows) : [];
       return '<div class="confirm" role="group" aria-labelledby="st-del-h" style="margin-top:14px">' +
         '<div class="confirm-title" id="st-del-h">Delete ' + esc(hq.storeName(st)) + ' for good</div>' +
@@ -215,10 +272,10 @@
         '<th>Store PIN</th><th>Nightly close</th><th><span class="sr">Actions</span></th></tr></thead><tbody>' +
         list.map(rowHtml).join('') + '</tbody></table></div>' +
         (list.some(st => st.slug === K.pinFor) ? pinPanel(list.find(st => st.slug === K.pinFor)) : '') +
-        (list.some(st => st.slug === K.delFor && st.isTest) ? delPanel(list.find(st => st.slug === K.delFor)) : '');
+        (list.some(st => st.slug === K.delFor) ? delPanel(list.find(st => st.slug === K.delFor)) : '');
     }
     function managerCard() {
-      const mp = data().managerPin, real = data().stores.filter(st => !st.isTest).length, all = data().stores.length;
+      const mp = data().managerPin, every = data().stores.concat(data().archived), real = every.filter(st => !st.isTest).length, all = every.length;   // the archived ones too
       const m = msgOf('mp');
       const tag = !mp ? '<span class="tag warn">Not set yet</span>'
         : mp.everyStore ? '<span class="tag ok">One PIN for all ' + all + ' stores · set ' + esc(when(mp.setAt)) + ' by ' + esc(mp.setBy) + '</span>'
@@ -228,7 +285,7 @@
         '<div class="confirm-title" id="st-mp-h">' + (mp ? 'Change' : 'Set') + ' the manager PIN for every store</div>' +
         '<div class="grid2"><label class="field">Manager PIN<input id="st-mp1" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label>' +
         '<label class="field">Manager PIN again<input id="st-mp2" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label></div>' +
-        '<p class="help" style="margin:0">4 to 8 digits, different from every store\'s own PIN. All ' + all + ' stores (' + real + ' and the test ones) get it at once.</p>' +
+        '<p class="help" style="margin:0">4 to 8 digits, different from every store\'s own PIN. All ' + all + ' stores (' + (real === all ? '' : real + ' and the test ones') + (data().archived.length ? (real === all ? '' : ', ') + 'archived ones too' : '') + ') get it at once.</p>' +
         '<div class="warnbox">Saving signs out manager mode everywhere. Managers sign in again from the hub with the new PIN.</div>' +
         status('mp', m.text, m.bad) +
         '<div class="actions" style="justify-content:flex-end"><button type="button" class="btn" data-st-mp-cancel="1">Cancel</button>' +
@@ -253,8 +310,8 @@
         li('Store PIN set' + (c.managerPin ? '; the manager PIN on it too' : '; no manager PIN until it\'s set on this page')) +
         li(c.recipients ? 'Recap to 1 person (the GM)' : 'No recap recipient yet: the store\'s Settings → Recipients') + '</ul>' +
         '<div class="next">' +
-        '<div class="nrow"><b>1</b><span class="t"><b>Put it on the web.</b> Tell Claude <b>"Publish ' + esc(c.slug) + '"</b>. Its page goes up at /' + esc(c.slug) +
-        '/ in about 2 minutes.' + (c.isTest ? ' A test store is not added to the hub.' : ' It shows on the hub with its concept\'s stores.') + '</span></div>' +
+        '<div class="nrow"><b>1</b><span class="t"><b>Put it on the web.</b> ' + (c.isTest ? 'Its own page, /' + esc(c.slug) + '/, works ' : 'Its own page, /' + esc(c.slug) + '/, works and the hub shows it ') +
+        LATER + ', and name the store.' + (c.isTest ? ' A test store is not added to the hub.' : '') + '</span></div>' +
         '<div class="nrow"><b>2</b><span class="t"><b>Give it items.</b> From a library (Libraries → Set up stores from it), or sign in to the store on a computer and follow its Overview checklist.</span>' +
         '<button type="button" class="btn small" data-nav="libraries">Open Libraries</button></div></div></section>';
     }
@@ -270,12 +327,12 @@
       if (has('address')) rows.push(e.address ? 'Delivery address: ' + e.address : 'Delivery address taken off');
       if (has('test')) rows.push(e.isTest ? 'Now a test store: off the hub; LTOs and libraries leave it out'
                                           : 'Now a live store: LTOs and libraries include it');
+      if (has('zone')) rows.push('Time zone: ' + zoneName(e.timeZone) + '. Its day ends at midnight there');
       if (has('name') || has('code')) rows.push('Phones and Manage show it from their next refresh');
       if (e.pair) rows.push('Now paired with ' + e.pair + ': the app has a BOH | FOH switch, and each side\'s PIN opens both');
       const web = e.web
-        ? '<div class="next"><div class="nrow"><b>1</b><span class="t"><b>Put it on the web.</b> Tell Claude <b>"Update ' + esc(e.slug) +
-          '"</b>. ' + (e.isTest ? 'Its page changes' : 'Its page and the hub change') + ' in about 2 minutes' +
-          (has('test') ? (e.isTest ? '; the hub drops it.' : '; it shows on the hub with its concept\'s stores.') : '.') + '</span></div></div>'
+        ? '<div class="next"><div class="nrow"><b>1</b><span class="t"><b>Put it on the web.</b> ' + (has('test') && e.isTest ? 'The hub drops it, and its own page changes, ' : 'The hub and the store\'s own page show it ') +
+          LATER + '.</span></div></div>'
         : '';
       return '<section class="card focus" aria-labelledby="st-ed-h">' +
         '<div class="okhead"><span class="okdot"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5l10 -10"/></svg></span>' +
@@ -295,11 +352,10 @@
         '<button type="button" class="linkbtn" data-st-deleted-close="1" style="margin-left:auto">Close</button></div>' +
         '<p class="help" style="margin:8px 0 0">' + (what.length ? 'Gone with it: ' + esc(what.join(', ')) + '.' : 'It held nothing but its row.') +
         ' Its web address /' + esc(d.slug) + '/ is retired.</p>' +
-        '<div class="next"><div class="nrow"><b>1</b><span class="t"><b>Take it off the web.</b> Tell Claude <b>"Remove ' + esc(d.slug) +
-        '"</b>. Its page at /' + esc(d.slug) + '/ and its stores.json entry go in about 2 minutes.</span></div></div></section>';
+        '<div class="next"><div class="nrow"><b>1</b><span class="t"><b>Take it off the web.</b> Its page at /' + esc(d.slug) + '/ goes with the next app update: ask whoever maintains the app.</span></div></div></section>';
     }
     function renderStores() {
-      if (!data()) return;   // signed out while Delete read what the store holds
+      if (!data()) return;   // signed out while Delete or Archive read what the store holds
       const head = '<div class="page-head"><div><h1 id="st-h">Stores</h1>' +
         '<p>Every store, its PIN and its nightly close. A new store is made here.</p></div>' +
         '<div class="actions"><button type="button" class="btn primary big" data-st-new="1">New store</button></div></div>';
@@ -314,13 +370,15 @@
         stat('PINS SET HERE', real.filter(st => st.pinSetAt).length + ' of ' + real.length, 'the rest were set before HQ') + '</div>' +
         (msgOf('list').text ? status('list', msgOf('list').text, msgOf('list').bad) : '') +
         createdCard() + editedCard() + deletedCard() + managerCard() +
-        groups.map(g => '<section class="card" aria-label="' + esc(hq.conceptName(g[0])) + '"><div class="card-head">' +
+        '<label class="search" style="flex:none"><span class="sr">Search stores</span>' + hq.SEARCH + '<input id="st-q" value="' + esc(K.q) + '" placeholder="Search stores by name, code or web address"></label><p class="empty" id="st-none" role="status" hidden></p>' +
+        groups.map(g => '<section class="card" data-st-group aria-label="' + esc(hq.conceptName(g[0])) + '"><div class="card-head">' +
           '<div class="concept"><span class="mark">' + hq.markHtml(g[0]) + '</span><h2>' + esc(hq.conceptName(g[0])) + '</h2></div>' +
           '<span class="muted" style="font-size:13px">' + hq.plural(g[1].length, 'store') + '</span></div>' + tableHtml(g[1]) + '</section>').join('') +
-        (tests.length ? '<section class="card" aria-label="Test stores"><div class="card-head"><h2>Test stores</h2>' +
+        (tests.length ? '<section class="card" data-st-group aria-label="Test stores"><div class="card-head"><h2>Test stores</h2>' +
           '<span class="muted" style="font-size:13px">Not on the hub. No one orders from them.</span></div>' + tableHtml(tests) +
           '<p class="help">Store PINs are never shown here, only set. Changing a store\'s PIN signs out every phone at that store. ' +
-          'Delete takes a test store away for good, with everything it holds; a real store has no Delete.</p></section>' : '');
+          'Delete takes a test store away for good, with everything it holds; a real store ' + (v47() ? 'is archived instead' : 'has no Delete') + '.</p></section>' : '') + archivedCard();
+      search();
     }
 
     // ---- New store ----
@@ -329,14 +387,13 @@
       const f = K.form, b = brandOf();
       const top = 'border-top:4px solid ' + b.line;
       const step = n => '<span class="step" style="background:' + b.solid + ';color:' + b.ink + '">' + n + '</span>';
-      const tz = TZ.some(t => t[0] === f.timeZone) ? TZ : TZ.concat([[f.timeZone, f.timeZone]]);
       const side = v => '<button type="button" data-st-side="' + v + '" aria-pressed="' + (f.side === v) + '"' +
         (f.side === v ? ' style="box-shadow:inset 0 -3px 0 ' + b.line + ',0 1px 2px rgba(0,0,0,0.12)"' : '') + '>' + v + '</button>';
       const m = msgOf('ns');
       $('v-newstore').innerHTML =
         '<nav class="crumb" aria-label="Breadcrumb"><button type="button" data-nav="stores">Stores</button> › New store</nav>' +
         '<div class="page-head"><div><h1 id="ns-h">New store</h1>' +
-        '<p>One form, one save. The store is made in Supabase with phones, Manage and the nightly close on, today\'s cycle and no items yet. Then Claude puts it on the web.</p></div></div>' +
+        '<p>One form, one save. The store is made in Supabase with phones, Manage and the nightly close on, today\'s cycle and no items yet. Its web page and its tile on the hub come with the next app update.</p></div></div>' +
         '<section class="card" aria-labelledby="ns-0" style="' + top + '"><div class="step-title">' + step(1) + '<h2 id="ns-0">Which concept</h2></div>' +
         '<div class="ctiles" role="group" aria-label="Concept">' + ORDER.map(k => {
           const on = k === f.concept, kb = BRAND[k];
@@ -350,7 +407,7 @@
         '<section class="card" aria-labelledby="ns-1" style="' + top + '"><div class="step-title">' + step(2) + '<h2 id="ns-1">The store</h2></div>' +
         '<div class="grid2" style="margin-top:16px">' +
         '<div class="field"><span id="ns-side-l">Side</span><div class="seg" role="group" aria-labelledby="ns-side-l" style="align-self:flex-start">' + side('BOH') + side('FOH') + '</div></div>' +
-        '<label class="field">Time zone<span class="select"><select id="ns-tz">' + tz.map(t => '<option value="' + esc(t[0]) + '"' + (t[0] === f.timeZone ? ' selected' : '') + '>' + esc(t[1]) + '</option>').join('') +
+        '<label class="field">Time zone<span class="select"><select id="ns-tz">' + zoneOptions(f.timeZone) +
         '</select>' + hq.CHEV + '</span></label>' +
         '<label class="field">Site<input id="ns-site" data-ns="site" maxlength="40" placeholder="The place, like Ballston" value="' + esc(f.site) + '"></label>' +
         '<label class="field">Delivery address <span class="muted" style="font-weight:400">Optional. Goes on each vendor\'s Copy order for email.</span>' +
@@ -402,7 +459,7 @@
       const miss = editMissing(f), ch = editChanges(f);
       if (miss) return miss;
       if (!ch.length) return 'No changes yet.';
-      const words = { name: 'its name', code: 'its code', address: 'its address', test: f.isTest ? 'making it a test store' : 'making it live' };
+      const words = { name: 'its name', code: 'its code', address: 'its address', zone: 'its time zone', test: f.isTest ? 'making it a test store' : 'making it live' };
       return 'Saves ' + ch.map(k => words[k]).join(', ') + '.';
     }
     function renderEdit() {
@@ -414,7 +471,7 @@
       $('v-editstore').innerHTML =
         '<nav class="crumb" aria-label="Breadcrumb"><button type="button" data-nav="stores">Stores</button> › Edit ' + esc(hq.storeName(st)) + '</nav>' +
         '<div class="page-head"><div><h1 id="es-h">Edit store</h1>' +
-        '<p>Its name, store code, delivery address and test tick, in one save. Its web address, concept and side stay; its PIN has its own button on the Stores page.</p></div></div>' +
+        '<p>Its name, store code, ' + (v47() ? 'time zone, ' : '') + 'delivery address and test tick, in one save. Its web address, concept and side stay; its PIN has its own button on the Stores page.</p></div></div>' +
         (LOGO[f.concept] ? '<div class="band" style="background:' + b.tint + ';border:2px solid ' + b.line + '"><img src="' + LOGO[f.concept] + '" alt="' + esc(hq.conceptName(f.concept)) + '">' +
           '<div><div class="bt">' + esc(hq.conceptName(f.concept)) + ' · ' + esc(f.side || '') + '</div><div class="bs muted">sebheh.github.io/mog-mobile/<b>' + esc(f.slug) +
           '</b>/ · these stay as they are</div></div></div>' : '') +
@@ -423,16 +480,18 @@
         '<label class="field">Site<input id="es-site" data-es="site" maxlength="40" placeholder="The place, like Ballston" value="' + esc(f.site) + '"></label>' +
         '<label class="field">Store code<input id="es-abbr" data-es="abbr" maxlength="10" autocomplete="off" spellcheck="false" value="' + esc(f.abbr) + '">' +
         '<span class="help" style="margin:0">Shown in HQ and in the recap. 2 to 10 capital letters or digits.</span></label>' +
+        (v47() ? '<label class="field">Time zone<span class="select"><select id="es-tz">' + zoneOptions(f.timeZone) + '</select>' + hq.CHEV + '</span>' +
+          '<span class="help" style="margin:0">The store\'s day ends at midnight there: the nightly close, the recap and the dates on its phones follow it.</span></label>' : '') +
         '<label class="field">Delivery address <span class="muted" style="font-weight:400">Optional. Goes on each vendor\'s Copy order for email.</span>' +
         '<input id="es-address" data-es="address" maxlength="200" placeholder="Street, city, state, ZIP" value="' + esc(f.address) + '"></label>' +
         '<label class="check wide"><input type="checkbox" id="es-test"' + (f.isTest ? ' checked' : '') + '><span><b>Test store.</b> <span class="muted">Not on the hub; LTOs and libraries leave it out. Its name gets "(TEST)".' +
         (f.was.isTest ? ' Untick it to make the store live.' : '') + '</span></span></label>' +
         '</div><div class="namebox" style="background:' + b.tint + '"><span class="muted">Its name everywhere:</span><b id="es-name">' + esc(locationOf(f)) + '</b>' +
         '<span class="tag warn" id="es-testtag"' + (f.isTest ? '' : ' hidden') + '>Test store</span></div>' +
-        '<p class="help" style="margin-bottom:0">HQ, Manage, the recap and the phones take it at once. Its web page and the hub follow when you tell Claude "Update ' + esc(f.slug) + '".</p></section>' +
+        '<p class="help" style="margin-bottom:0">HQ, Manage, the recap and the phones take it at once. The hub and the store\'s own page show it ' + LATER + '.</p></section>' +
         '<div class="bar" style="border-top:3px solid ' + b.line + '"><div class="bar-in"><div><div class="bar-title" id="es-bar-title">Edit ' + esc(locationOf(f)) + '</div>' +
         '<div class="status' + (m.bad ? ' bad' : '') + '" id="st-es-status" role="status">' + esc(m.text || editStatus(f)) + '</div></div>' +
-        '<div class="actions"><button type="button" class="btn" data-nav="stores">Cancel</button>' +
+        '<div class="actions"><button type="button" class="btn" data-st-edit-cancel="1">Cancel</button>' +
         '<button type="button" class="btn big" id="es-save" data-st-edit-save="1" style="background:' + b.solid + ';border-color:' + b.solid + ';color:' + b.ink + '"' +
         (can ? '' : ' disabled') + '>Save changes</button></div></div></div>';
     }
@@ -449,14 +508,16 @@
     }
 
     // ---- Saves ----
-    // No answer isn't "not saved": what to do, so the "Tell Claude" card isn't
-    // lost with it (audit #116).
+    // No answer isn't "not saved": what to do, so the card that says what's
+    // left isn't lost with it (audit #116).
     const LOST = {
       edit: () => ' It may have saved: ' + (hq.S.view === 'editstore' ? 'press Save changes again to be sure.' : 'reload the page to check.'),
       pin: () => ' The PIN may have changed: save it again to be sure.',
       managerPin: () => ' The PIN may have changed: save it again to be sure.',
-      create: slug => ' The store may have been made: reload the page first. If it\'s listed, tell Claude "Publish ' + slug + '".',
-      retire: slug => ' The store may be gone: reload the page first. If it is, tell Claude "Remove ' + slug + '".'
+      create: slug => ' The store may have been made: reload the page first. If it\'s listed, its page /' + slug + '/ works ' + LATER + '.',
+      retire: slug => ' The store may be gone: reload the page first. If it is, its page /' + slug + '/ goes with the next app update: ask whoever maintains the app.',
+      archive: () => ' The store may be archived: reload the page to check.',
+      unarchive: () => ' The store may be back: reload the page to check.'
     };
     async function send(action, row, key) {
       K.busy = true; K.lost = false;
@@ -514,9 +575,10 @@
       // After a lost answer the server may say "nothing to change": the card
       // tells what changed since the form opened.
       if (f.sent) {
-        d.changed = editChanges(Object.assign(formFrom(Object.assign({}, d, { concept: f.concept, side: f.side })), { was: f.was }));
-        d.was = f.was.location; d.web = d.changed.some(k => k !== 'code');
+        d.changed = editChanges(Object.assign(formFrom(Object.assign({}, d, { concept: f.concept, side: f.side, timeZone: f.timeZone })), { was: f.was }));
+        d.was = f.was.location; d.web = d.changed.some(k => k !== 'code' && k !== 'zone');
       }
+      d.timeZone = f.timeZone;
       K.edited = d; K.edit = null; K.created = null; K.msg = {}; K.pinFor = null;
       await reloadAfterSave();
       if (hq.S.view === 'editstore') hq.go('stores');
@@ -543,7 +605,7 @@
       K.mpOpen = false; K.msg = { list: { text: 'Manager PIN saved at all ' + d.stores + ' stores. ' + hq.plural(d.signedOut, 'manager-mode sign-in') + ' ended.', bad: false } };
       await reloadAfterSave();
     }
-    // A test store's Delete: the preview first, then the save.
+    // A test store's Delete, a real one's Archive: the preview first, then the save.
     async function openDelete(slug) {
       K.delFor = K.delFor === slug ? null : slug; K.delPreview = null; K.delTyped = ''; K.msg.del = null; K.pinFor = null; K.mpOpen = false;
       renderStores();
@@ -551,7 +613,7 @@
       // A read, not a save: nothing waits for it, and what comes of it counts
       // only while its own panel waits for it (audit #136).
       let r;
-      try { r = await hq.rpc('mog_hq_stores', { p_token: hq.S.token, p_action: 'retirePreview', p_row: { slug } }); }
+      try { r = await hq.rpc('mog_hq_stores', { p_token: hq.S.token, p_action: hq.storeBy(slug).isTest ? 'retirePreview' : 'archivePreview', p_row: { slug } }); }
       catch (err) { r = { error: err.message }; }
       if (K.delFor !== slug || K.delPreview) return;
       if (r.error === 'SESSION_EXPIRED') { K.delFor = null; hq.signedOut('Your sign-in ran out. Sign in again.'); return; }
@@ -562,19 +624,38 @@
     }
     function delButton() {
       const btn = $('st-del-go');
-      if (btn) btn.disabled = K.busy || !confirmOk(K.delTyped, K.delFor);
+      if (btn) btn.disabled = K.busy || !confirmOk(K.delTyped, delWant());
     }
     async function saveDelete() {
       const slug = K.delFor;
-      if (!slug || K.busy || !K.delPreview || !confirmOk(K.delTyped, slug)) return;
+      if (!slug || K.busy || !K.delPreview || !confirmOk(K.delTyped, delWant())) return;
+      const test = hq.storeBy(slug).isTest;
       const btn = $('st-del-go'); if (btn) btn.disabled = true;
-      say('del', 'Deleting…', false);
-      const d = await send('retire', { slug, confirm: K.delTyped }, 'del');
+      say('del', test ? 'Deleting…' : 'Archiving…', false);
+      const d = await send(test ? 'retire' : 'archive', { slug, confirm: K.delTyped }, 'del');
       if (!d) { delButton(); return; }
-      K.deleted = d; K.created = null; K.delFor = null; K.delPreview = null; K.delTyped = ''; K.msg = {};
+      K.deleted = test ? d : null; K.created = null; K.edited = null; K.delFor = null; K.delPreview = null; K.delTyped = '';
+      K.msg = test ? {} : { list: { text: d.location + ' is archived. It\'s behind Show archived stores, with Bring it back.', bad: false } };
       await reloadAfterSave();
       if (hq.S.view === 'stores' && root.scrollTo) root.scrollTo(0, 0);
     }
+    async function bringBack(slug) {
+      const st = hq.storeBy(slug);
+      if (!st || K.busy) return;
+      say('list', 'Bringing ' + st.location + ' back…', false); renderStores();
+      const d = await send('unarchive', { slug }, 'list');
+      if (!d) { renderStores(); return; }
+      K.msg = { list: { text: d.location + ' is back: its PIN opens it again, and tonight\'s close and recap run.', bad: false } };
+      await reloadAfterSave();
+      if (hq.S.view === 'stores' && root.scrollTo) root.scrollTo(0, 0);
+    }
+    // Edit store's typing, while no save of it is out (what comes of one is told on the Stores page).
+    function unsaved() {
+      const f = K.edit;
+      return !f || K.busy || K.loading || !editChanges(f).length ? null : { what: 'What you changed at ' + f.was.location + ' isn\'t saved.',
+        save: async () => { await saveEdit(); return !K.edit; } };
+    }
+    function drop() { K.edit = null; }
 
     // ---- Events (index.html passes each one here first) ----
     function click(t) {
@@ -589,6 +670,9 @@
       if (t.hasAttribute('data-st-del')) { openDelete(t.getAttribute('data-st-del')); return true; }
       if (t.hasAttribute('data-st-del-cancel')) { K.delFor = null; K.delPreview = null; K.delTyped = ''; renderStores(); return true; }
       if (t.hasAttribute('data-st-del-go')) { saveDelete(); return true; }
+      if (t.hasAttribute('data-st-archived')) { K.archived = !K.archived; renderStores(); return true; }
+      if (t.hasAttribute('data-st-back')) { bringBack(t.getAttribute('data-st-back')); return true; }
+      if (t.hasAttribute('data-st-edit-cancel')) { if (!K.busy) K.edit = null; hq.go('stores'); return true; }
       if (t.hasAttribute('data-st-deleted-close')) { K.deleted = null; renderStores(); return true; }
       if (t.hasAttribute('data-st-pin-cancel')) { K.pinFor = null; renderStores(); return true; }
       if (t.hasAttribute('data-st-pin-save')) { savePin(); return true; }
@@ -618,6 +702,7 @@
     }
     function input(t) {
       if (t.hasAttribute && t.hasAttribute('data-st-del-typed')) { K.delTyped = t.value; delButton(); return true; }
+      if (t.id === 'st-q') { K.q = t.value; search(); return true; }
       const ek = t.getAttribute('data-es');
       if (ek) { if (K.edit) { K.edit[ek] = t.value; editDerived(); } return true; }
       const k = t.getAttribute('data-ns');
@@ -631,6 +716,7 @@
     function change(t) {
       if (t.id === 'ns-tz') { K.form.timeZone = t.value; return true; }
       if (t.id === 'ns-test') { K.form.isTest = !!t.checked; derived(); return true; }
+      if (t.id === 'es-tz') { if (K.edit) { K.edit.timeZone = t.value; editDerived(); } return true; }
       if (t.id === 'es-test') { if (K.edit) { K.edit.isTest = !!t.checked; editDerived(); } return true; }
       return false;
     }
@@ -639,7 +725,7 @@
       if (view === 'newstore') renderNew();
       if (view === 'editstore') renderEdit();
     }
-    return { views: ['stores', 'newstore', 'editstore'], render, click, input, change, clear, K };
+    return { views: ['stores', 'newstore', 'editstore'], render, click, input, change, clear, unsaved, drop, K };
   }
 
   root.HQStores = { create, locationOf, suggestSlug, suggestAbbr, createRow, missing, blank, rowsSummary, confirmOk, ROW_WORDS,

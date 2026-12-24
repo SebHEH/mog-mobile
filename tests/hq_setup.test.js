@@ -471,19 +471,19 @@ const SCENARIOS = {
     if (now.filter(i => i.active && /mint/i.test(i.name)).map(i => i.name).join() !== 'Mint') bad('the same product active twice', JSON.stringify(now.map(i => [i.name, i.active])));
     if (!now.find(i => i.name === 'Pho broth').active) bad('the tick makes nothing active');
     o.T.S.view = 'ltos'; o.T.renderAll(); await o.press('data-lto-filter', 'finished'); await o.press('data-lto-sel', 'lto_test0001chefspho');
-    if (!/Active again Made active again since the end: at the store, or by a setup in HQ\./.test(o.text('lt-cols'))) bad('the LTO page says the store undid the end', o.text('lt-cols'));
+    if (!/Active again Made active again since the end: at the store, or by a setup in HQ\./.test(o.text('lt-detail'))) bad('the LTO page says the store undid the end', o.text('lt-detail'));
   },
   async rollback(src, bad) {
     const sb = withLto(world()), o = await open(src, sb), has = () => sb.stores.get('rpr').tables.items.some(i => i.name === 'Pho broth');
     o.T.S.view = 'ltos'; o.T.renderAll();
     await o.press('data-lto-sel', 'lto_test0001chefspho');
-    let h = o.html('lt-cols');
+    let h = o.html('lt-detail');
     const end = h.indexOf('data-lto-act="end"'), zone = h.indexOf('class="danger-zone"'), back = h.indexOf('data-lto-act="rollback"');
     if (end < 0 || zone < end || back < zone || h.slice(end, zone).indexOf('</div>') < 0) bad('Roll back isn\'t in its own area, after the rest');
     await o.press('data-lto-act', 'end');
-    if (/data-lto-typed/.test(o.html('lt-cols'))) bad('End this LTO asks for the name too');
+    if (/data-lto-typed/.test(o.html('lt-detail'))) bad('End this LTO asks for the name too');
     await o.press('data-lto-act', 'rollback');
-    h = o.html('lt-cols');
+    h = o.html('lt-detail');
     if (!/Type <b>Chef’s Fall Pho<\/b> to confirm/.test(h) || !o.find('data-lto-go').disabled) bad('Roll back works before the name is typed');
     const type = v => { const t = o.find('data-lto-typed'); t.value = v; o.on.input({ target: t }); return o.asked; };
     if (!type('Chef').disabled) bad('half the name is enough');

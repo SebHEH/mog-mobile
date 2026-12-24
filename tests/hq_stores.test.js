@@ -13,7 +13,7 @@
 //     and for the two PINs to agree
 //   - Create: one save makes the store (phones, Manage, nightly close on;
 //     today's cycle; the GM recipient; test stores off the hub list), the
-//     page says what's next ("Publish <slug>"), its PIN signs in; a refusal
+//     page says what's next, its PIN signs in; a refusal
 //     is shown in plain words and saves nothing; a sign-in that ran out
 //     goes back to the sign-in screen
 //   - Change PIN: the two boxes must agree; the new PIN works, the old one
@@ -29,7 +29,7 @@
 //     it says so; a Happy Supply
 //     place held there is refused before anything is typed; the preview says
 //     what goes; the button waits for the web address; the store goes, the
-//     page says "Remove <slug>", and New store refuses the address after;
+//     page says what's left, and New store refuses the address after;
 //     the page's words and the fake's counts cover schema_v39.sql's
 //     mog.store_rows, and the fake's refusals are the SQL's, word for word
 //   - one save at a time (audit #136): until its answer is in and HQ has read
@@ -66,10 +66,11 @@ const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g,
 const flush = () => new Promise(r => setImmediate(r));
 
 function loadModule(src) {
-  const ctx = { console, Date, Intl };
+  const ctx = { console, Date, Intl, document: { querySelectorAll: () => [] } };
   ctx.globalThis = ctx;
   vm.createContext(ctx);
   vm.runInContext(src, ctx, { filename: 'stores.js' });
+  ctx.HQStores.testDoc = ctx.document;
   return ctx.HQStores;
 }
 
@@ -134,7 +135,7 @@ function page(HQS, sb, tok) {
   const hq = {
     S, $, esc, CHEV: '', plural: (n, w) => n + ' ' + w + (n === 1 ? '' : 's'),
     rpc: async (fn, params) => { P.calls.push(fn); const r = JSON.parse(JSON.stringify(sb.handle(fn, JSON.parse(JSON.stringify(params))))); await wait(); return r; },
-    storeBy: slug => S.data.stores.find(s => s.slug === slug),
+    SEARCH: '', storeBy: slug => S.data.stores.concat(S.data.archived).find(s => s.slug === slug),
     storeName: s => (s.location || s.slug) + (s.isTest && !/\(TEST\)\s*$/.test(s.location || '') ? ' (TEST)' : ''),
     shortName: s => { let n = String(s.location || s.slug); const cn = plain(conceptName(s.concept)); if (plain(n).toLowerCase().indexOf(cn.toLowerCase() + ' ') === 0) n = n.slice(cn.length + 1); return n; },
     conceptName, markHtml: () => '',
@@ -143,6 +144,8 @@ function page(HQS, sb, tok) {
       await wait();
       if (!r.ok) return false;
       S.data = JSON.parse(JSON.stringify(r.data));
+      if (P.v46) delete S.data.schema;
+      S.data.archived = S.data.stores.filter(s => s.archivedAt); S.data.stores = S.data.stores.filter(s => !s.archivedAt);   // as index.html's load
       P.ST.render(S.view);
       return true;
     },
@@ -150,6 +153,7 @@ function page(HQS, sb, tok) {
     signedOut: msg => { P.signedOut = msg; S.data = null; }
   };
   P.ST = HQS.create(hq);
+  P.HQDOC = HQS.testDoc;
   P.load = hq.load;
   P.go = hq.go;
   P.btn = attrs => ({ hasAttribute: a => Object.prototype.hasOwnProperty.call(attrs, a), getAttribute: a => (a in attrs ? attrs[a] : null) });
@@ -239,8 +243,7 @@ async function checks(HQS, label) {
         || s.state.cycleDate !== '2026-11-16' || !s.catalog || (s.recipients || []).length !== 1 || s.createdBy !== 'Sebastian') {
       fail('create', 'the store: ' + JSON.stringify(s && { loc: s.profile.location, close: s.closeDirect, by: s.createdBy, r: s.recipients }));
     }
-    if (P.S.view !== 'stores' || !/Publish tnyballf/.test(P.els['v-stores'].innerHTML) || !/is created/.test(P.els['v-stores'].innerHTML)
-        || !/shows on the hub/.test(P.els['v-stores'].innerHTML)) fail('create', 'the page after: ' + P.S.view);
+    if (P.S.view !== 'stores' || !/Its own page, \/tnyballf\/, works and the hub shows it after the next app update: ask whoever maintains the app/.test(P.els['v-stores'].innerHTML) || !/is created/.test(P.els['v-stores'].innerHTML)) fail('create', 'the page after: ' + P.S.view);
     if (P.ST.K.form.pin || P.ST.K.form.site) fail('create', 'the form kept the PIN');
     const login = sb.handle('mog_login', { p_slug: 'tnyballf', p_pin: '48151' });
     if (!login.ok || login.data.authType !== 'store') fail('create', 'its PIN: ' + JSON.stringify(login).slice(0, 120));
@@ -294,7 +297,7 @@ async function checks(HQS, label) {
 
     // ---- Delete a test store ----
     const del = () => P.els['v-stores'].innerHTML;
-    if (!/data-st-del="rphqtest"/.test(del()) || /data-st-del="tnyballf"/.test(del()) || /data-st-del="rpr"/.test(del())) fail('delete', 'Delete on the wrong rows');
+    if (!/data-st-del="rphqtest"/.test(del()) || />Delete</.test(del().replace(/<button[^>]*data-st-del="rphqtest"[^>]*>Delete</, ''))) fail('delete', 'Delete on the wrong rows');
     const ht = sb.stores.get('rphqtest');
     ht.tables.items.push({ id: 'i1', name: 'Rice' }); ht.tables.vendors.push({ name: 'Sysco' });
     ht.counts.set('2026-11-16', new Map([['Sysco|i1', 3]]));
@@ -316,7 +319,7 @@ async function checks(HQS, label) {
     if (P.els['st-del-go'].disabled !== false) fail('delete', 'the button stays closed with the address typed');
     await P.click({ 'data-st-del-go': '1' });
     const ret = sb.hq.retired && sb.hq.retired.get('rphqtest');
-    if (sb.stores.has('rphqtest') || !ret || ret.retiredBy !== 'Sebastian' || !/is deleted/.test(del()) || !/Remove rphqtest/.test(del())
+    if (sb.stores.has('rphqtest') || !ret || ret.retiredBy !== 'Sebastian' || !/is deleted/.test(del()) || !/Its page at \/rphqtest\/ goes with the next app update: ask whoever maintains the app/.test(del())
         || /Test stores/.test(del())) fail('delete', 'after: ' + JSON.stringify(ret) + ' ' + del().slice(0, 160));
     const real = sb.handle('mog_hq_stores', { p_token: tok, p_action: 'retire', p_row: { slug: 'tnyballf', confirm: 'tnyballf' } });
     if (real.ok || !/is a real store/.test(real.error) || !sb.stores.has('tnyballf')) fail('delete', 'a real store: ' + JSON.stringify(real));
@@ -439,6 +442,69 @@ async function checks(HQS, label) {
     await P.click({ 'data-st-del': 'tnyt' }); await P.answer();
     if (P.signedOut == null || K.delFor) fail('busy', 'the sign-in ran out as Delete read: ' + P.signedOut + ' ' + at());
   } catch (e) { fail('busy', String(e && e.stack || e).split('\n').slice(0, 2).join(' ')); }
+  // ---- Archive a real store, and bring it back (HQ audit 17, schema v47) ----
+  try {
+    const { sb, tok } = world(), rpr = sb.stores.get('rpr'), W = sb.whState();
+    sb.handle('mog_hq_stores', { p_token: tok, p_action: 'managerPin', p_row: { pin: '864209' } });
+    const phone = pin => sb.handle('mog_login', { p_slug: 'rpr', p_pin: pin }), kept = phone('1111').data.token;
+    const manage = () => sb.handle('mog_editor_login', { p_slug: 'rpr', p_pin: '1111' });
+    if (!manage().ok) fail('archive', 'the setup: Manage');
+    const P = page(HQS, sb, tok), K = P.ST.K, html = () => P.els['v-stores'].innerHTML;
+    P.v46 = true; await P.load();
+    if (/>Archive</.test(html())) fail('archive', 'offered before schema v47');
+    P.v46 = false; await P.load();
+    if (!/data-st-del="rpr"[^>]*>Archive</.test(html()) || /Show archived/.test(html())) fail('archive', 'the button, and nothing archived yet');
+    // Something open there: refused, naming it, with nothing to type.
+    W.orders.push({ id: 901, number: 'HS-0901', slug: 'rpr', status: 'shipped', heldAt: null, lines: [] });
+    await P.click({ 'data-st-del': 'rpr' });
+    if (!/>Roll Play Rosslyn BOH has a Happy Supply order that isn&#39;t finished \(HS-0901\): receive or cancel it first\.</.test(html()) || /st-del-confirm/.test(html())) fail('archive', 'an open order: ' + (K.msg.del || {}).text);
+    Object.assign(W.orders.find(o => o.id === 901), { heldAt: 1, status: 'ordered' });
+    await P.click({ 'data-st-del': 'rpr' }); await P.click({ 'data-st-del': 'rpr' });
+    if (!/has a delivery that isn't checked in \(HS-0901\): check it in first\./.test((K.msg.del || {}).text)) fail('archive', 'a delivery: ' + (K.msg.del || {}).text);
+    W.orders.splice(W.orders.findIndex(o => o.id === 901), 1);
+    await P.click({ 'data-st-del': 'rpr' }); await P.click({ 'data-st-del': 'rpr' });
+    const step = html();
+    for (const say of [/no PIN opens it/, /what was counted there today isn't ordered/, /Nothing is deleted\. Bring it back makes it as it was/, /The hub shows its tile until the next app update/, /Type <b>Roll Play Rosslyn BOH<\/b> to confirm/])
+      if (!say.test(step)) fail('archive', 'the step doesn\'t say ' + say);
+    const box = P.$('st-del-confirm'), type = v => { box.value = v; box.hasAttribute = a => a === 'data-st-del-typed'; box.getAttribute = () => null; P.ST.input(box); };
+    type('rpr'); await P.click({ 'data-st-del-go': '1' });
+    if (rpr.archivedAt || P.els['st-del-go'].disabled !== true) fail('archive', 'archived with its web address typed');
+    type(' roll play  rosslyn BOH'); await P.click({ 'data-st-del-go': '1' });
+    if (!rpr.archivedAt || rpr.archivedBy !== 'Sebastian' || !/Roll Play Rosslyn BOH is archived\. It's behind Show archived stores/.test((K.msg.list || {}).text)) fail('archive', 'saved: ' + rpr.archivedAt + ' ' + JSON.stringify(K.msg));
+    if (/data-st-edit="rpr"/.test(html()) || !/Show archived stores \(1\)/.test(html()) || /data-st-back/.test(html())) fail('archive', 'behind its button');
+    if (!/One PIN for all 2 stores/.test(html())) fail('archive', 'the manager PIN still covers it');
+    if (phone('1111').error !== 'Unknown store' || phone('864209').error !== 'Unknown store' || manage().error !== 'Unknown store') fail('archive', 'a PIN opens it: ' + phone('1111').error);
+    if (sb.handle('mog_today', { p_token: kept }).ok) fail('archive', 'a kept session still works');
+    if (sb.nightDue(NOW + 3 * 86400000).some(x => (x.slug || x) === 'rpr')) fail('archive', 'the night still closes it');
+    await P.click({ 'data-st-archived': '1' });
+    if (!/data-st-back="rpr">Bring it back</.test(html()) || !/by Sebastian</.test(html())) fail('archive', 'the list: ' + html().slice(-600));
+    sb.nowMs = NOW + 5 * 3600000;
+    P.lose = true; await P.click({ 'data-st-back': 'rpr' });
+    if (!/may be back: reload the page to check/.test((K.msg.list || {}).text)) fail('archive', 'a lost answer: ' + (K.msg.list || {}).text);
+    await P.click({ 'data-st-back': 'rpr' });
+    if (rpr.archivedAt || !/data-st-edit="rpr"/.test(html()) || /archived stores/.test(html()) || !phone('1111').ok || !manage().ok) fail('archive', 'back: ' + (K.msg.list || {}).text);
+
+    // ---- The search: rows hidden, an open panel kept ----
+    const row = st => ({ hidden: false, classList: { contains: c => c === 'sel' && K.pinFor === st }, getAttribute: () => (html().match(new RegExp('<tr data-st-find="([^"]*/?' + st + ')"')) || [])[1] || '' });
+    const rows = [row('rpr'), row('tnyt')], q = v => P.ST.input({ id: 'st-q', value: v });
+    P.HQDOC.querySelectorAll = s => (/find/.test(s) ? rows : []);
+    const shown = () => rows.map(r => (r.hidden ? '-' : '+')).join('');
+    q('roll'); if (shown() !== '+-') fail('search', 'by concept: ' + shown());
+    q('TNYT'); if (shown() !== '-+') fail('search', 'by code: ' + shown());
+    await P.click({ 'data-st-pin': 'rpr' });
+    if (shown() !== '++') fail('search', 'an open panel\'s row stays: ' + shown());
+    q('nowhere'); if (P.els['st-none'].hidden !== false || P.els['st-none'].textContent !== 'No store matches.') fail('search', 'nothing matches: ' + P.els['st-none'].textContent);
+    q(''); if (shown() !== '++' || P.els['st-none'].hidden !== true) fail('search', 'emptied: ' + shown());
+    P.HQDOC.querySelectorAll = () => [];
+
+    // ---- Plain words: nobody at a store knows Claude ----
+    const said = [];
+    for (const v of ['newstore', 'stores']) { P.go(v); said.push(P.els['v-' + v].innerHTML); }
+    await P.click({ 'data-st-edit': 'rpr' }); said.push(P.els['v-editstore'].innerHTML);
+    K.created = { location: 'X', slug: 'x', dayOfWeek: 'Mon', cycleDate: '2026-11-16' }; K.edited = { location: 'X', slug: 'x', changed: ['name'], web: true }; K.deleted = { location: 'X', slug: 'x', rows: {} };
+    P.go('stores'); said.push(html());
+    if (/Claude/.test(said.join(' ')) || (said[3].match(/next app update/g) || []).length < 3) fail('words', 'Claude, or no word on the web page');
+  } catch (e) { fail('archive', String(e && e.stack || e).split('\n').slice(0, 3).join(' ')); }
   // A warehouse-only person (the fake as the SQL).
   {
     const { sb, wtok } = world();
@@ -512,12 +578,20 @@ const PLANTS = [
   { name: 'a sign-in that ran out stays on the page', where: 'page', bites: 'create',
     old: "if (!r.ok && r.error === 'SESSION_EXPIRED') { K.msg[key] = null; hq.signedOut('Your sign-in ran out. Sign in again.'); return null; }", neu: '' },
   { name: 'a real store gets a Delete button', where: 'page', bites: 'delete',
-    old: "const del = !st.isTest ? '' :", neu: "const del = false ? '' :" },
+    old: "(st.isTest ? 'Delete' : 'Archive') + '</button>'", neu: "'Delete</button>'" },
   { name: 'Delete opens before the web address is typed', where: 'page', bites: 'delete',
-    old: "const confirmOk = (typed, slug) => !!slug && String(typed == null ? '' : typed).trim().toLowerCase() === slug;",
-    neu: 'const confirmOk = (typed, slug) => !!slug;' },
-  { name: 'the deleted card leaves out "Remove <slug>"', where: 'page', bites: 'delete',
-    old: '<b>"Remove \' + esc(d.slug)', neu: '<b>"Take \' + esc(d.slug)' },
+    old: "const confirmOk = (typed, want) => !!want && same(typed) === same(want);",
+    neu: 'const confirmOk = (typed, want) => !!want;' },
+  { name: 'Archive is offered before schema v47', where: 'page', bites: 'archive', old: "!st.isTest && !v47() ? ''", neu: "false ? ''" },
+  { name: 'Archive opens without what stops', where: 'page', bites: 'archive', old: "so <b>what was counted there today isn\\'t ordered</b>", neu: 'so nothing happens' },
+  { name: 'Archive asks a test store\'s question', where: 'page', bites: 'archive', old: "return !st ? '' : st.isTest ? st.slug : st.location || st.slug;", neu: "return st ? st.slug : '';" },
+  { name: 'archived stores are nowhere on the page', where: 'page', bites: 'archive', old: " + archivedCard();\n", neu: ';\n' },
+  { name: 'the manager PIN card leaves the archived out', where: 'page', bites: 'archive', old: 'every = data().stores.concat(data().archived)', neu: 'every = data().stores' },
+  { name: 'the search looks at names only', where: 'page', bites: 'search', old: "same([hq.storeName(st), hq.conceptName(st.concept), st.abbr, st.slug].join(' '))", neu: 'same(hq.storeName(st))' },
+  { name: 'the search closes an open panel', where: 'page', bites: 'search', old: "r.hidden = !hit(r) && !r.classList.contains('sel');", neu: 'r.hidden = !hit(r);' },
+  { name: 'the page tells the reader to tell Claude', where: 'page', bites: 'words', old: "const LATER = 'after the next app update: ask whoever maintains the app';", neu: "const LATER = 'when you tell Claude';" },
+  { name: 'the deleted card leaves out what is left', where: 'page', bites: 'delete',
+    old: "/ goes with the next app update: ask whoever maintains the app.</span>", neu: "/ is there.</span>" },
   { name: 'the preview leaves out the counts', where: 'page', bites: 'parity',
     old: "['counts', 'count'],", neu: '' },
   { name: 'a panel opens while a save is out (#136)', where: 'page', bites: 'busy',
@@ -533,8 +607,8 @@ const PLANTS = [
   { name: 'the manager PIN opens over an open Delete', where: 'page', bites: 'busy',
     old: 'K.mpOpen = true; K.pinFor = null; K.delFor = null;', neu: 'K.mpOpen = true; K.pinFor = null;' },
   { name: 'Delete\'s reading shuts the page like a save', where: 'page', bites: 'busy',
-    old: "try { r = await hq.rpc('mog_hq_stores', { p_token: hq.S.token, p_action: 'retirePreview', p_row: { slug } }); }",
-    neu: "try { K.busy = true; r = await hq.rpc('mog_hq_stores', { p_token: hq.S.token, p_action: 'retirePreview', p_row: { slug } }).finally(() => { K.busy = false; }); }" },
+    old: "'retirePreview' : 'archivePreview', p_row: { slug } }); }",
+    neu: "'retirePreview' : 'archivePreview', p_row: { slug } }, K.busy = true).finally(() => { K.busy = false; }); }" },
   { name: 'Delete\'s reading, once in, opens the page during a save', where: 'page', bites: 'busy',
     old: 'if (K.delFor !== slug || K.delPreview) return;', neu: 'K.busy = false; if (K.delFor !== slug || K.delPreview) return;' },
   { name: 'a lost reading is said under another store', where: 'page', bites: 'busy',

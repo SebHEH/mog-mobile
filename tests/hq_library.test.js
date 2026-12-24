@@ -421,7 +421,7 @@ const CONTROLS = [
   { name: 'a saved rename reads as typed', on: 'two', find: "p.id = now.id; p.was = now.was;", replace: "" },
   { name: 'the press is lost while a save is out', on: 'out', find: "if (libOut) return libOut;", replace: "if (libOut) return false;" },
   { name: 'it goes on when that save is refused', on: 'out', find: "if (libOut) return libOut;", replace: "if (libOut) return libOut.then(() => true);" },
-  { name: 'another save is out, and nothing said', on: 'out', find: "if (S.busy) (S.view === 'vendors' ? VN.status : libStatus)('bad', 'HQ is still", replace: "if (false) libStatus('bad', 'HQ is still" },
+  { name: 'another save is out, and nothing said', on: 'out', find: "if (S.busy) ({ vendors: VN, ltos: LT }[S.view] || { status: libStatus }).status('bad', 'HQ is still", replace: "if (false) libStatus('bad', 'HQ is still" },
   { name: 'Next worked out after the save', on: 'next', find: "        if (to) { openItem(keyOf(to));", replace: "        const to = beside(libItems(S.lib))[t.id.slice(3)];\n        if (to) { openItem(keyOf(to));" },
   { name: 'the place of an item saved out of the list', on: 'next', find: "const at = S.libAt.view === view ? S.libAt.i : 0;", replace: "const at = i < 0 ? 0 : i;" },
   { name: 'that place in another filter', on: 'next', find: "const at = S.libAt.view === view ? S.libAt.i : 0;", replace: "const at = S.libAt.i || 0;" },
