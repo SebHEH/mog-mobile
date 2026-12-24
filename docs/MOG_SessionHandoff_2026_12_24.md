@@ -225,7 +225,7 @@ Still waiting on me: the TnY Rockville pick sheet (https://claude.ai/artifact/Te
 
 ---
 
-## Later session: the HQ audit, P0 and P1 (12-24, 11:38 AM to 6:45 PM ET)
+## Later session: the HQ audit, P0 and P1 (12-24, 11:38 AM to 7:00 PM ET)
 
 **Asked for:** Sebastian's message with the "MOG HQ Logic & UI/UX Audit": P0 first, before Roll Play Fairfax is set up, then P1; P2 waits, to save usage. Never run "Set up stores from it" against a live store, never make up a par or a delivery day.
 **Outcome:** all 18 points are live at HQ, and every store has the shared code: P0 (1 to 5) and P1's 8 to 16 by 2:11 PM, then 6, 7, 17 and 18 by 4:49 PM. P2 waits for his go. At 5:38 PM Sebastian set up Roll Play Fairfax, BOH and FOH, from the two libraries: the first real use, and it came out right (read back row by row).
@@ -262,6 +262,7 @@ What was decided per point, and the facts for Fairfax (which store to copy from,
 8. **The browser checks of the three releases** are on the branch `drafts/hq-audit-checks` (`live_p0.js` 32 checks, `live_lib.js` 43, `live_vendors.js` 53, `live_sl.js` 85): run them again with P2, then delete the branch.
 9. **P2,** the small ones at the end of the audit file (10 and 11 are new, from the cold read), waits for his go.
 10. **These docs were read cold** by four helpers who hadn't written them: one against the helpers' reports, one against code and live data, one as the next session, one to refute the rest. 26 findings, 20 stood, all in.
+11. **One kind of line ending in every copy: yes, next session** (Sebastian, on a card): `* text=auto eol=lf` in `.gitattributes`, tried first in a fresh copy with all 67 gates. No file is stored with Windows endings, so nothing published changes.
 
 ### Rollback (newest first; commit each step before the next)
 
@@ -278,7 +279,7 @@ sed -i "s/if (changed.indexOf('name') >= 0 || changed.indexOf('code') >= 0) this
 
 Step 1 also needs the older live check, or `live_hq.js` says FAILED on pages that are right: `git checkout 39b07ba~1 -- .claude/skills/mog-deploy-workflow/scripts/live_hq.js`.
 
-Tried in a clone on top of `8b19377`'s tree, all three steps: after each one HQ, every store's pages, the hub and the close function's files equal those of the release before it (`91fd697`, `e056a43`, `669a777`), and every gate passes. Schemas v45 to v47 can stay: the older pages work on them. Bring back an archived store first (`select slug from mog.stores where archived_at is not null;`): the older page has no button for it.
+Tried in a clone on top of `18194b7`, all three steps: after each one HQ, every store's pages, the hub and the close function's files equal those of the release before it (`91fd697`, `e056a43`, `669a777`), and every gate passes (65, 64, 63). Schemas v45 to v47 can stay: the older pages work on them. Bring back an archived store first (`select slug from mog.stores where archived_at is not null;`): the older page has no button for it.
 
 ### Validation
 
@@ -292,7 +293,7 @@ planted defects: all 76 caught
 the live database, after v47: 26 of 26 functions as in the repo, smoke_v47 66/66, check_api.sh 225 passed, 0 failed
 live_vendors: 53 of 53, live_sl: 85 of 85, live_lib: 43 of 43, live_p0: 32 of 32   (the live HQ page; each failed on the page before its release)
 live_hq, live_boot: OK; live_manage: OK (59 checks, rprfo, rpr, tnyr)
-CI gates: success                       (14d5736, e056a43, a21863f, 91fd697, b682efc, 8b19377)
+CI gates: success                       (14d5736, e056a43, a21863f, 91fd697, b682efc, 8b19377, e2c9bdc, 18194b7)
 ```
 
 ### Files touched (this block)
@@ -312,16 +313,18 @@ CI gates: success                       (14d5736, e056a43, a21863f, 91fd697, b68
 - **Auto mode stops a helper that sends a schema file to the live database.** The maintainer's yes comes on a card that names the file, what it replaces and the way back; then the main session sends it. [→ mog-supabase-schema]
 - **New words on a page break the live check that looks for the old ones:** `live_hq.js` still wanted "tell Claude". Look through the live checks for the words a release changes. [→ .claude/skills/mog-deploy-workflow/scripts/live_hq.js]
 - **A sentence that promises something is checked against the code when a new feature reuses it:** "End this LTO" promised a storage area that goes. [→ one-off]
-- **A rollback recipe needs the gates after each step as well as the pages, and a release on top makes the older recipes stale.** Step 1 left a gate red until a line was added; v0.48.2's recipe, right that morning, broke HQ's Libraries page by the evening. [→ docs/MOG_CurrentState.md]
-- **A page that changes makes the runbook that describes it stale:** step 3 of the new-store skill still had the setup from before P0, on the day Fairfax was made. [→ mog-add-store]
+- **A rollback recipe needs the gates after each step as well as the pages, and a release on top makes the older recipes stale.** Step 1 left a gate red until a line was added; v0.48.2's recipe, right that morning, broke HQ's Libraries page by the evening. [→ mog-deploy-workflow]
+- **A page that changes makes the runbook that describes it stale:** step 3 of the new-store skill still had the setup from before P0, on the day Fairfax was made. [→ mog-deploy-workflow, mog-add-store]
 - **Two gates failed in every new worktree on this computer:** a planted fault over two lines, looked for in a file with Windows line endings. The rule had been in the notes since 11-02. [→ tests/hq_stores.test.js]
-- **The owner uses a release while its handoff is being written:** Fairfax was made between the docs and the cold read, and a session card from the morning had gone stale too. [→ one-off]
+- **The owner uses a release while its handoff is being written:** Fairfax was made between the docs and the cold read, and a session card from the morning had gone stale too. [→ mog-session-handoff]
 
-**Skill gate:** two rules went in during the day under his standing rule (fold a lesson in straight away and show him). Four proposals from the close are on a card; his picks go here. Checked: this session's errors, the four rounds' reports, the one refused tool call (v47's file); no correction from him.
+**Skill gate:** two rules went in during the day under his standing rule (fold a lesson in straight away and show him). Four cards at the close: the gates after each rollback step, and a newer release's steps in front of the older recipe → add it; old wording looked up in the same release → add it; a last look at the live data before the final commit → add it (all three `3386d1b`); one kind of line ending in every copy → next session (Outstanding 11). Checked: this session's errors, the four rounds' reports, the one refused tool call (v47's file); no correction from him.
 
 ### Commits (this block; the last one, with these docs, isn't listed)
 
 ```
+3386d1b Skills: a rollback recipe runs every gate after each step and gets a newer release's steps in front of it...
+18194b7 docs: session handoff 2026-12-24, closed: Roll Play Fairfax is set up in HQ and waits to be published; read...
 968ea53 Skills: mog-add-store has "Set up stores from it" as it is since the HQ audit, two sides as two stores, fol...
 6c3ae66 Gates: two HQ gates read stores.js with one kind of line ending, so they pass in a new worktree on Windows...
 e2c9bdc docs: the HQ audit's P0 and P1 are live, all 18 points: schema v47 has run, the blueprint (R15e new, R15c...
@@ -360,6 +363,7 @@ a859ebe HQ, LTOs: Roll back stands in its own area under the stores, away from E
 First run git pull origin main, then read docs/MOG_CurrentState.md and "Where to start" in docs/MOG_SessionHandoff_2026_12_24.md.
 Done 12-24: the HQ audit's P0 and P1, all 18 points, are live at HQ and the 11 stores: schema v47, 67 gates, CI green. P2 waits for my go.
 First, publish Roll Play Fairfax: rpfairfax (BOH) and rpfairfaxf (FOH), both in one push. I made them in HQ and set them up from the libraries on 12-24; they aren't on the web yet. Open .claude/skills/mog-add-store/SKILL.md, step 2. What is mine to fill in there is in CurrentState, In flight: remind me of it. Never run a setup yourself, and never make up a par or a delivery day.
+Then one small thing I said yes to: one kind of line ending in every copy (.gitattributes: * text=auto eol=lf), tried first in a fresh copy with all 67 gates.
 After midnight ET: read how the first night on v47 went (mog.night_log, the 2026-12-24 cycle: 13 closes ok, the two Fairfax stores among them, and a recap sent wherever a close's detail says recap due). From about 3 PM ET on 12-25: did the backup run by itself (gh run list -R SebHEH/mog-backup -L 3: a schedule run with success)?
 Then #158, #159 and #163, an older value saved over a newer one, with Teas'n You's gold (#153). The places, the traps and the cards to ask me first are in the handoff. The cases that fail today are on drafts/pars-158-159, with a fix for #158, #159 and #165; #163 and #164 still need theirs. rprfo and tnytf are the canary, built together, and I open tnytf before the other stores get it.
 If Sunday 12-27, 8 AM ET has passed: read how Rosslyn FOH's email went (mog.unscanned_runs, and mog.night_log step unscanned), then ask me about the other nine linked stores and about #115; never turn a store on without my yes.

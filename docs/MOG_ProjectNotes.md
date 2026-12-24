@@ -300,7 +300,7 @@ Facts and gotchas every Claude session in this repo needs, whoever is running it
 
 ## Worktree sessions and pull requests
 
-- **A new desktop-app worktree checks files out with CRLF** (`core.autocrlf` is on), unlike the main checkout, whose older files are LF. A gate that compares anchor text must take the file's own line ending: `plant()` does, and since 2026-11-02 so does `slice_js_selftest.js`, which had failed in every new worktree.
+- **A new desktop-app worktree checks files out with CRLF** (`core.autocrlf` is on), unlike the main checkout, whose older files are LF. A gate that compares anchor text must take the file's own line ending: `plant()` does, and since 2026-11-02 so does `slice_js_selftest.js`, which had failed in every new worktree (as two HQ gates did until 2026-12-24).
 - **The app won't merge `main` into a worktree when `main` changed a file under `.claude/skills/` or `.claude/hooks/`** until the repo's origin is confirmed (Help → Troubleshooting → Review Pinned Git Origins; not done as of 2026-11-02). A docs-only change can still go on top of `main` from a sparse worktree that never writes `.claude/`:
   1. `git worktree add --no-checkout --detach <scratch dir> origin/main`, then `git -C <scratch dir> reset -q`.
   2. `MSYS_NO_PATHCONV=1 git -C <scratch dir> sparse-checkout set --no-cone '/docs/' '/CLAUDE.md'`. Without the variable, Git Bash turns `/docs/` into `C:/Program Files/Git/docs/` and nothing is checked out.
