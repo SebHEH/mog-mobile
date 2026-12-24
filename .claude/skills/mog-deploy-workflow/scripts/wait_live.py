@@ -107,7 +107,7 @@ def main():
     if waiting:
         print('TIMED OUT: still old: ' + ', '.join(p for p, _ in waiting))
         sys.exit(2)
-    print('PAGES LIVE: %d files serve the new build (try %d)' % (len(checks), tries))
+    print('PAGES LIVE: %d files serve the new build (try %d)' % (len(checks), tries), flush=True)
 
     ci_deadline = time.time() + a.ci_timeout * 60
     last, why = None, ''   # the run's status at the last look (None = no run yet); why GitHub didn't answer it
