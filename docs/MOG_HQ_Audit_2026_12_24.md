@@ -24,7 +24,7 @@ Status: `open`, `built` (in the repo, gated), `live`.
    - *Pars*: never ticked by itself, and says whose numbers they are.
    - It's part of the same save, so one Undo at the store takes all of it back.
 3. **Delivery days at a new store** (`built`). First the days the same place's other side has (as before), else the chosen store's, else none. Days are per store and per vendor, shown before the save, and can be changed there. A new vendor with no day is listed by name in the last step: "stays off Today until someone sets its days".
-4. **LTO "Roll back"** (`open`). Away from "End this LTO", in its own danger area; the LTO's name has to be typed before the button works.
+4. **LTO "Roll back"** (`built`). Away from "End this LTO", in its own danger area; the LTO's name has to be typed before the button works.
 5. **Libraries, the bar with ticked items** (`built`). "Set up stores from these N items" on one end, "Remove N from the library" on the other, as a danger action. The same words as "Set up stores from it" everywhere.
 
 ## P1

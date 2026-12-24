@@ -2,7 +2,8 @@
 // concept's stores, where it stands at each one, and what HQ can do with it
 // while it runs: send it to more stores, make it standard (its items go into
 // the concept library), end it (its items made inactive) or roll it back
-// (its items deleted, as if never sent). Approved mockup: the "MOG HQ
+// (its items deleted, as if never sent: apart from the rest, the LTO's name
+// typed first). Approved mockup: the "MOG HQ
 // redesign" canvas, board "HQ · LTOs".
 //
 // Each store's change is worked out by catalogEdit.js (commitHqLto,
@@ -24,7 +25,7 @@
     // A list in a sentence: "A, B and C" (six names at most, then "and N more").
     const few = names => (names.length > 6 ? names.slice(0, 5).join(', ') + ' and ' + (names.length - 5) + ' more'
       : names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names.join(''));
-    const L = { sel: null, filter: 'running', confirm: null, more: {}, concept: null };
+    const L = { sel: null, filter: 'running', confirm: null, typed: '', more: {}, concept: null };
 
     const all = () => hq.S.data.ltos;
     const ofConcept = () => all().filter(l => l.concept === L.concept);
@@ -122,8 +123,10 @@
                  vendors.length ? 'Vendors it added (' + few(vendors) + ') go too, where no other item uses them.' : 'This LTO added no vendors.'];
         if (rec.stores.some(x => (x.backupsAdded || []).length)) lines.push('Backup vendors it gave items a store already had come off again.');
         if (setUp.length) warn = few(setUp) + (setUp.length === 1 ? ' already set it up' : ' already set them up') + ' (a par or a storage area). Rolling back deletes that too; the store gets it back with Undo in its own Changes.';
+        extra = '<label class="field"><span>Type <b>' + esc(rec.name) + '</b> to confirm</span><input id="lt-rb-confirm" data-lto-typed autocomplete="off" spellcheck="false" value="' + esc(L.typed) + '"></label>';
         foot = everyOrNone; cta = 'Roll back at ' + plural(stores.length, 'store'); danger = true;
-        ok = !plan.some(p => p.error);
+        ok = !plan.some(p => p.error) && typedOk(rec);
+        L.canRollBack = !plan.some(p => p.error);
       } else if (L.confirm === 'standard') {
         const plan = planFor(rec, 'standard'), libs = standardLibraries(rec);
         L.plan = plan; L.libs = libs.filter(x => x.payload).map(x => x.payload);
@@ -195,23 +198,27 @@
         : '<div class="actions" role="group" aria-label="What to do with this LTO">' +
           '<button type="button" class="btn" data-lto-act="more">Send to more stores</button>' +
           '<button type="button" class="btn" data-lto-act="standard">Make it standard</button>' +
-          '<button type="button" class="btn" data-lto-act="end">End this LTO</button>' +
-          '<button type="button" class="btn danger-line" data-lto-act="rollback">Roll back</button></div>';
+          '<button type="button" class="btn" data-lto-act="end">End this LTO</button></div>';
+      // Away from the others: it deletes, and asks for the LTO's name.
+      const danger = rec.status !== 'running' ? '' : '<div class="danger-zone"><h3 class="lt-h3">Roll back</h3>' +
+        '<p class="help" style="margin:0">Deletes this LTO\'s items at its stores, with the pars and storage areas set up there. To stop it and keep those, use End this LTO.</p>' +
+        (L.confirm === 'rollback' ? confirmHtml(rec) : '<button type="button" class="btn danger-line" data-lto-act="rollback">Roll back this LTO</button>') + '</div>';
       return '<div><div class="actions" style="align-items:center"><h2 id="lt-name">' + esc(rec.name) + '</h2><span class="tag ' + st[1] + '">' + esc(st[0]) + '</span>' +
           (isTest(rec) ? '<span class="tag">TEST store only</span>' : '') + '</div>' +
         '<p class="help">Sent ' + esc(whenLong(rec.createdAt)) + ' by ' + esc(who(rec.createdBy)) + '.</p></div>' +
-        status + (L.confirm && rec.status === 'running' ? confirmHtml(rec) : '') +
+        status + (L.confirm && L.confirm !== 'rollback' && rec.status === 'running' ? confirmHtml(rec) : '') +
         '<div><h3 class="lt-h3">Items</h3><div class="scroll"><table><thead><tr><th>Item</th><th>Pack</th><th>Main vendor</th><th>Backups</th></tr></thead><tbody>' +
         rec.items.map(it => '<tr><td><b>' + esc(it.name) + '</b></td><td>' + esc(it.pack) + '</td><td>' + esc(it.vendor) + '</td><td class="muted">' + esc((it.backups || []).join(', ') || 'None') + '</td></tr>').join('') +
         '</tbody></table></div>' + (vendors.length ? '<p class="help">Vendors this LTO added: ' + esc(few(vendors)) + '. A roll back takes each one off again where no other item uses it.</p>' : '') + '</div>' +
         '<div><h3 class="lt-h3">At each store</h3><div class="lt-stores">' + rows.map(r => '<div class="prow"><b>' + esc(r.name) +
-          (r.st && r.st.isTest ? ' <span class="tag">TEST</span>' : '') + '</b><span><span class="tag ' + r.cls + '">' + esc(r.tag) + '</span> ' + esc(r.detail) + '</span></div>').join('') + '</div></div>';
+          (r.st && r.st.isTest ? ' <span class="tag">TEST</span>' : '') + '</b><span><span class="tag ' + r.cls + '">' + esc(r.tag) + '</span> ' + esc(r.detail) + '</span></div>').join('') + '</div></div>' + danger;
     }
 
     // ---- Saving an action ----
     async function go() {
       const rec = byId(L.sel);
       if (!rec || !L.confirm || hq.S.busy) return;
+      if (L.confirm === 'rollback' && !typedOk(rec)) return;
       const action = L.confirm, lto = { action, id: rec.id, version: rec.version };
       if (action === 'more') {
         if (!L.plan) return;
@@ -224,20 +231,33 @@
 
     function click(t) {
       const sel = t.getAttribute('data-lto-sel');
-      if (sel) { L.sel = sel; L.confirm = null; L.more = {}; status(''); render(); return true; }
+      if (sel) { L.sel = sel; L.confirm = null; L.typed = ''; L.more = {}; status(''); render(); return true; }
       const f = t.getAttribute('data-lto-filter');
       if (f) { L.filter = f; render(); return true; }
       const act = t.getAttribute('data-lto-act');
-      if (act) { L.confirm = act; L.more = {}; status(''); render(); return true; }
+      if (act) { L.confirm = act; L.typed = ''; L.more = {}; status(''); render(); const el = act === 'rollback' && $('lt-rb-confirm'); if (el && el.focus) el.focus(); return true; }
       const more = t.getAttribute('data-lto-more');
       if (more) { L.more[more] = !L.more[more]; render(); return true; }
-      if (t.hasAttribute('data-lto-cancel')) { L.confirm = null; L.more = {}; render(); return true; }
+      if (t.hasAttribute('data-lto-cancel')) { L.confirm = null; L.typed = ''; L.more = {}; render(); return true; }
       if (t.hasAttribute('data-lto-go')) { go(); return true; }
       return false;
     }
     function change(t) {
       if (!t.hasAttribute('data-lto-concept')) return false;
       L.concept = t.value; L.sel = null; L.confirm = null; status(''); render();
+      return true;
+    }
+    // The name typed to roll back, as HQ's Delete store compares its address;
+    // a curly or a straight apostrophe is the same to the person typing.
+    function typedOk(rec) {
+      const same = v => lc(v).replace(/[’‘]/g, "'").replace(/\s+/g, ' ');
+      return !!same(rec.name) && same(L.typed) === same(rec.name);
+    }
+    function input(t) {
+      if (!t.hasAttribute || !t.hasAttribute('data-lto-typed')) return false;
+      L.typed = t.value;
+      const b = document.querySelector('[data-lto-go]'), rec = byId(L.sel);
+      if (b) b.disabled = !rec || !L.canRollBack || !typedOk(rec) || hq.S.busy;
       return true;
     }
     function status(text) { const el = $('lt-status'); if (el) { el.className = 'status'; el.textContent = text; } }
@@ -250,7 +270,7 @@
       el.hidden = !n; el.textContent = n;
     }
 
-    return { views: ['ltos'], render, click, change, show, badge, newId };
+    return { views: ['ltos'], render, click, change, input, show, badge, newId };
   }
 
   root.HQLtos = { create };

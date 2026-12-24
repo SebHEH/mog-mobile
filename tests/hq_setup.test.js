@@ -1,6 +1,6 @@
 'use strict';
-// GATE: HQ's setup of stores from a library, and the Libraries bar with ticked
-// items (HQ audit 2026-12-24, P0 1 to 3 and 5).
+// GATE: HQ's setup of stores from a library, the Libraries bar with ticked
+// items, and an LTO's Roll back (HQ audit 2026-12-24, P0 1 to 5).
 //
 // The whole HQ page (template/hq/index.html, with the real catalogEdit.js and
 // ltos.js) runs under Node on a small stand-in for the browser's page, signed
@@ -14,7 +14,8 @@
 //     item with no vendor left, a vendor with no day: by name, before the save;
 //   - save:     a double press sends once; a refusal shows the plan again; the
 //     old plan is never sent; a database without v45 still works;
-//   - bar:      the setup and the removal at opposite ends, the same words.
+//   - bar:      the setup and the removal at opposite ends, the same words;
+//   - rollback: away from End this LTO, only with the LTO's name typed.
 //
 // A passing run ends with "hq_setup: ALL PASS". world() is also what the
 // browser check of this page runs on.
@@ -73,6 +74,16 @@ function world() {
   sb.hqState().libraries.set('roll-play|BOH', { concept: 'roll-play', side: 'BOH', version: 3, items: clone(LIB), updatedAt: new Date(sb.nowMs).toISOString(), updatedBy: 'HQ · Ana' });
   return sb;
 }
+// An LTO running at Rosslyn BOH, sent as HQ sends one.
+function withLto(sb) {
+  const CE = loadCE(F.source(null, CEF)), items = [{ name: 'Pho broth', pack: 'QT', vendor: 'Sysco', backups: [], notes: '' }];
+  const out = CE.call(sb.stores.get('rpr').tables, 'commitHqRollout', [{ label: LTO_NAME, vendors: [], items, lto: 'lto_test0001chefspho' }]);
+  const r = sb.handle('mog_hq_apply', { p_token: signIn(sb), p_changes: [{ slug: 'rpr', label: out.label, ops: out.ops }], p_links: [], p_libraries: null,
+    p_lto: { action: 'send', id: 'lto_test0001chefspho', concept: 'roll-play', name: LTO_NAME, items, stores: [{ slug: 'rpr', vendorsAdded: [], backupsAdded: [] }] } });
+  if (!r.ok) throw new Error('withLto: ' + JSON.stringify(r));
+  return sb;
+}
+const LTO_NAME = 'Chef’s Fall Pho';
 const editor = (sb, slug) => sb.handle('mog_editor_login', { p_slug: slug, p_pin: '4321' }).data.token;
 const signIn = sb => sb.handle('mog_hq_login', { p_name: 'Ana', p_passphrase: PASS }).data.token;
 function loadCE(text) { const ctx = { window: {}, module: undefined }; vm.createContext(ctx); vm.runInContext(text, ctx, { filename: CEF }); return ctx.window.CatalogEdit || ctx.CatalogEdit; }
@@ -89,7 +100,7 @@ function parse(tag) {
 }
 async function open(src, sb, opts) {
   opts = opts || {};
-  const html = src[PAGE], hosts = {}, on = {}, sent = [], o = { sent, sb, lose: false, down: false };
+  const html = src[PAGE], hosts = {}, on = {}, sent = [], o = { sent, sb, on, lose: false, down: false };
   const cut = html.lastIndexOf('<script>'), body = html.slice(0, cut), script = html.slice(cut + 8, html.lastIndexOf('</script>'));
   // An element with an id, in the page or in what the page wrote into one.
   const host = tag => {
@@ -110,7 +121,7 @@ async function open(src, sb, opts) {
   const none = { getItem: () => null, setItem() {}, removeItem() {} };
   const concepts = { 'roll-play': 'Roll Play', teasnyou: 'Teas\'n You' };
   const ctx = { console, setTimeout, clearTimeout, AbortController, URL, location: { reload() {} }, sessionStorage: storage, localStorage: none, scrollTo() {}, confirm: () => true,
-    document: { getElementById: byId, querySelectorAll: () => [], querySelector: () => null, addEventListener: (k, f) => { on[k] = f; }, body: {} },
+    document: { getElementById: byId, querySelectorAll: () => [], querySelector: s => (o.asked = findTag(new RegExp('\\s' + s.slice(1, -1)))), addEventListener: (k, f) => { on[k] = f; }, body: {} },
     fetch: async (url, q) => {
       const fn = url.split('/rpc/')[1], p = JSON.parse(q.body);
       if (fn === 'mog_hq_apply') { sent.push(p); await new Promise(r => setImmediate(r)); }
@@ -131,7 +142,7 @@ async function open(src, sb, opts) {
   o.T = ctx.T;
   o.html = id => hosts[id].innerHTML;
   o.text = id => un((hosts[id].innerHTML || hosts[id].textContent || '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
-  const find = (attr, value) => findTag(new RegExp('\\s' + attr + '="' + String(value).replace(/&/g, '&amp;').replace(/[|()\\.]/g, '\\$&') + '"'));
+  const find = (attr, value) => findTag(value === undefined ? new RegExp('\\s' + attr + '[\\s=>]') : new RegExp('\\s' + attr + '="' + String(value).replace(/&/g, '&amp;').replace(/[|()\\.]/g, '\\$&') + '"'));
   o.find = find;
   // A press: a real one can't reach a button that isn't there, or is off.
   o.click = (attr, value) => { const t = hosts[value] && attr === 'id' ? hosts[value] : find(attr, value); if (!t) throw new Error('nothing to press: ' + attr + '=' + value); return on.click({ target: t }); };
@@ -311,6 +322,27 @@ const SCENARIOS = {
     if (o.text('su-h') !== 'Set up stores from these 2 items of the Roll Play BOH library' || !/› Set up stores$/.test(o.text('su-crumb'))) bad('the page\'s words', o.text('su-h') + ' · ' + o.text('su-crumb'));
     if (o.tiles() !== 'rpnew+' || o.T.S.setupPlan[0].error === undefined) bad('ticked items open the same setup', o.tiles());
   },
+  async rollback(src, bad) {
+    const sb = withLto(world()), o = await open(src, sb), has = () => sb.stores.get('rpr').tables.items.some(i => i.name === 'Pho broth');
+    o.T.S.view = 'ltos'; o.T.renderAll();
+    await o.press('data-lto-sel', 'lto_test0001chefspho');
+    let h = o.html('lt-cols');
+    const end = h.indexOf('data-lto-act="end"'), zone = h.indexOf('class="danger-zone"'), back = h.indexOf('data-lto-act="rollback"');
+    if (end < 0 || zone < end || back < zone || h.slice(end, zone).indexOf('</div>') < 0) bad('Roll back isn\'t in its own area, after the rest');
+    await o.press('data-lto-act', 'end');
+    if (/data-lto-typed/.test(o.html('lt-cols'))) bad('End this LTO asks for the name too');
+    await o.press('data-lto-act', 'rollback');
+    h = o.html('lt-cols');
+    if (!/Type <b>Chef’s Fall Pho<\/b> to confirm/.test(h) || !o.find('data-lto-go').disabled) bad('Roll back works before the name is typed');
+    const type = v => { const t = o.find('data-lto-typed'); t.value = v; o.on.input({ target: t }); return o.asked; };
+    if (!type('Chef').disabled) bad('half the name is enough');
+    const go = o.find('data-lto-go'); go.disabled = false;   // a button pressed past its own state
+    await o.on.click({ target: go }); await o.idle();
+    if (o.sent.length || !has()) bad('it rolled back without the name');
+    if (type(' chef\'s  fall pho ').disabled) bad('the name in other capitals, or with a straight apostrophe, isn\'t taken');
+    await o.on.click({ target: o.asked }); await o.idle();
+    if (o.sent.length !== 1 || o.sent[0].p_lto.action !== 'rollback' || has()) bad('with the name typed it doesn\'t roll back', JSON.stringify(o.sent[0]));
+  },
   // New LTO, Add a vendor and Send to more stores share the vendor rows.
   async shared(src, bad) {
     const o = await openSetup(src, world());
@@ -343,6 +375,9 @@ const CONTROLS = [
   { name: 'the library sent to an older database', on: 'save', find: "if (library && S.data.stores.some(s => s.dropped))", replace: "if (library)" },
   { name: 'the old plan sent again', on: 'save', find: "const ok = !stale && ", replace: "const ok = " },
   { name: 'Remove beside the setup', on: 'bar', find: "id=\"lib-untick\">Clear</button></div>", replace: "id=\"lib-untick\">Clear</button> <button type=\"button\" class=\"btn\" id=\"lib-rm-ticked\">x</button></div>" },
+  { name: 'Roll back beside End this LTO', on: 'rollback', file: LTF, find: "data-lto-act=\"end\">End this LTO</button></div>'", replace: "data-lto-act=\"end\">End this LTO</button><button type=\"button\" class=\"btn\" data-lto-act=\"rollback\">Roll back</button></div>'" },
+  { name: 'Roll back with half the name', on: 'rollback', file: LTF, find: "return !!same(rec.name) && same(L.typed) === same(rec.name);", replace: "return !!same(rec.name) && same(rec.name).indexOf(same(L.typed)) === 0;" },
+  { name: 'only the button asks for the name', on: 'rollback', file: LTF, find: "      if (L.confirm === 'rollback' && !typedOk(rec)) return;\n", replace: "" },
   { name: 'New LTO gets the setup\'s choice', on: 'shared', find: "(su ? '<option value=\"' + LEAVE", replace: "(true ? '<option value=\"' + LEAVE" }
 ];
 
@@ -373,4 +408,4 @@ async function main() {
   console.log('hq_setup: ALL PASS');
 }
 if (require.main === module) main();
-module.exports = { world, signIn };
+module.exports = { world, withLto, signIn };
