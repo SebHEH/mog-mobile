@@ -40,8 +40,8 @@ python .claude/skills/mog-add-store/scripts/validate.py {slug|concept|entry|upda
 4. **Store PIN** twice (4 to 8 digits, not the manager PIN).
 5. **GM email** (optional): the first person on the nightly recap.
 
-**Create store** makes everything in one save, or nothing. The page then shows what was made and
-"Tell Claude **Publish \<slug\>**". A refusal says what to fix (a taken web address, a name already
+**Create store** makes everything in one save, or nothing. The page then shows what was made, and that
+its page and the hub follow with the next app update: that is **Publish \<slug\>**. A refusal says what to fix (a taken web address, a name already
 used, a PIN that is the manager PIN...).
 
 To check a web address before typing it: `validate.py slug <slug>`.
@@ -107,7 +107,7 @@ midnight its time; if anything was ordered, a `recap` row and the email at its r
 
 HQ → Stores → **Edit** changes a store's site (its name), store code, delivery address and test tick
 in Supabase, at once for HQ, Manage, the recap and the phones' catalog. Its page and the hub read
-`stores.json`, so when HQ's card says *Tell Claude "Update <slug>"* (a new name, address or test
+`stores.json`, so when HQ's card says *Put it on the web* (a new name, address or test
 tick; a code alone needs nothing):
 
 1. **Read its row** with the same query as Step 2 (add `edited_at, edited_by`), or take the values
@@ -134,6 +134,14 @@ tick; a code alone needs nothing):
 - **Sign-in says offline or the setup is wrong when Supabase is down:** no store has an `/exec` to
   fall back to; it signs in once Supabase answers again.
 
+## A real store that closes: Archive (schema v47)
+
+HQ → **Stores** → the store's **Archive** (its name typed) takes it out of sign-in, the nightly close,
+the recap and every HQ list, and keeps all it holds; **Show archived stores** → **Bring it back** makes
+it as it was. Its tile on the hub is `stores.json`'s: `"test": true` on its entry leaves it off the hub
+and keeps its page and its `ns`; take that out again after Bring it back. Never take the entry out.
+Bump the root `sw.js` both times.
+
 ## Removing a test store (schema v39)
 
 Decided with Sebastian, 2026-12-10: only a test store (`mog.stores.is_test`) can be deleted, for
@@ -156,7 +164,7 @@ from `mog.stores`, plus `night_alerts`, `unscanned_runs`, `unscanned_sent`, `sr_
 `me_units` and `sr_stores`); `mog.stores_retired` keeps its name, who made it, who deleted it and
 the counts. Every phone signed in there is signed out. The warehouse's stock and move history,
 MarginEdge's invoices, LTOs and libraries are not touched. The page then says
-"Tell Claude **Remove \<slug\>**".
+its web page goes with the next app update: that is **Remove \<slug\>**.
 
 ### Step 2 (Claude): take it off the web
 
