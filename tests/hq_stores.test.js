@@ -52,7 +52,7 @@ const F = require('./fake_apps_script.js');
 const { FakeSupabase } = require('./fake_supabase.js');
 
 const REPO = F.REPO;
-const SRC = fs.readFileSync(path.join(REPO, 'template/hq/stores.js'), 'utf8');
+const SRC = fs.readFileSync(path.join(REPO, 'template/hq/stores.js'), 'utf8').replace(/\r\n/g, '\n');
 const SQL = fs.readFileSync(path.join(REPO, 'supabase/schema_v26.sql'), 'utf8');
 const SQL39 = fs.readFileSync(path.join(REPO, 'supabase/schema_v39.sql'), 'utf8');
 const FAKE = fs.readFileSync(path.join(__dirname, 'fake_supabase.js'), 'utf8');

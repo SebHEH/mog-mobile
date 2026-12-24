@@ -105,7 +105,7 @@ try {
   const at = (base, over, dirs) => Object.assign({}, base, Object.fromEntries(Object.entries(over).filter(([f]) => dirs.indexOf(f.split('/')[0]) >= 0)));
   const others = stores.map(s => s.slug).filter(s => s !== canary);
   const side = others.find(s => /Rosslyn BOH/.test(stores.find(x => x.slug === s).location)) || others[0];
-  const far = others.filter(s => s !== side);
+  const far = others.filter(s => s !== side && !stores.find(x => x.slug === s).test);
   const swap = (files, f, a, b) => { if (files[f].split(a).length < 2) throw new Error('control text not found in ' + f); return Object.assign({}, files, { [f]: files[f].replace(a, b) }); };
   const cases = [
     [true, 'nothing pending', next, next],

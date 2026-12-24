@@ -29,7 +29,7 @@ const path = require('path');
 const F = require('./fake_apps_script.js');
 
 const REPO = F.REPO;
-const SRC = fs.readFileSync(path.join(REPO, 'template/hq/stores.js'), 'utf8');
+const SRC = fs.readFileSync(path.join(REPO, 'template/hq/stores.js'), 'utf8').replace(/\r\n/g, '\n');
 const FAKE_SRC = fs.readFileSync(path.join(REPO, 'tests/fake_supabase.js'), 'utf8');
 // The newest schema file that defines mog.store_edit (v40, v42, v44...).
 const SQL = fs.readdirSync(path.join(REPO, 'supabase')).filter(f => /^schema_v\d+\.sql$/.test(f))
