@@ -36,19 +36,24 @@ Live 2026-12-24: schema v45 (smoke 18/18, public probe 218/218), HQ `14d5736`. A
 
 ## P1
 
-**8 to 16 are built, not live** (12-24). Order: `supabase/schema_v46.sql` first (today's live page keeps working on it), its smoke, then the push. The new page works on v45 too, without History (there, an item loses its tick when it is renamed). An independent review in a browser found ten points, all fixed the same day, each with a check.
+**8 to 16 are live** (2026-12-24, afternoon): schema v46 (smoke 17/17, public probe 220/220; the 180 library items and the 29 earlier saves read the same before and after), HQ `a21863f`. An independent review in a browser found ten points, all fixed before the push, each with a check. The page works on v45 too, without History (there, an item loses its tick when it is renamed).
+
+**6, 7, 17 and 18 aren't started:** the week's usage stood at 96% (Sebastian's line is 95%). One release after the reset (Sunday 12-27, 10 AM ET), with `schema_v47.sql`. What to watch:
+- *Archive (17):* the nightly close, the recap, the Sunday email, sign-in, every picker and the hub have to leave an archived store out. The hub's tile comes from `stores.json`, so it needs a publish too. The new column (`archived_at`) is empty at every store there is.
+- *Rename and merge (6, 7):* `mog_hq_apply` already takes store changes, `p_libraries` and `p_links` in one save.
+- *Edit an LTO (18):* needs a new action in `mog.lto_before` and `mog.lto_after`.
 
 6. **Vendors page** (`open`). A list of every vendor name of a concept: in which library, on how many items, at which stores. Rename and merge change the library items, the LTO items and the remembered names in one save; the stores are a separate tick each, off, and until a store is renamed too, HQ remembers what it calls the vendor there. Remove: refused while it's an item's main vendor (listed), else taken off the backups. "Add a vendor" stays, on the same page.
 7. **A store renames a vendor** (`open`). The server keeps HQ's remembered name for that store in step, so the next setup finds the vendor. HQ's Vendors page shows "Rosslyn BOH calls it X now" with "Use that name in the library too". A store's rename never changes a library by itself.
-8. **Library item panel** (`built`). Previous and Next with "Item 1 of 116"; Cancel drops what was typed; "Remove from the library" away from Save.
-9. **Unsaved typing in a library** (`built`). "Save, discard, or keep editing?" before another item, another concept or side, another page, Sign out, and the browser's own question when the tab closes.
-10. **Library history** (`built`). Who saved, when, what changed (`mog.library_log`), and Restore, which saves the old list as a new version.
-11. **Library list** (`built`). Sort by name or vendor or the library's own order, a vendor filter, and "At one store only" hidden at 0.
-12. **Bulk tools** (`built`). For ticked items: main vendor, add or drop a backup, pack. Reorder. CSV out, and CSV in with a preview (adds and changes; never removes).
-13. **"Start from"** (`built`). Stores of the same concept and side first, the rest behind "Show other stores"; the count is active items with a vendor, which is what is loaded.
-14. **A renamed library item stays the same item** (`built`). Items get an id and keep the names they had. In a setup, a store's item under an old name is the same item: said so, not added again.
-15. **Setup's summary** (`built`). "Show all" for long lists; it says that items only a store has aren't touched and that vendor choices are remembered in Vendor names; the save carries the library's version, and an older copy is refused.
-16. **Inactive, deleted, different** (`built`). An item the store made inactive is listed with a tick to make it active again, off. Deleted ones: 1, above. A different pack or main vendor is listed, never changed.
+8. **Library item panel** (`live`). Previous and Next with "Item 1 of 116"; Cancel drops what was typed; "Remove from the library" away from Save.
+9. **Unsaved typing in a library** (`live`). "Save, discard, or keep editing?" before another item, another concept or side, another page, Sign out, and the browser's own question when the tab closes.
+10. **Library history** (`live`). Who saved, when, what changed (`mog.library_log`), and Restore, which saves the old list as a new version.
+11. **Library list** (`live`). Sort by name or vendor or the library's own order, a vendor filter, and "At one store only" hidden at 0.
+12. **Bulk tools** (`live`). For ticked items: main vendor, add or drop a backup, pack. Reorder. CSV out, and CSV in with a preview (adds and changes; never removes).
+13. **"Start from"** (`live`). Stores of the same concept and side first, the rest behind "Show other stores"; the count is active items with a vendor, which is what is loaded.
+14. **A renamed library item stays the same item** (`live`). Items get an id and keep the names they had. In a setup, a store's item under an old name is the same item: said so, not added again.
+15. **Setup's summary** (`live`). "Show all" for long lists; it says that items only a store has aren't touched and that vendor choices are remembered in Vendor names; the save carries the library's version, and an older copy is refused.
+16. **Inactive, deleted, different** (`live`). An item the store made inactive is listed with a tick to make it active again, off. Deleted ones: 1, above. A different pack or main vendor is listed, never changed.
 17. **Stores** (`open`). Time zone in Edit store, with what it affects (the nightly close and the dates); Archive for a real store (gone from the hub and every picker, its data kept, can be brought back); a search; plain words in place of "tell Claude 'Update rpfr'".
 18. **LTOs** (`open`). Edit the name, items and vendors, with what it does at each store before the save; delete or archive a finished one; a search; "Send to more stores" starts on the LTO's own side without test stores; "Make it standard" says what happens when the item is in the library already.
 
