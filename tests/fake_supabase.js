@@ -1554,7 +1554,7 @@ function sideFromLocation(loc) {
 function droppedItems(s) {
   const low = v => String(v || '').trim().toLowerCase(), out = new Map();
   for (const l of (s.changeLog || [])) {
-    if (l.undoes || l.undoneBy) continue;
+    if (l.undoes || l.undoneBy || String(l.by || '').indexOf('HQ · ') === 0) continue;
     for (const op of l.ops) if (op.t === 'items' && !op.after && low(op.before.name)) out.set(low(op.before.name), { name: op.before.name.trim(), at: l.at });
   }
   for (const it of s.tables.items) out.delete(low(it.name));

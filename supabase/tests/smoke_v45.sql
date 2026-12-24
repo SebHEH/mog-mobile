@@ -164,6 +164,12 @@ begin
     perform pg_temp.chk('a delete undone, then the item renamed: its old name isn''t deleted either',
       v_ok and (r ->> 'ok')::boolean and jsonb_array_length(mog.dropped_items('zztest45')) = 1, mog.dropped_items('zztest45'));
 
+    -- HQ takes an item off, as an LTO's Roll back does.
+    r := public.mog_hq_apply(tok, jsonb_build_array(jsonb_build_object('slug', 'zztest45', 'label', 'Rolled back', 'ops', pg_temp.item45('ITEM-0009', null))), '[]');
+    perform pg_temp.chk('an item HQ took off isn''t one the store deleted',
+      (r ->> 'ok')::boolean and not exists (select 1 from mog.items where slug = 'zztest45' and item_id = 'ITEM-0009')
+        and jsonb_array_length(mog.dropped_items('zztest45')) = 1, mog.dropped_items('zztest45'));
+
     -- Undo every write above; the results leave in the error's detail.
     raise exception 'mog_smoke45_rollback' using detail = current_setting('mog.smoke45');
   exception when raise_exception then

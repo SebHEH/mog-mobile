@@ -6,7 +6,8 @@
 --
 --   * mog_hq_data gives each store `dropped`: the items deleted there and not
 --     there now, [{ name, at }], worked out from mog.change_log. A delete that
---     was undone isn't one, nor is the Undo of a change that had added items.
+--     was undone isn't one, nor is the Undo of a change that had added items,
+--     nor what HQ itself took off (an LTO rolled back).
 --     A setup leaves them out unless the person ticks them back.
 --   * mog_hq_apply takes p_library, { concept, side, version }: the library
 --     the save was made from. When it was saved since, the whole save is
@@ -45,7 +46,8 @@ $$;
 
 -- A store's items deleted and not there now, by name, with the last time:
 -- [{ name, at }]. Undone: its delete doesn't count (undone_by). An Undo's own
--- deletes don't either (undoes): it took back items a change had added. An
+-- deletes don't either (undoes): it took back items a change had added. Nor do
+-- HQ's own ("HQ · name"): an LTO rolled back isn't the store's doing. An
 -- item renamed isn't deleted: its row goes on under the new name.
 create or replace function mog.dropped_items(p_slug text)
 returns jsonb
@@ -57,6 +59,7 @@ as $$
             from (select btrim(o.op -> 'before' ->> 'name') as name, l.at, l.id
                     from mog.change_log l cross join lateral jsonb_array_elements(l.ops) o(op)
                    where l.slug = p_slug and l.undoes is null and l.undone_by is null
+                     and coalesce(l.by_name, '') not like 'HQ · %'
                      and o.op ->> 't' = 'items' and nullif(o.op -> 'after', 'null'::jsonb) is null) x
            where x.name <> ''
              and not exists (select 1 from mog.items i where i.slug = p_slug and lower(btrim(i.name)) = lower(x.name))

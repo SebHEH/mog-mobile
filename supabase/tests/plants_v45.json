@@ -50,6 +50,14 @@
    "row": "the store's Undo leaves it empty again"
   },
   {
+   "name": "HQ's own deletes count",
+   "file": "schema_v45.sql",
+   "old": "and coalesce(l.by_name, '') not like 'HQ · %'",
+   "new": "",
+   "count": 1,
+   "row": "an item HQ took off"
+  },
+  {
    "name": "there again counts",
    "file": "schema_v45.sql",
    "old": "lower(btrim(i.name)) = lower(x.name)",
