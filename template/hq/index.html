@@ -227,6 +227,12 @@
     .confirm { display: flex; flex-direction: column; gap: 10px; padding: 18px 20px; border-radius: 12px; background: var(--ground); border: 1px solid var(--line); }
     .confirm p { margin: 0; line-height: 1.5; }
     .confirm-title { font-size: 16px; font-weight: 700; }
+    .su-list { margin: 8px 0 0; padding-left: 20px; line-height: 1.5; }
+    .su-list li + li { margin-top: 4px; }
+    #v-setup .check.wide { display: flex; align-items: flex-start; margin-top: 14px; line-height: 1.45; }
+    #v-setup .check.wide input { flex-shrink: 0; margin-top: 1px; }
+    #v-setup .vrow .warnbox { margin-top: 14px; }
+    .bulk-go { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; flex: 1 1 420px; min-width: 0; }
     .warnbox { padding: 10px 12px; border-radius: 10px; background: var(--warn-bg); color: #5c3b00; }
 
     /* Happy Supply (warehouse.js) */
@@ -426,13 +432,17 @@
             <p class="help" id="su-sub" style="font-size:14px"></p>
           </div>
           <section class="card" id="su-stores" aria-label="Stores"></section>
-          <section class="card" aria-labelledby="su-vs-h">
-            <div class="step-title"><span class="step">2</span><h2 id="su-vs-h">Vendors and days</h2></div>
+          <section class="card" id="su-copy" aria-labelledby="su-copy-h" hidden>
+            <div class="step-title"><span class="step">2</span><h2 id="su-copy-h">New stores: what to copy</h2></div>
+            <div id="su-copy-in"></div>
+          </section>
+          <section class="card" id="su-vs" aria-labelledby="su-vs-h">
+            <div class="step-title"><span class="step" id="su-vs-n">2</span><h2 id="su-vs-h">Vendors and days</h2></div>
             <p class="help">Each store's own name for the library's vendors. A vendor a store lacks is added; pick its delivery days now or leave them for the store's Vendors page.</p>
             <div id="su-vendors"></div>
           </section>
-          <section class="card" aria-labelledby="su-pv-h">
-            <div class="step-title"><span class="step">3</span><h2 id="su-pv-h">What each store gets</h2></div>
+          <section class="card" id="su-pv" aria-labelledby="su-pv-h" hidden>
+            <h2 id="su-pv-h">Last step: what each store gets</h2>
             <div id="su-preview" style="margin-top:8px"></div>
           </section>
           <div class="bar" id="su-bar"></div>
@@ -501,7 +511,7 @@
     const DAY3 = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     const CONTACT = [['person', 'Contact name'], ['phone', 'Phone'], ['email', 'Email'], ['orderVia', 'How to order'],
                      ['orderEmail', 'Send orders to'], ['website', 'Website or app link'], ['account', 'Account #'], ['notes', 'Notes']];
-    const NEW = '__new__';
+    const NEW = '__new__', LEAVE = '__leave__';   // a vendor's choice at a store: add it, or don't (setup only)
     const CHECK = '<svg class="ck" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5l10 -10"/></svg>';
     const CHEV = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#5f5e5a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6l6 -6"/></svg>';
     const TICK = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5l10 -10"/></svg>';
@@ -515,9 +525,9 @@
     const blankDays = () => [false, false, false, false, false, false, false];
 
     const S = { token: null, name: '', data: null, view: 'rollout', busy: false, invite: false,
-                pick: { rollout: {}, setup: {}, vendor: {} }, concept: { rollout: null, setup: null, vendor: null },
+                pick: { rollout: {}, setup: {}, vendor: {} }, concept: { rollout: null, vendor: null },
                 rows: [], map: {}, newDays: {}, daysFrom: {},
-                lib: null, libQ: '', libFilter: 'all', libSel: 0, panel: null, seed: null, setupLib: null,
+                lib: null, libQ: '', libFilter: 'all', libSel: 0, panel: null, seed: null, setupLib: null, su: null, setupStale: null,
                 libTick: {}, setupOnly: null, unsure: {},
                 vDays: blankDays(), vAddAnyway: {}, roles: null, remember: false };
     readKept();
@@ -719,16 +729,15 @@
     function linkFor(slug, hqName) { const l = S.data.links.find(x => x.slug === slug && lc(x.hqName) === lc(hqName)); return l ? l.vendor : null; }
     function vendorNames(st) { return st.tables.vendors.map(v => v.name); }
 
-    // One store picker for every view: a concept, then that concept's stores.
-    function pickerHtml(view, fixed) {
+    // One store picker for New LTO and Add a vendor: a concept, then that
+    // concept's stores. A setup lists its own (setupStores).
+    function pickerHtml(view) {
       const c = S.concept[view], list = storesOf(c);
       const groups = [['BOH', 'BACK OF HOUSE'], ['FOH', 'FRONT OF HOUSE']].map(g => [g[1], list.filter(s => !s.isTest && s.side === g[0])])
         .concat([['OTHER', list.filter(s => !s.isTest && s.side !== 'BOH' && s.side !== 'FOH')],
                  ['TEST STORE (A COPY NO ONE ORDERS FROM)', list.filter(s => s.isTest)]]).filter(g => g[1].length);
       const n = list.filter(s => S.pick[view][s.slug] && usable(s)).length;
-      const choose = fixed
-        ? '<div><div class="eyebrow" style="padding:0 0 4px">CONCEPT</div><b style="font-size:16px">' + esc(conceptName(c)) + '</b></div>'
-        : '<label class="field">Concept<span class="select"><select data-concept="' + view + '">' +
+      const choose = '<label class="field">Concept<span class="select"><select data-concept="' + view + '">' +
           conceptKeys().map(k => { const m = storesOf(k).length; return '<option value="' + esc(k) + '"' + (k === c ? ' selected' : '') + '>' +
             esc(conceptName(k)) + (m ? ' · ' + plural(m, 'store') : ' · no stores yet') + '</option>'; }).join('') +
           '</select>' + CHEV + '</span></label>';
@@ -786,17 +795,40 @@
       return Array.from(seen.values());
     }
     // Each store's vendor for each HQ vendor: what the person picked, else
-    // the remembered name, else matchVendor's guess, else "add it".
-    function choiceFor(slug, hqName) {
-      const k = slug + '|' + lc(hqName);
-      if (S.map[k] !== undefined) return { value: S.map[k], how: 'picked' };
+    // the remembered name, else matchVendor's guess, else "add it". In a setup
+    // (su) a transfer vendor that is the store itself is left out instead.
+    function choiceFor(slug, hqName, su) {
+      const k = slug + '|' + lc(hqName), map = su ? su.map : S.map;
+      if (map[k] !== undefined) return { value: map[k], how: 'picked' };
       const st = storeBy(slug), names = vendorNames(st);
       const linked = linkFor(slug, hqName);
       if (linked && names.indexOf(linked) >= 0) return { value: linked, how: 'remembered' };
+      if (su && isItself(st, hqName)) return { value: LEAVE, how: 'itself' };
       const m = CE.matchVendor(names, hqName);
       return m ? { value: m.name, how: m.how } : { value: NEW, how: 'none' };
     }
     const placeKey = s => plain(shortName(s)).replace(/\s*\(TEST\)\s*$/i, '').replace(/\s+(BOH|FOH)$/i, '').trim().toLowerCase();
+    // "Transfer (Rosslyn)" at Rosslyn BOH, "Transfer (Founders)" at Founders Row.
+    function isItself(st, vendor) {
+      const m = /^transfer\s*\((.+?)(?:\s+(BOH|FOH))?\)$/i.exec(plain(vendor).trim());
+      if (!m || (m[2] && m[2].toUpperCase() !== st.side)) return false;
+      const a = m[1].trim().toLowerCase(), b = placeKey(st);
+      return !!b && (a === b || b.indexOf(a + ' ') === 0 || a.indexOf(b + ' ') === 0);
+    }
+    // What a store calls an HQ vendor, and the days it has for it, if any.
+    function vendorAt(o, v) { return linkFor(o.slug, v) || (CE.matchVendor(vendorNames(o), v) || {}).name || ''; }
+    function daysAt(o, v) {
+      const name = vendorAt(o, v), row = name && o.tables.vendors.find(x => x.name === name);
+      return row && row.mults.some(m => Number(m) > 0) ? { days: CE.daysFromMults(row.mults), from: shortName(o) } : null;
+    }
+    function siblingDays(st, v) {
+      for (const o of S.data.stores) {
+        if (o.slug === st.slug || o.isTest || !o.tables || o.concept !== st.concept || placeKey(o) !== placeKey(st)) continue;
+        const d = daysAt(o, v);
+        if (d) return d;
+      }
+      return null;
+    }
     // A new vendor's days, first time round: the days the store's other
     // side (Rockville FOH for Rockville BOH) already has for it, if any.
     function daysFor(v, newAt) {
@@ -804,43 +836,58 @@
       if (S.newDays[k]) return S.newDays[k];
       S.newDays[k] = blankDays();
       for (const st of newAt) {
-        for (const o of S.data.stores) {
-          if (o.slug === st.slug || o.isTest || !o.tables || o.concept !== st.concept || placeKey(o) !== placeKey(st)) continue;
-          const name = linkFor(o.slug, v) || ((CE.matchVendor(vendorNames(o), v) || {}).name);
-          const row = name && o.tables.vendors.find(x => x.name === name);
-          if (row && row.mults.some(m => Number(m) > 0)) { S.newDays[k] = CE.daysFromMults(row.mults); S.daysFrom[k] = shortName(o); return S.newDays[k]; }
-        }
+        const d = siblingDays(st, v);
+        if (d) { S.newDays[k] = d.days; S.daysFrom[k] = d.from; return d.days; }
       }
       return S.newDays[k];
+    }
+    // A setup's, per store: what the person set, else the other side's, else
+    // those of the store it copies from, else none.
+    function setupDays(su, st, v) {
+      const set = su.days[st.slug + '|' + lc(v)], from = setupFrom(su, st);
+      return set ? { days: set } : siblingDays(st, v) || (from && copyOf(su, st).days && daysAt(from, v)) || { days: blankDays() };
     }
     function explainDays(days) {
       const on = DAY.filter((d, i) => days[i]);
       const list = on.length > 1 ? on.slice(0, -1).join(', ') + ' and ' + on[on.length - 1] : on[0];
       return on.length ? 'Delivers ' + list + '.' : 'No delivery days yet: it stays off Today until the store sets them.';
     }
-    function vendorRowsHtml(items, stores) {
+    function weekHtml(attr, v, days) {
+      return '<div class="week" role="group" aria-label="Delivery days for ' + esc(v) + '">' + DAY3.map((nm, i) =>
+        '<button type="button" class="day" ' + attr + ' data-i="' + i + '" aria-pressed="' + !!days[i] + '" aria-label="' + DAY[i] + '">' + nm + '</button>').join('') + '</div>';
+    }
+    function vendorRowsHtml(items, stores, su) {
       const used = hqVendorsUsed(items);
       if (!stores.length) return '<p class="empty">Pick stores in step 1 to see their vendors.</p>';
       if (!used.length) return '<p class="empty">Give the items a main vendor first.</p>';
+      // In a setup, what a store deleted stays out, and so does a vendor only that needs.
+      const needs = new Map(stores.map(st => [st.slug, new Set(hqVendorsUsed(su ? setupItemsAt(items, st, su).items : items).map(lc))]));
       return used.map(v => {
         const n = items.filter(it => lc(it.vendor) === lc(v) || it.backups.some(b => lc(b) === lc(v))).length;
         const cells = stores.map(st => {
-          const c = choiceFor(st.slug, v);
-          const tag = c.value === NEW ? '<span class="tag">Will be added</span>'
+          const c = choiceFor(st.slug, v, su);
+          const tag = !needs.get(st.slug).has(lc(v)) ? '<span class="tag">Not needed here</span>'
+            : c.value === LEAVE ? '<span class="tag' + (c.how === 'itself' ? ' warn">Left out: it\'s this store itself' : '">Left out here') + '</span>'
+            : c.value === NEW ? '<span class="tag">Will be added</span>'
             : c.how === 'close' ? '<span class="tag warn">Guess: check it</span>'
             : '<span class="tag ok">' + (c.how === 'same' ? 'Same name' : c.how === 'remembered' ? 'Remembered' : 'Your pick') + '</span>';
           return '<label class="vcell">' + esc(shortName(st)) + '<span class="select small"><select data-map="' + esc(st.slug + '|' + lc(v)) + '">' +
             '<option value="' + NEW + '"' + (c.value === NEW ? ' selected' : '') + '>Add “' + esc(v) + '” here</option>' +
+            (su ? '<option value="' + LEAVE + '"' + (c.value === LEAVE ? ' selected' : '') + '>Don\'t add it here</option>' : '') +
             vendorNames(st).map(nm => '<option value="' + esc(nm) + '"' + (nm === c.value ? ' selected' : '') + '>' + esc(nm) + '</option>').join('') +
             '</select>' + CHEV + '</span>' + tag + '</label>';
         }).join('');
-        const newAt = stores.filter(st => choiceFor(st.slug, v).value === NEW);
+        const newAt = stores.filter(st => needs.get(st.slug).has(lc(v)) && choiceFor(st.slug, v, su).value === NEW);
         let days = '';
-        if (newAt.length) {
+        if (su) days = newAt.map(st => {
+          const d = setupDays(su, st, v);
+          return '<div class="vdays"><div>New at ' + esc(shortName(st)) + '. Delivery days:</div>' + weekHtml('data-suday="' + esc(st.slug + '|' + lc(v)) + '"', v + ' at ' + shortName(st), d.days) +
+            '<div class="help" style="margin:0">' + explainDays(d.days) + (d.from ? ' <span class="tag ok">Same days as ' + esc(d.from) + '</span>' : '') + '</div></div>';
+        }).join('');
+        else if (newAt.length) {
           const d = daysFor(v, newAt), from = S.daysFrom[lc(v)];
           days = '<div class="vdays"><div>New at ' + esc(newAt.map(shortName).join(', ')) + '. Delivery days, as a start:</div>' +
-            '<div class="week" role="group" aria-label="Delivery days for ' + esc(v) + '">' + DAY3.map((nm, i) =>
-              '<button type="button" class="day" data-newday="' + esc(lc(v)) + '" data-i="' + i + '" aria-pressed="' + !!d[i] + '" aria-label="' + DAY[i] + '">' + nm + '</button>').join('') + '</div>' +
+            weekHtml('data-newday="' + esc(lc(v)) + '"', v, d) +
             '<div class="help" style="margin:0">' + explainDays(d) + ' Each store can change them, and add its own contact, on its Vendors page.' +
             (from ? ' <span class="tag ok">Same days as ' + esc(from) + '</span>' : '') + '</div></div>';
         }
@@ -851,24 +898,44 @@
 
     // Each store's share, worked out the way the editor works out a save.
     // lto: the LTO's id (schema v14), which the new items carry.
-    function rolloutPlan(items, label, stores, lto) {
+    // su: a setup (S.su), which adds what a store left out or copies, and
+    // `look`: what the last step names at each store.
+    function rolloutPlan(items, label, stores, lto, su) {
       if (!items.length || !stores.length || items.some(it => !it.vendor)) return null;
-      const used = hqVendorsUsed(items);
       return stores.map(st => {
-        const names = {}, adds = [], links = [];
-        for (const v of used) {
-          const c = choiceFor(st.slug, v);
+        const from = su ? setupFrom(su, st) : null;
+        // A store of another side or concept never gets through, whatever was ticked.
+        if (su && libKey(st.concept, st.side) !== su.key) return { st, links: [], error: 'Not a ' + libName(su.key) + ' store: this library can\'t be set up there.' };
+        if (from === undefined) return { st, links: [], error: 'Say in step 2 which store it copies from, or that it copies nothing.' };
+        const at = su ? setupItemsAt(items, st, su) : { items };
+        const names = {}, adds = [], links = [], itself = [];
+        for (const v of hqVendorsUsed(at.items)) {
+          const c = choiceFor(st.slug, v, su);
+          if (su && isItself(st, v)) itself.push({ name: v, left: c.value === LEAVE });
+          if (c.value === LEAVE) continue;
           if (c.value === NEW) {
             names[lc(v)] = v;
-            adds.push({ name: v, mults: CE.multsFromDays(daysFor(v, [st])), cutoff: '', contact: {} });
+            adds.push({ name: v, mults: CE.multsFromDays(su ? setupDays(su, st, v).days : daysFor(v, [st])), cutoff: '', contact: {} });
           } else names[lc(v)] = c.value;
           links.push({ slug: st.slug, hqName: v, vendor: names[lc(v)] });
         }
-        const share = { label: label, vendors: adds, lto: lto || '',
-          items: items.map(it => ({ name: it.name, pack: it.pack, notes: it.notes, vendor: names[lc(it.vendor)],
-                                    backups: (it.backups || []).map(b => names[lc(b)]) })) };
-        try { return { st, links, out: CE.call(st.tables, 'commitHqRollout', [share]) }; }
-        catch (err) { return { st, links, error: err.message }; }
+        // An item whose main vendor is left out takes its next one; with none
+        // left it's skipped (one the store has just keeps what it has).
+        const rows = [], noVendor = [];
+        for (const it of at.items) {
+          const vendors = [it.vendor].concat(it.backups || []).map(v => names[lc(v)]).filter(Boolean);
+          if (vendors.length) rows.push({ name: it.name, pack: it.pack, notes: it.notes, vendor: vendors[0], backups: vendors.slice(1) });
+          else if (!hasItem(st, it.name)) noVendor.push(it.name);
+        }
+        const share = { label: label, vendors: adds, lto: lto || '', items: rows };
+        if (from) {
+          const theirs = {};
+          for (const l of links) if (!theirs[lc(l.vendor)]) theirs[lc(l.vendor)] = vendorAt(from, l.hqName);
+          share.model = Object.assign({ names: theirs, places: copyOf(su, st).places, pars: copyOf(su, st).pars }, from.tables);
+        }
+        const look = su && { from, itself, noVendor, dropped: at.dropped, back: at.back, days: adds.map(a => ({ name: a.name, days: CE.daysFromMults(a.mults) })) };
+        try { return { st, links, look, out: CE.call(st.tables, 'commitHqRollout', [share]) }; }
+        catch (err) { return { st, links, look, error: err.message }; }
       });
     }
     function shareText(r) {
@@ -879,16 +946,16 @@
       else for (const b of r.backupsAdded) parts.push(b.name + ' also from ' + b.vendors.join(', '));
       return (parts.join('; ') || 'Nothing to add') + '.';
     }
-    function previewHtml(plan, empty, note) {
+    function previewHtml(plan, empty) {
       if (!plan) return '<p class="empty">' + empty + '</p>';
-      return plan.map(p => '<div class="prow"><b>' + esc(shortName(p.st)) + (note ? note(p.st) : '') + '</b>' +
+      return plan.map(p => '<div class="prow"><b>' + esc(shortName(p.st)) + '</b>' +
         (p.error ? '<span class="bad">' + esc(p.error) + '</span>'
           : '<span>' + esc(shareText(p.out.result)) + (p.out.result.skipped.length
             ? '<br><span class="muted">Skipped: ' + esc(few(p.out.result.skipped.map(s => s.name + ' (' + s.reason + ')'))) + '</span>' : '') + '</span>') + '</div>').join('');
     }
-    function barHtml(title, detail, btnId, btnText, enabled, statusId) {
+    function barHtml(title, detail, btnId, btnText, enabled, statusId, before) {
       return '<div class="bar-in"><div><div class="bar-title">' + esc(title) + '</div><div class="status" id="' + statusId + '" role="status">' + esc(detail) + '</div></div>' +
-        '<button type="button" class="btn primary big" id="' + btnId + '"' + (enabled ? '' : ' disabled') + '>' + esc(btnText) + '</button></div>';
+        '<div class="actions">' + (before || '') + '<button type="button" class="btn primary big" id="' + btnId + '"' + (enabled ? '' : ' disabled') + '>' + esc(btnText) + '</button></div></div>';
     }
 
     // ---- Views ----
@@ -1042,11 +1109,11 @@
       const bar = $('lib-bulk');
       bar.hidden = !ticked.length;
       if (!ticked.length) { bar.innerHTML = ''; return; }
-      bar.innerHTML = '<div class="bar-in"><div><div class="bar-title">' + plural(ticked.length, 'item') + ' ticked' + (ticked.length === items.length ? ': the whole library' : '') + '</div>' +
-        '<div class="status">' + esc(few(ticked.map(it => it.name))) + '</div></div>' +
-        '<div class="actions"><button type="button" class="linkbtn" id="lib-untick">Clear</button>' +
-        '<button type="button" class="btn danger-line" id="lib-rm-ticked"' + (S.busy ? ' disabled' : '') + '>Remove from the library</button>' +
-        '<button type="button" class="btn primary" id="lib-send-ticked"' + (S.busy ? ' disabled' : '') + '>Send ' + plural(ticked.length, 'item') + ' to stores</button></div></div>';
+      bar.innerHTML = '<div class="bar-in"><div class="bulk-go"><button type="button" class="btn primary" id="lib-send-ticked"' + (S.busy ? ' disabled' : '') + '>Set up stores from ' +
+        (ticked.length === 1 ? 'this item' : 'these ' + plural(ticked.length, 'item')) + '</button>' +
+        '<div><div class="bar-title">' + plural(ticked.length, 'item') + ' ticked' + (ticked.length === items.length ? ': the whole library' : '') +
+        ' <button type="button" class="linkbtn" id="lib-untick">Clear</button></div><div class="status">' + esc(few(ticked.map(it => it.name))) + '</div></div></div>' +
+        '<button type="button" class="btn danger-line" id="lib-rm-ticked"' + (S.busy ? ' disabled' : '') + '>Remove ' + ticked.length + ' from the library</button></div>';
     }
     function panelItem() {
       const items = libItems(S.lib);
@@ -1125,28 +1192,145 @@
       const items = libItems(key);
       return S.setupOnly ? items.filter(it => S.setupOnly.indexOf(lc(it.name)) >= 0) : items;
     }
-    function renderSetup() {
-      const key = S.setupLib, items = setupItems(key);
-      $('su-crumb').textContent = libName(key) + ' › ' + (S.setupOnly ? 'Send items' : 'Set up stores');
-      $('su-h').textContent = S.setupOnly ? 'Send ' + plural(items.length, 'item') + ' from the ' + libName(key) + ' library'
-                                          : 'Set up stores from the ' + libName(key) + ' library';
-      $('su-sub').textContent = (S.setupOnly ? few(items.map(it => it.name)) + '. ' : plural(items.length, 'item') + '. ') +
-        'They arrive with no par and no storage area, and wait in each store\'s Items page under Needs setup. ' +
-        'An item a store already has keeps its own setup and only gains the vendors it lacks.';
-      $('su-stores').innerHTML = pickerHtml('setup', true);
-      renderSetupWork();
+    // One setup, from the button that opened it to its save: what's listed and
+    // ticked, each store's vendors, days and where a new store copies from.
+    function newSetup(key) {
+      return { key, have: false, test: false, group: {}, map: {}, days: {}, from: {}, copy: {}, back: {}, check: false, seen: '' };
     }
-    function renderSetupWork() {
-      const key = S.setupLib, items = setupItems(key), stores = pickedStores('setup');
-      const [, side] = key.split('|');
-      $('su-vendors').innerHTML = vendorRowsHtml(items, stores);
-      const plan = rolloutPlan(items, (S.setupOnly ? 'Sent from the ' : 'Set up from the ') + libName(key) + ' library', stores);
+    const isNewStore = st => usable(st) && !st.tables.items.length;
+    const hasItem = (st, name) => st.tables.items.some(x => lc(x.name) === lc(name));
+    // The library's items for one store: what it deleted stays out (dropped)
+    // unless the person adds it back (back).
+    function setupItemsAt(items, st, su) {
+      const gone = new Set((st.dropped || []).map(x => lc(x.name)));
+      const again = items.filter(it => gone.has(lc(it.name)) && !hasItem(st, it.name)).map(it => it.name);
+      return su.back[st.slug] ? { items, dropped: [], back: again } : { items: items.filter(it => again.indexOf(it.name) < 0), dropped: again, back: [] };
+    }
+    // The stores a new store can copy from: real ones of its concept and side with areas.
+    function modelsFor(st) {
+      return storesOf(st.concept).filter(o => o.slug !== st.slug && !o.isTest && o.side === st.side && usable(o) && o.tables.areas.length);
+    }
+    // Where a store copies from: a store, null (nothing), or undefined: asked and not answered yet.
+    function setupFrom(su, st) {
+      if (!isNewStore(st) || su.from[st.slug] === 'none') return null;
+      return modelsFor(st).find(o => o.slug === su.from[st.slug]);
+    }
+    function copyOf(su, st) { return su.copy[st.slug] || (su.copy[st.slug] = { places: true, days: true, pars: false }); }
+    // What's listed, and what's ticked of it, worked out again each time: a
+    // tick holds only while its store stays listed in the same group, so
+    // nothing hidden, or filled meanwhile, can be in the save.
+    function setupStores() {
+      const su = S.su, [concept, side] = su.key.split('|'), all = storesOf(concept), mine = all.filter(s => s.side === side);
+      const g = { fresh: mine.filter(s => !s.isTest && isNewStore(s)), have: mine.filter(s => !s.isTest && !isNewStore(s)), test: mine.filter(s => s.isTest),
+                  other: all.filter(s => !s.isTest && s.side !== side) };
+      const was = su.group, pick = {};
+      su.group = {};
+      for (const [name, list] of [['fresh', g.fresh], ['have', su.have ? g.have : []], ['test', su.test ? g.test : []]]) {
+        for (const s of list) { su.group[s.slug] = name; pick[s.slug] = was[s.slug] === name ? !!S.pick.setup[s.slug] : name === 'fresh'; }
+      }
+      S.pick.setup = pick;
+      g.listed = mine.filter(s => su.group[s.slug]);
+      g.picked = g.listed.filter(s => pick[s.slug] && usable(s));
+      return g;
+    }
+    function renderSetup() {
+      const key = S.setupLib, items = setupItems(key), [concept, side] = key.split('|');
+      if (!S.su || S.su.key !== key) S.su = newSetup(key);
+      const su = S.su, g = setupStores(), lib = libraryOf(key), n = g.picked.length;
+      const what = S.setupOnly ? (items.length === 1 ? 'this item' : 'these ' + plural(items.length, 'item')) + ' of the ' : 'the ';
+      const plan = rolloutPlan(items, 'Set up from ' + (S.setupOnly ? plural(items.length, 'item') + ' of ' : '') + 'the ' + libName(key) + ' library', g.picked, '', su);
       S.setupPlan = plan;
-      $('su-preview').innerHTML = previewHtml(plan, 'Pick the stores in step 1.',
-        st => (st.side && st.side !== side ? ' <span class="tag warn">' + esc(st.side) + '</span>' : ''));
-      const ok = plan && !plan.some(p => p.error) && plan.some(p => p.out.ops.length);
-      $('su-bar').innerHTML = barHtml(plural(items.length, 'item') + ' to ' + plural(stores.length, 'store'), 'Every store or none. Each store sees one change it can undo.',
-        'su-save', !stores.length ? 'Pick stores first' : S.setupOnly ? 'Send to ' + plural(stores.length, 'store') : 'Set up ' + plural(stores.length, 'store'), ok && !S.busy, 'su-status');
+      if (!plan) su.check = false;
+      $('su-crumb').textContent = libName(key) + ' › Set up stores';
+      $('su-h').textContent = 'Set up stores from ' + what + libName(key) + ' library';
+      $('su-sub').textContent = (S.setupOnly ? few(items.map(it => it.name)) + '. ' : plural(items.length, 'item') + '. ') +
+        'They arrive with no par and no storage area, and wait in each store\'s Items page under Needs setup. A new store can copy its areas, days and pars from another store. ' +
+        'An item a store already has keeps its own setup and only gains the vendors it lacks. Nothing is taken off a store.';
+      $('su-stores').hidden = $('su-vs').hidden = su.check; $('su-pv').hidden = !su.check;
+      const group = (title, list, none) => '<div class="group"><div class="eyebrow">' + title + '</div>' + (list.length
+        ? '<div class="tiles">' + list.map(s => tileHtml('setup', s)).join('') + '</div>' : '<p class="empty">' + none + '</p>') + '</div>';
+      const sides = SIDES.filter(x => x !== side).map(x => [g.other.filter(s => s.side === x).length, x]).filter(x => x[0]);
+      const unsided = g.other.filter(s => SIDES.indexOf(s.side) < 0).length;
+      $('su-stores').innerHTML = '<div class="card-head"><div class="step-title"><span class="step">1</span><h2>Stores</h2></div>' +
+        '<span class="muted strong">' + n + ' of ' + g.listed.length + ' picked</span></div>' +
+        '<div class="picker-row"><div class="concept"><span class="mark">' + markHtml(concept) + '</span><b style="font-size:16px">' + esc(libName(key)) + '</b></div></div>' +
+        group('NEW STORES, WITH NO ITEMS YET', g.fresh, 'No new ' + esc(libName(key)) + ' store. Make one in HQ → Stores → New store.') +
+        (g.have.length ? '<label class="check wide"><input type="checkbox" id="su-have"' + (su.have ? ' checked' : '') + '>Also update stores that already have items (' + g.have.length + ')</label>' : '') +
+        (su.have && g.have.length ? group('STORES THAT ALREADY HAVE ITEMS', g.have) : '') +
+        (g.test.length ? '<label class="check wide"><input type="checkbox" id="su-test"' + (su.test ? ' checked' : '') + '>Show test stores (' + g.test.length + ')</label>' : '') +
+        (su.test && g.test.length ? group('TEST STORES (COPIES NO ONE ORDERS FROM)', g.test) : '') +
+        sides.map(x => '<p class="help">The ' + plural(x[0], x[1] + ' store') + (x[0] === 1 ? ' isn\'t' : ' aren\'t') + ' listed: this is the ' + esc(side) + ' library.</p>').join('') +
+        (unsided ? '<p class="help">' + plural(unsided, 'store') + ' with no side (BOH or FOH) ' + (unsided === 1 ? 'isn\'t' : 'aren\'t') + ' listed either.</p>' : '');
+      const fresh = g.picked.filter(isNewStore);
+      $('su-copy').hidden = su.check || !fresh.length;
+      $('su-copy-in').innerHTML = fresh.map(copyHtml).join('');
+      $('su-vs-n').textContent = fresh.length ? '3' : '2';
+      $('su-vendors').innerHTML = vendorRowsHtml(items, g.picked, su);
+      renderSetupCheck(plan, lib);
+      const stale = S.setupStale === S.data, title = plural(items.length, 'item') + ' to ' + plural(n, 'store');
+      const notRead = 'HQ couldn\'t read the stores again after the last save: reload the page first.';
+      if (!su.check) {
+        const ask = fresh.filter(st => setupFrom(su, st) === undefined).map(shortName);
+        $('su-bar').innerHTML = barHtml(title, stale ? notRead : ask.length ? 'Say in step 2 what ' + ask.join(', ') + ' copies.' : 'Next: what each store gets. Nothing is saved yet.',
+          'su-next', n ? 'Check ' + plural(n, 'store') : 'Pick stores first', plan && !ask.length && !stale, 'su-status');
+        return;
+      }
+      const ok = !stale && !plan.some(p => p.error) && plan.some(p => p.out.ops.length) && (!su.looks || su.seen === su.sig);
+      $('su-bar').innerHTML = barHtml(title, stale ? notRead : su.looks && su.seen !== su.sig ? 'Read what needs a look, and tick the box under it.' : 'Every store or none. Each store sees one change it can undo.',
+        'su-save', 'Set up ' + plural(n, 'store'), ok && !S.busy, 'su-status', '<button type="button" class="btn big" id="su-back">Back</button>');
+    }
+    // A new store's question: which store it copies from, and what.
+    function copyHtml(st) {
+      const su = S.su, from = setupFrom(su, st), models = modelsFor(st), nm = esc(shortName(st)), c = copyOf(su, st);
+      const tick = (k, title, text) => '<label class="check wide"><input type="checkbox" data-sucopy="' + esc(st.slug + '|' + k) + '"' + (c[k] ? ' checked' : '') + '><span><b>' + title + '</b> ' + text + '</span></label>';
+      return '<div class="vrow"><label class="field" style="max-width:420px">' + nm + ': copy from<span class="select"><select data-sufrom="' + esc(st.slug) + '">' +
+        (from === undefined ? '<option value="" selected disabled>Choose</option>' : '') +
+        models.map(o => '<option value="' + esc(o.slug) + '"' + (from === o ? ' selected' : '') + '>' + esc(shortName(o)) + ' (' + plural(o.tables.areas.length, 'storage area') + ')</option>').join('') +
+        '<option value="none"' + (from === null ? ' selected' : '') + '>Nothing: the store sets them up itself</option></select>' + CHEV + '</span></label>' +
+        (!models.length ? '<p class="help">No other ' + esc(libName(su.key)) + ' store has storage areas to copy.</p>' : '') +
+        (from ? tick('places', 'Storage areas and the count order.', 'All its areas, in its order. An item it has too goes to the same area and place; the rest wait in Needs setup.') +
+          tick('days', 'Delivery days.', 'For a new vendor this store\'s other side has no days for. They\'re shown in step 3, and you can change them there.') +
+          tick('pars', 'Pars.', 'These are ' + esc(shortName(from)) + '\'s own numbers. Not ticked, every par stays empty until the store sets it.') : '') + '</div>';
+    }
+    // The last step, from the plan that is sent: each store, what it gets, and
+    // by name what needs a look. The tick holds for exactly this plan.
+    function renderSetupCheck(plan, lib) {
+      const su = S.su;
+      su.sig = ''; su.looks = 0;
+      if (!plan) { $('su-preview').innerHTML = ''; return; }
+      su.sig = JSON.stringify([lib.version, plan.map(p => [p.st.slug, p.look, p.links, p.out && p.out.ops, p.error].map(x => (x && x.from ? Object.assign({}, x, { from: x.from.slug }) : x)))]);
+      const li = list => '<ul class="su-list">' + list.map(x => '<li>' + x + '</li>').join('') + '</ul>';
+      $('su-preview').innerHTML = plan.map(p => {
+        const head = '<div class="vrow"><div class="vrow-head"><b>' + esc(storeName(p.st)) + '</b></div>';
+        if (p.error) return head + '<p class="bad">' + esc(p.error) + '</p></div>';
+        const r = p.out.result, k = p.look, copied = r.copied, says = [], looks = [], all = names => esc(names.join(', '));
+        const at = k.from && esc(shortName(k.from)), added = r.itemsAdded.length;
+        const adds = [[r.vendorsAdded, 'vendor'], [r.itemsAdded, 'item'], [(copied || {}).areasAdded || [], 'storage area']].filter(x => x[0].length).map(x => plural(x[0].length, x[1]));
+        says.push(adds.length ? 'Adds ' + adds.join(', ') + '.' : 'Adds nothing new.');
+        if (added && copied && copied.placed) says.push(plural(copied.placed, 'item') + (copied.placed === 1 ? ' goes' : ' go') + ' where ' + at + ' keeps ' + (copied.placed === 1 ? 'it' : 'them') + ', on the count lists.');
+        else if (added) says.push('The new items have no storage area: they wait in Needs setup.');
+        if (added && !(copied && copied.pars)) says.push('No par on the new items: the store sets them.');
+        const dayed = k.days.filter(x => x.days.some(Boolean)), dayless = k.days.filter(x => !x.days.some(Boolean));
+        if (dayed.length) says.push('New vendors and their delivery days: ' + esc(dayed.map(x => x.name + ' (' + DAY3.filter((d, i) => x.days[i]).join(', ') + ')').join('; ')) + '.');
+        if (r.backupsAdded.length) says.push('Items it has that gain a vendor: ' + esc(r.backupsAdded.map(b => b.name + ' (' + b.vendors.join(', ') + ')').join('; ')) + '.');
+        const here = r.skipped.filter(s => s.reason === 'already here').length, rest = r.skipped.filter(s => s.reason !== 'already here');
+        if (here) says.push(plural(here, 'item') + ' already here: left as ' + (here === 1 ? 'it is.' : 'they are.'));
+        if (rest.length) says.push('Skipped: ' + esc(rest.map(s => s.name + ' (' + s.reason + ')').join(', ')) + '.');
+        const left = k.itself.filter(x => x.left).map(x => x.name), kept = k.itself.filter(x => !x.left).map(x => x.name);
+        if (k.back.length) looks.push('<b>Deleted here before, and added back:</b> ' + all(k.back) + '.');
+        if (left.length) looks.push('<b>Left out, it\'s this store itself:</b> ' + all(left) + '.');
+        if (kept.length) looks.push('<b>This store itself, and you chose to use it as a vendor here:</b> ' + all(kept) + '.');
+        if (k.noVendor.length) looks.push('<b>Not added, no vendor left for ' + (k.noVendor.length === 1 ? 'it' : 'them') + ' here:</b> ' + all(k.noVendor) + '.');
+        if (dayless.length) looks.push('<b>No delivery day:</b> ' + all(dayless.map(x => x.name)) + '. Each one stays off Today until someone sets its days.');
+        if (copied && copied.unplaced.length) looks.push('<b>No place at ' + at + ', so ' + (copied.unplaced.length === 1 ? 'it waits' : 'they wait') + ' in Needs setup:</b> ' + all(copied.unplaced) + '.');
+        if (copied && copied.pars) looks.push('<b>Pars copied from ' + at + ':</b> ' + plural(copied.pars, 'item') + ' get ' + at + '\'s own numbers.');
+        if (copied && copied.parsLeft.length) looks.push('<b>Par left empty, ' + at + ' has another pack or lists it twice:</b> ' + all(copied.parsLeft) + '.');
+        su.looks += looks.length;
+        const gone = k.dropped.length || k.back.length;
+        return head + li(says) + (gone ? '<label class="check wide"><input type="checkbox" data-suback="' + esc(p.st.slug) + '"' + (k.back.length ? ' checked' : '') + '><span>Add back the ' +
+            plural(gone, 'item') + ' this store deleted.' + (k.dropped.length ? ' Left out now: ' + all(k.dropped) + '.' : '') + '</span></label>' : '') +
+          (looks.length ? '<div class="warnbox">Needs a look' + li(looks) + '</div>' : '') + '</div>';
+      }).join('') + (su.looks ? '<label class="check wide su-seen"><input type="checkbox" id="su-seen"' + (su.seen === su.sig ? ' checked' : '') + '><b>I looked at everything that needs a look.</b></label>' : '');
     }
 
     // ---- Add a vendor ----
@@ -1195,7 +1379,9 @@
     // libraries: whole libraries saved in the same save (schema v12); sent
     // only when there are some, so the other saves work on v11 too.
     // lto: the LTO's action (schema v14), its record kept in the same save.
-    async function save(plan, statusId, reset, libraries, lto) {
+    // library: the one a setup was made from (schema v45). Sent only once the
+    // database takes it: its stores come with `dropped` then.
+    async function save(plan, statusId, reset, libraries, lto, library) {
       if (!plan || S.busy) return false;
       const had = S.data;
       const changes = plan.filter(p => p.out && p.out.ops.length).map(p => ({ slug: p.st.slug, label: p.out.label, ops: p.out.ops }));
@@ -1203,6 +1389,7 @@
       const params = { p_token: S.token, p_changes: changes, p_links: links };
       if ((libraries && libraries.length) || lto) params.p_libraries = libraries || [];
       if (lto) params.p_lto = lto;
+      if (library && S.data.stores.some(s => s.dropped)) params.p_library = { concept: library.concept, side: library.side, version: library.version };
       const say = (cls, text) => { const el = $(statusId); if (el) { el.className = 'status' + (cls ? ' ' + cls : ''); el.textContent = text; } };
       S.busy = true; say('', 'Saving…');
       try {
@@ -1213,6 +1400,9 @@
           const fresh = await load().catch(() => false);
           say('bad', r.error === 'CONFLICT'
             ? 'Something changed since HQ loaded it (' + (r.detail || '') + '). Nothing was saved anywhere. ' + (fresh ? 'HQ reloaded: check and save again.' : 'Reload the page, then save again.')
+            : r.error === 'LIBRARY_CHANGED'
+            ? 'The ' + libName(libKey(library.concept, library.side)) + ' library changed since HQ loaded it (' + (r.detail || '') + '). Nothing was saved anywhere. ' +
+              (fresh ? 'HQ read it again: this is what the stores would get now. Check it and save again.' : 'Reload the page, then start again.')
             : 'Nothing was saved anywhere: ' + r.error);
           return false;
         }
@@ -1276,6 +1466,12 @@
       if (tile) { const v = t.getAttribute('data-view'); S.pick[v][tile] = !S.pick[v][tile]; return renderStoresChanged(v); }
       const day = t.getAttribute('data-newday');
       if (day != null) { const i = Number(t.getAttribute('data-i')); S.newDays[day][i] = !S.newDays[day][i]; delete S.daysFrom[day]; return renderWork(); }
+      const suday = t.getAttribute('data-suday');
+      if (suday != null) {
+        const cut = suday.indexOf('|'), days = setupDays(S.su, storeBy(suday.slice(0, cut)), suday.slice(cut + 1)).days.slice(), i = Number(t.getAttribute('data-i'));
+        days[i] = !days[i]; S.su.days[suday] = days;
+        return renderSetup();
+      }
       // Roll out
       if (t.id === 'ro-add') { S.rows.push(blankRow()); renderRolloutItems(); renderRolloutWork(); return; }
       const drop = t.getAttribute('data-drop');
@@ -1346,8 +1542,7 @@
       }
       if (t.id === 'lib-setup-btn' || t.id === 'lib-send-ticked') {
         S.setupOnly = t.id === 'lib-send-ticked' ? libTicked().map(it => lc(it.name)) : null;
-        S.setupLib = S.lib; S.concept.setup = S.lib.split('|')[0]; S.pick.setup = {};
-        $('su-status') && ($('su-status').textContent = '');
+        S.setupLib = S.lib; S.su = newSetup(S.lib);
         go('setup'); return;
       }
       if (t.id === 'lib-untick') { S.libTick = {}; return renderLibTicks(); }
@@ -1363,7 +1558,16 @@
         return;
       }
       // Set up
-      if (t.id === 'su-save') { save(S.setupPlan, 'su-status', () => { S.pick.setup = {}; }, null); return; }
+      if (t.id === 'su-next' || t.id === 'su-back') { S.su.check = t.id === 'su-next'; renderSetup(); window.scrollTo(0, 0); return; }
+      if (t.id === 'su-save') {
+        if (S.busy) return;
+        const had = S.data;
+        t.disabled = true;
+        await save(S.setupPlan, 'su-status', () => { S.su = newSetup(S.setupLib); }, null, null, libraryOf(S.setupLib));
+        // Not read again since: this plan, or the same stores, can't be sent once more.
+        if (S.data === had) { S.setupStale = had; const b = $('su-save'); if (b) b.disabled = true; }
+        return;
+      }
       // Add a vendor
       const vday = t.getAttribute('data-vday');
       if (vday != null) { S.vDays[Number(vday)] = !S.vDays[Number(vday)]; t.setAttribute('aria-pressed', S.vDays[Number(vday)]); $('v-explain').textContent = explainDays(S.vDays); return renderVendorWork(); }
@@ -1394,7 +1598,14 @@
       const cv = t.getAttribute('data-concept');
       if (cv) { S.concept[cv] = t.value; S.pick[cv] = {}; return renderStoresChanged(cv); }
       const mp = t.getAttribute('data-map');
-      if (mp) { S.map[mp] = t.value; return renderWork(); }
+      if (mp) { (S.view === 'setup' ? S.su.map : S.map)[mp] = t.value; return renderWork(); }
+      // Set up
+      if (t.id === 'su-have' || t.id === 'su-test') { S.su[t.id.slice(3)] = t.checked; return renderSetup(); }
+      if (t.id === 'su-seen') { S.su.seen = t.checked ? S.su.sig : ''; return renderSetup(); }
+      const sf = t.getAttribute('data-sufrom'), sc = t.getAttribute('data-sucopy'), sb = t.getAttribute('data-suback');
+      if (sf) { S.su.from[sf] = t.value; return renderSetup(); }
+      if (sc) { const [slug, k] = sc.split('|'); copyOf(S.su, storeBy(slug))[k] = t.checked; return renderSetup(); }
+      if (sb) { S.su.back[sb] = t.checked; return renderSetup(); }
       const main = t.getAttribute('data-main');
       if (main != null) { const r = S.rows[Number(main)]; r.vendor = t.value; r.backups = r.backups.filter(b => lc(b) !== lc(t.value)); renderRolloutItems(); return renderRolloutWork(); }
       if (LT && LT.change(t)) return;
@@ -1423,12 +1634,12 @@
     function resetLibView(keepStatus) { S.libSel = 0; S.panel = null; S.libQ = ''; S.libFilter = 'all'; S.libTick = {}; if (!keepStatus) libStatus('', ''); }
     function renderStoresChanged(view) {
       if (view === 'rollout') { $('ro-stores').innerHTML = pickerHtml('rollout'); renderRolloutItems(); return renderRolloutWork(); }
-      if (view === 'setup') { $('su-stores').innerHTML = pickerHtml('setup', true); return renderSetupWork(); }
+      if (view === 'setup') return renderSetup();
       if (view === 'vendor') { $('vd-stores').innerHTML = pickerHtml('vendor'); return renderVendorWork(); }
     }
     function renderWork() {
       if (S.view === 'rollout') renderRolloutWork();
-      if (S.view === 'setup') renderSetupWork();
+      if (S.view === 'setup') renderSetup();
       if (S.view === 'ltos' && LT) LT.render();
     }
 

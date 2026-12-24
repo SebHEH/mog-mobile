@@ -1,0 +1,376 @@
+'use strict';
+// GATE: HQ's setup of stores from a library, and the Libraries bar with ticked
+// items (HQ audit 2026-12-24, P0 1 to 3 and 5).
+//
+// The whole HQ page (template/hq/index.html, with the real catalogEdit.js and
+// ltos.js) runs under Node on a small stand-in for the browser's page, signed
+// in, against tests/fake_supabase.js. The scenarios press what a person
+// presses and read what the page shows, sends and what the store then holds:
+//   - offered:  new stores listed and ticked, filled ones behind a tick, test
+//     stores behind another, the other side never; nothing hidden is saved;
+//   - copy:     a new store has to say where it copies from; areas, places and
+//     days come from there, pars only when ticked, and one Undo takes it all;
+//   - look:     deleted items, a transfer vendor that is the store itself, an
+//     item with no vendor left, a vendor with no day: by name, before the save;
+//   - save:     a double press sends once; a refusal shows the plan again; the
+//     old plan is never sent; a database without v45 still works;
+//   - bar:      the setup and the removal at opposite ends, the same words.
+//
+// A passing run ends with "hq_setup: ALL PASS". world() is also what the
+// browser check of this page runs on.
+
+const vm = require('vm');
+const F = require('./fake_apps_script.js');
+const { FakeSupabase } = require('./fake_supabase.js');
+
+const PAGE = 'template/hq/index.html', CEF = 'template/editor/catalogEdit.js', LTF = 'template/hq/ltos.js';
+const PASS = 'correct horse battery';
+const clone = x => JSON.parse(JSON.stringify(x));
+const NONE = [0, 0, 0, 0, 0, 0, 0];
+const day = (...on) => NONE.map((x, i) => (on.indexOf(i) >= 0 ? 7 : 0));
+
+const LIB = [
+  { name: 'Lime', pack: 'CS', vendor: 'Sysco', backups: ['B&T'], notes: '' },
+  { name: 'Salt', pack: 'CS', vendor: 'B&T', backups: [], notes: '' },
+  { name: 'Mint', pack: 'EA', vendor: 'Sysco', backups: [], notes: '' },
+  { name: 'Rice', pack: '50 LB', vendor: 'Sysco', backups: [], notes: '' },
+  { name: 'Yuzu', pack: 'EA', vendor: 'Sysco', backups: [], notes: '' },
+  { name: 'Dough', pack: 'BAG', vendor: 'Transfer (Rosslyn)', backups: ['Sysco'], notes: '' },
+  { name: 'House sauce', pack: 'QT', vendor: 'Transfer (Rosslyn)', backups: [], notes: '' },
+  { name: 'Zest', pack: 'EA', vendor: 'Zed Farms', backups: [], notes: '' }
+];
+const item = (n, name, v, eligible, par, pack) => ({ id: 'ITEM-000' + n, name, primaryVendor: v, pack: pack || 'CS', par, active: true, useMult: true,
+  notes: '', sku: '', category: '', eligible, seq: n });
+const at = (vendor, n, area, shelfOrder, seq) => ({ vendor, id: 'ITEM-000' + n, area, shelfOrder, seq });
+// Rosslyn BOH: Mint before Lime on Sysco's list, and Rice in another pack.
+const ROSSLYN = () => ({
+  vendors: [{ name: 'Sysco', mults: day(0, 3), cutoff: null }, { name: 'B&T', mults: day(2), cutoff: null }],
+  areas: [{ name: 'Walk-in', ord: 10 }, { name: 'Dry Storage', ord: 20 }, { name: 'Freezer', ord: 30 }],
+  items: [item(1, 'Lime', 'Sysco', ['Sysco', 'B&T'], 3), item(2, 'Salt', 'B&T', ['B&T'], 2), item(3, 'Mint', 'Sysco', ['Sysco'], 6, 'EA'),
+          item(4, 'Rice', 'Sysco', ['Sysco'], 9, '25 LB'), item(5, 'Yuzu', 'Sysco', ['Sysco'], null, 'EA')],
+  pickRows: [at('Sysco', 3, 'Walk-in', 10, 1), at('Sysco', 1, 'Walk-in', 20, 2), at('B&T', 1, 'Walk-in', 10, 3), at('B&T', 2, 'Dry Storage', 10, 4),
+             at('Sysco', 4, 'Dry Storage', 10, 5), at('Sysco', 5, 'Freezer', 10, 6)]
+});
+const EMPTY = () => ({ vendors: [], areas: [], items: [], pickRows: [] });
+
+function world() {
+  const sb = new FakeSupabase(Date.UTC(2026, 11, 24, 15));
+  sb.hqState().users.set('Ana', { pass: PASS, invite: null, inviteExpires: 0, fail: 0, lockedUntil: 0, roles: ['hq'] });
+  const foh = () => Object.assign(EMPTY(), { vendors: [{ name: 'Sysco Foods', mults: day(1), cutoff: null }] });
+  for (const [slug, location, side, isTest, tables] of [
+    ['rpnew', 'Roll Play Fairfax BOH', 'BOH', false, EMPTY()], ['rpnewf', 'Roll Play Fairfax FOH', 'FOH', false, foh()],
+    ['rpr', 'Roll Play Rosslyn BOH', 'BOH', false, ROSSLYN()], ['rprfo', 'Roll Play Rosslyn FOH', 'FOH', false, foh()],
+    ['rptest', 'Roll Play Rosslyn BOH (TEST)', 'BOH', true, ROSSLYN()]]) {
+    sb.provision(slug);
+    const s = sb.stores.get(slug);
+    Object.assign(s, { profile: { timeZone: 'America/New_York', location, abbr: slug.toUpperCase(), concept: 'roll-play' }, side, isTest,
+      phoneDirect: true, editorDirect: true, closeDirect: true, version: 1, pins: { pin: '4321', master: '9999' }, recipients: [], tables });
+  }
+  // Rosslyn BOH deletes Yuzu, as its own Manage page does.
+  const r = sb.stores.get('rpr'), CE = loadCE(F.source(null, CEF)), del = CE.call(r.tables, 'commitDeleteItem', ['ITEM-0005']);
+  sb.handle('mog_editor_apply', { p_token: editor(sb, 'rpr'), p_label: del.label, p_by: 'KM', p_ops: del.ops });
+  if (r.tables.items.length !== 4) throw new Error('world: Yuzu is still there');
+  sb.hqState().libraries.set('roll-play|BOH', { concept: 'roll-play', side: 'BOH', version: 3, items: clone(LIB), updatedAt: new Date(sb.nowMs).toISOString(), updatedBy: 'HQ · Ana' });
+  return sb;
+}
+const editor = (sb, slug) => sb.handle('mog_editor_login', { p_slug: slug, p_pin: '4321' }).data.token;
+const signIn = sb => sb.handle('mog_hq_login', { p_name: 'Ana', p_passphrase: PASS }).data.token;
+function loadCE(text) { const ctx = { window: {}, module: undefined }; vm.createContext(ctx); vm.runInContext(text, ctx, { filename: CEF }); return ctx.window.CatalogEdit || ctx.CatalogEdit; }
+
+// ---- The page on a stand-in for the browser's ----
+const un = s => String(s).replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+function parse(tag) {
+  const attrs = {};
+  for (const m of tag.replace(/^<\w+/, '').matchAll(/([\w-]+)(?:="([^"]*)")?/g)) attrs[m[1]] = m[2] === undefined ? '' : un(m[2]);
+  const el = { id: attrs.id || '', value: attrs.value || '', checked: 'checked' in attrs, disabled: 'disabled' in attrs, textContent: '', className: '', focus() {},
+    getAttribute: k => (k in attrs ? attrs[k] : null), hasAttribute: k => k in attrs };
+  el.closest = () => el;
+  return el;
+}
+async function open(src, sb, opts) {
+  opts = opts || {};
+  const html = src[PAGE], hosts = {}, on = {}, sent = [], o = { sent, sb, lose: false, down: false };
+  const cut = html.lastIndexOf('<script>'), body = html.slice(0, cut), script = html.slice(cut + 8, html.lastIndexOf('</script>'));
+  // An element with an id, in the page or in what the page wrote into one.
+  const host = tag => {
+    const el = parse(tag);
+    let inner = '', kids = [];
+    Object.defineProperty(el, 'innerHTML', { get: () => inner, set: v => { inner = String(v); kids.forEach(k => { hosts[k].innerHTML = ''; delete hosts[k]; }); kids = add(inner); } });
+    el.hidden = el.hasAttribute('hidden'); el.classList = { toggle() {}, add() {}, remove() {} }; el.style = {};
+    return el;
+  };
+  const add = text => Array.from(text.matchAll(/<\w+[^>]*\sid="([\w-]+)"[^>]*>/g)).map(m => { hosts[m[1]] = host(m[0]); return m[1]; });
+  add(body);
+  // The setup's and the library's own boxes first: every view stays in the page.
+  const order = () => Object.keys(hosts).sort((a, b) => /^(su|lib)-/.test(b) - /^(su|lib)-/.test(a)).map(k => hosts[k]);
+  const findTag = re => { for (const h of order()) for (const m of h.innerHTML.matchAll(/<(?:button|input|select)\b[^>]*>/g)) if (re.test(m[0])) return hosts[parse(m[0]).id] || parse(m[0]); return null; };
+  const byId = id => hosts[id] || null;
+  const store = new Map([['mog_hq_token', signIn(sb)], ['mog_hq_roles', '["hq"]']]);
+  const storage = { getItem: k => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k) };
+  const none = { getItem: () => null, setItem() {}, removeItem() {} };
+  const concepts = { 'roll-play': 'Roll Play', teasnyou: 'Teas\'n You' };
+  const ctx = { console, setTimeout, clearTimeout, AbortController, URL, location: { reload() {} }, sessionStorage: storage, localStorage: none, scrollTo() {}, confirm: () => true,
+    document: { getElementById: byId, querySelectorAll: () => [], querySelector: () => null, addEventListener: (k, f) => { on[k] = f; }, body: {} },
+    fetch: async (url, q) => {
+      const fn = url.split('/rpc/')[1], p = JSON.parse(q.body);
+      if (fn === 'mog_hq_apply') { sent.push(p); await new Promise(r => setImmediate(r)); }
+      if (o.down) throw new Error('Failed to fetch');
+      const r = sb.handle(fn, p);
+      if (opts.v44 && fn === 'mog_hq_data') for (const s of r.data.stores) delete s.dropped;
+      if (o.lose && fn === 'mog_hq_apply') { o.lose = false; o.down = true; throw new Error('Failed to fetch'); }
+      return { status: 200, text: async () => JSON.stringify(r) };
+    } };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  ctx.MOG_HQ = { url: 'https://fake.test', key: 'k', concepts };
+  vm.runInContext(src[CEF], ctx, { filename: CEF });
+  vm.runInContext(src[LTF], ctx, { filename: LTF });
+  vm.runInContext(F.plant(script, '    resume();\n  })();', '    window.T = { S, renderAll, rolloutPlan, vendorRowsHtml, storeBy };\n    resume();\n  })();'), ctx, { filename: PAGE });
+  o.idle = async () => { for (let i = 0; i < 30; i++) await new Promise(r => setImmediate(r)); };
+  await o.idle();
+  o.T = ctx.T;
+  o.html = id => hosts[id].innerHTML;
+  o.text = id => un((hosts[id].innerHTML || hosts[id].textContent || '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+  const find = (attr, value) => findTag(new RegExp('\\s' + attr + '="' + String(value).replace(/&/g, '&amp;').replace(/[|()\\.]/g, '\\$&') + '"'));
+  o.find = find;
+  // A press: a real one can't reach a button that isn't there, or is off.
+  o.click = (attr, value) => { const t = hosts[value] && attr === 'id' ? hosts[value] : find(attr, value); if (!t) throw new Error('nothing to press: ' + attr + '=' + value); return on.click({ target: t }); };
+  o.set = (attr, value, to) => {
+    const t = find(attr, value);
+    if (!t) throw new Error('nothing to set: ' + attr + '=' + value);
+    if (typeof to === 'boolean') t.checked = to; else t.value = to;
+    on.change({ target: t });
+  };
+  o.tiles = () => Array.from(o.html('su-stores').matchAll(/<button[^>]*data-tile="(\w+)"[^>]*aria-pressed="(\w+)"/g)).map(m => m[1] + (m[2] === 'true' ? '+' : '')).join(' ');
+  o.press = async (...a) => { await o.click(...a); await o.idle(); };
+  ctx.T.S.view = 'libraries'; ctx.T.S.lib = 'roll-play|BOH';
+  ctx.T.renderAll();
+  return o;
+}
+async function openSetup(src, sb, opts) {
+  const o = await open(src, sb, opts);
+  await o.press('id', 'lib-setup-btn');
+  return o;
+}
+const looks = o => (o.html('su-preview').match(/<div class="warnbox">[\s\S]*?<\/ul>/g) || []).map(x => un(x.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ')).join(' || ');
+const lists = tb => tb.vendors.map(v => v.name + ': ' + tb.pickRows.filter(r => r.vendor === v.name).sort((a, b) => a.seq - b.seq)
+  .map(r => r.area + '/' + tb.items.find(i => i.id === r.id).name).join(', ')).join(' | ');
+
+const SCENARIOS = {
+  async offered(src, bad) {
+    const o = await openSetup(src, world());
+    if (o.tiles() !== 'rpnew+') bad('at first: only the new store, ticked', o.tiles());
+    if (o.text('su-stores').indexOf("The 2 FOH stores aren't listed: this is the BOH library.") < 0) bad('the other side\'s line', o.text('su-stores'));
+    if (!/Also update stores that already have items \(1\)/.test(o.text('su-stores')) || !/Show test stores \(1\)/.test(o.text('su-stores'))) bad('the two ticks', o.text('su-stores'));
+    o.set('id', 'su-have', true);
+    if (o.tiles() !== 'rpnew+ rpr') bad('stores with items: listed, not ticked', o.tiles());
+    await o.press('data-tile', 'rpr');
+    if (o.tiles() !== 'rpnew+ rpr+') bad('a store with items can be ticked', o.tiles());
+    o.set('id', 'su-have', false);
+    if (o.T.S.setupPlan.map(p => p.st.slug).join() !== 'rpnew') bad('a store no longer listed is still in the save', o.T.S.setupPlan.map(p => p.st.slug).join());
+    o.set('id', 'su-have', true);
+    if (o.tiles() !== 'rpnew+ rpr') bad('listed again: not ticked by itself', o.tiles());
+    o.set('id', 'su-test', true);
+    if (o.tiles() !== 'rpnew+ rpr rptest') bad('test stores: listed, not ticked', o.tiles());
+    o.T.S.pick.setup.rprfo = true;   // as a page left open would
+    o.set('id', 'su-test', false);
+    if (o.T.S.setupPlan.some(p => p.st.slug === 'rprfo')) bad('a store of the other side got into the save');
+    const forced = o.T.rolloutPlan(clone(LIB), 'x', [o.T.storeBy('rprfo')], '', o.T.S.su);
+    if (forced[0].out || !/Not a Roll Play BOH store/.test(forced[0].error || '')) bad('the plan itself takes a store of the other side', forced[0].error);
+    // The new store is filled meanwhile, in the same browser session.
+    o.sb.stores.get('rpnew').tables = ROSSLYN();
+    o.T.S.data = o.sb.handle('mog_hq_data', { p_token: o.T.S.token }).data;
+    o.set('id', 'su-have', true);
+    if (o.tiles() !== 'rpnew rpr') bad('a store filled meanwhile keeps its tick', o.tiles());
+  },
+  async copy(src, bad) {
+    const sb = world(), o = await openSetup(src, sb), before = clone(sb.stores.get('rpnew').tables);
+    if (!o.find('id', 'su-next').disabled || !/Say in step 2 what Fairfax BOH copies/.test(o.text('su-bar'))) bad('"Copy from" can be left unanswered', o.text('su-bar'));
+    if (/value="(rptest|rprfo|rpnew)"/.test(o.html('su-copy-in'))) bad('a test store, the other side or the store itself offered to copy from');
+    o.set('data-sufrom', 'rpnew', 'rpr');
+    if (!o.find('data-sucopy', 'rpnew|places').checked || !o.find('data-sucopy', 'rpnew|days').checked || o.find('data-sucopy', 'rpnew|pars').checked) bad('areas and days ticked, pars not');
+    if (!/Pars\. These are Rosslyn BOH's own numbers/.test(o.text('su-copy-in'))) bad('pars don\'t say whose they are', o.text('su-copy-in'));
+    const v = o.text('su-vendors');
+    if (!/Same days as Fairfax FOH/.test(v) || !/Same days as Rosslyn BOH/.test(v)) bad('a new vendor\'s days: the other side\'s, then the copied store\'s', v);
+    await o.press('id', 'su-next');
+    const L = looks(o);
+    if (!/No delivery day: Transfer \(Rosslyn\), Zed Farms/.test(L) || !/stays off Today until someone sets its days/.test(L)) bad('vendors with no day aren\'t named', L);
+    if (!/No place at Rosslyn BOH, so they wait in Needs setup: Yuzu, Dough, House sauce, Zest/.test(L)) bad('items with no place aren\'t named', L);
+    if (!o.find('id', 'su-save').disabled) bad('the save works before the tick');
+    o.set('id', 'su-seen', true);
+    if (o.find('id', 'su-save').disabled) bad('the save doesn\'t work after the tick');
+    const shown = clone(o.T.S.setupPlan[0].out.ops);
+    await o.press('id', 'su-save');
+    if (!o.sent[0] || JSON.stringify(o.sent[0].p_changes[0].ops) !== JSON.stringify(shown)) bad('what was sent isn\'t what was shown');
+    const s = sb.stores.get('rpnew'), t = s.tables, days = n => t.vendors.find(x => x.name === n).mults.map(m => (m > 0 ? 1 : 0)).join('');
+    if (t.areas.map(a => a.name).join() !== 'Walk-in,Dry Storage,Freezer') bad('areas', JSON.stringify(t.areas));
+    if (lists(t).split(' | ').slice(0, 2).join(' | ') !== 'Sysco: Walk-in/Mint, Walk-in/Lime, Dry Storage/Rice | B&T: Walk-in/Lime, Dry Storage/Salt') bad('the count lists aren\'t in the copied store\'s order', lists(t));
+    if (days('Sysco') !== '0100000' || days('B&T') !== '0010000' || days('Zed Farms') !== '0000000') bad('days', JSON.stringify(t.vendors));
+    if (t.items.some(i => i.par !== null)) bad('a par nobody asked for', JSON.stringify(t.items.filter(i => i.par !== null)));
+    sb.handle('mog_editor_undo', { p_token: editor(sb, 'rpnew'), p_change_id: s.changeLog[0].id, p_by: 'GM' });
+    if (JSON.stringify(s.tables) !== JSON.stringify(before) || s.changeLog.length !== 2) bad('one Undo doesn\'t empty the store again', JSON.stringify(s.tables).slice(0, 200));
+  },
+  async pars(src, bad) {
+    const sb = world(), o = await openSetup(src, sb);
+    o.set('data-sufrom', 'rpnew', 'rpr'); o.set('data-sucopy', 'rpnew|pars', true); o.set('data-sucopy', 'rpnew|days', false);
+    await o.press('data-suday', 'rpnew|zed farms');   // Monday, at this store only
+    await o.press('id', 'su-next');
+    const L = looks(o);
+    if (!/Pars copied from Rosslyn BOH: 3 items get Rosslyn BOH's own numbers/.test(L) || !/Par left empty, Rosslyn BOH has another pack or lists it twice: Rice/.test(L)) bad('pars: whose, and which stay empty', L);
+    if (!/No delivery day: B&T, Transfer \(Rosslyn\)/.test(L) || /Zed Farms/.test(L.split('No place')[0])) bad('days: a day set by hand, or days not copied, isn\'t in the last step', L);
+    o.set('id', 'su-seen', true);
+    await o.press('id', 'su-save');
+    const t = sb.stores.get('rpnew').tables;
+    if (t.items.map(i => i.name + '=' + i.par).join() !== 'Lime=3,Salt=2,Mint=6,Rice=null,Yuzu=null,Dough=null,House sauce=null,Zest=null') bad('pars', t.items.map(i => i.name + '=' + i.par).join());
+    if (t.vendors.find(v => v.name === 'Zed Farms').mults.join('') !== '0000007') bad('the day set by hand', JSON.stringify(t.vendors));
+  },
+  async nothing(src, bad) {
+    const sb = world(), o = await openSetup(src, sb);
+    o.set('data-sufrom', 'rpnew', 'none');
+    if (/Same days as Rosslyn/.test(o.text('su-vendors'))) bad('"Nothing" still copies days');
+    await o.press('id', 'su-next'); o.set('id', 'su-seen', true); await o.press('id', 'su-save');
+    const t = sb.stores.get('rpnew').tables;
+    if (t.items.length !== 8 || t.areas.length || t.pickRows.length) bad('"Nothing" copied something', JSON.stringify([t.items.length, t.areas, t.pickRows]));
+  },
+  async look(src, bad) {
+    const sb = world(), was = clone(sb.stores.get('rpr').tables), o = await openSetup(src, sb);
+    await o.press('data-tile', 'rpnew');
+    o.set('id', 'su-have', true); await o.press('data-tile', 'rpr');
+    if (o.html('su-copy-in')) bad('a store with items is asked what to copy');
+    if (!/Left out: it's this store itself/.test(o.text('su-vendors'))) bad('Rosslyn\'s own transfer isn\'t left out by default', o.text('su-vendors'));
+    await o.press('id', 'su-next');
+    if (!/Add back the 1 item this store deleted\. Left out now: Yuzu\./.test(o.text('su-preview'))) bad('the deleted item isn\'t named', o.text('su-preview'));
+    let L = looks(o);
+    if (!/Left out, it's this store itself: Transfer \(Rosslyn\)/.test(L) || !/Not added, no vendor left for it here: House sauce/.test(L)) bad('the store itself, and the item it leaves with no vendor', L);
+    o.set('id', 'su-seen', true);
+    o.set('data-suback', 'rpr', true);
+    if (o.find('id', 'su-seen').checked || !o.find('id', 'su-save').disabled) bad('the tick stays on over another plan');
+    if (!/Deleted here before, and added back: Yuzu/.test(looks(o))) bad('an item added back isn\'t named', looks(o));
+    o.set('data-suback', 'rpr', false);
+    o.set('id', 'su-seen', true);
+    await o.press('id', 'su-save');
+    const t = sb.stores.get('rpr').tables, dough = t.items.find(i => i.name === 'Dough');
+    if (t.items.map(i => i.name).join() !== 'Lime,Salt,Mint,Rice,Dough,Zest') bad('what Rosslyn got', t.items.map(i => i.name).join());
+    if (!dough || dough.primaryVendor !== 'Sysco' || dough.eligible.join() !== 'Sysco') bad('an item whose main vendor is left out takes its next one', JSON.stringify(dough));
+    if (t.vendors.some(v => /^Transfer/.test(v.name)) || (o.sent[0].p_links || []).some(l => /^Transfer/.test(l.hqName))) bad('the store itself was added or remembered as a vendor');
+    if (JSON.stringify(t.items.slice(0, 4)) !== JSON.stringify(was.items) || JSON.stringify(t.pickRows) !== JSON.stringify(was.pickRows) || JSON.stringify(t.areas) !== JSON.stringify(was.areas)) bad('an item it had was changed');
+    // Chosen otherwise, and "Don't add it here" for any vendor.
+    const p = await openSetup(src, world());
+    p.set('data-sufrom', 'rpnew', 'none');
+    p.set('data-map', 'rpnew|zed farms', '__leave__');
+    await p.press('id', 'su-next');
+    if (!/no vendor left for it here: Zest/.test(looks(p)) || p.T.S.setupPlan[0].out.ops.some(x => /Zed/.test(JSON.stringify(x)))) bad('"Don\'t add it here" still adds the vendor', looks(p));
+  },
+  async save(src, bad) {
+    const ready = async (sb, opts) => { const o = await openSetup(src, sb, opts); o.set('data-sufrom', 'rpnew', 'rpr'); await o.press('id', 'su-next'); o.set('id', 'su-seen', true); return o; };
+    let sb = world(), o = await ready(sb);
+    o.click('id', 'su-save'); o.click('id', 'su-save');
+    await o.idle();
+    if (o.sent.length !== 1) bad('a double press sent ' + o.sent.length + ' saves');
+    if (JSON.stringify(o.sent[0].p_library) !== '{"concept":"roll-play","side":"BOH","version":3}') bad('the library it was made from isn\'t sent', JSON.stringify(o.sent[0].p_library));
+    if (!/Saved at 1 store/.test(o.text('su-status')) || o.tiles() !== '') bad('after the save', o.text('su-status') + ' · ' + o.tiles());
+    // Someone saves the library meanwhile.
+    sb = world(); o = await ready(sb);
+    const lib = sb.hqState().libraries.get('roll-play|BOH');
+    Object.assign(lib, { version: 4, items: lib.items.slice(0, 2), updatedBy: 'HQ · Dan' });
+    await o.press('id', 'su-save');
+    if (sb.stores.get('rpnew').tables.items.length) bad('an older library was set up');
+    if (!/library changed since HQ loaded it \(version 4 now, saved by HQ · Dan\)\. Nothing was saved anywhere/.test(o.text('su-status'))) bad('what a moved library says', o.text('su-status'));
+    if (o.T.S.setupPlan[0].out.result.itemsAdded.length !== 2 || !/Adds 2 vendors, 2 items/.test(o.text('su-preview'))) bad('the plan isn\'t worked out again', o.text('su-preview'));
+    await o.press('id', 'su-save');
+    if (sb.stores.get('rpnew').tables.items.length !== 2) bad('the new plan can\'t be saved');
+    // The new store changed meanwhile: CONFLICT, then the tick is asked again.
+    sb = world(); o = await ready(sb);
+    sb.stores.get('rpnew').tables.vendors.push({ name: 'Sysco', mults: day(5), cutoff: null });
+    await o.press('id', 'su-save');
+    if (!/^Something changed since HQ loaded it/.test(o.text('su-status')) || !o.find('id', 'su-save').disabled) bad('after a CONFLICT the save doesn\'t ask for the look again', o.text('su-status'));
+    // No answer, and HQ can't be read: the old plan can't go again.
+    sb = world(); o = await ready(sb);
+    o.lose = true;
+    await o.press('id', 'su-save');
+    if (!/may have saved/.test(o.text('su-status'))) bad('a lost answer', o.text('su-status'));
+    o.down = false;
+    if (o.find('id', 'su-seen')) o.set('id', 'su-seen', true);
+    if (o.find('id', 'su-save')) await o.press('id', 'su-save');
+    if (o.sent.length !== 1) bad('a plan from before a lost answer was sent again');
+    // A database before v45: no list of deleted items, and no library sent.
+    sb = world(); o = await ready(sb, { v44: true });
+    await o.press('id', 'su-save');
+    if (!o.sent.length || 'p_library' in o.sent[0] || sb.stores.get('rpnew').tables.items.length !== 8) bad('on a database without v45 the setup doesn\'t work', o.text('su-status'));
+  },
+  async bar(src, bad) {
+    const o = await open(src, world());
+    const tick = i => o.set('data-libtick', i, true);
+    const keys = LIB.map(it => it.name.toLowerCase());
+    tick(keys[0]); tick(keys[1]);
+    const h = o.html('lib-bulk'), t = o.text('lib-bulk');
+    if (!/Set up stores from these 2 items/.test(t) || !/Remove 2 from the library/.test(t)) bad('the bar\'s words', t);
+    if (!(h.indexOf('id="lib-send-ticked"') < h.indexOf('2 items ticked') && h.indexOf('2 items ticked') < h.indexOf('id="lib-rm-ticked"'))) bad('the two buttons are side by side');
+    if (!/class="btn danger-line" id="lib-rm-ticked"/.test(h)) bad('Remove doesn\'t look like a danger');
+    await o.press('id', 'lib-send-ticked');
+    if (o.text('su-h') !== 'Set up stores from these 2 items of the Roll Play BOH library' || !/› Set up stores$/.test(o.text('su-crumb'))) bad('the page\'s words', o.text('su-h') + ' · ' + o.text('su-crumb'));
+    if (o.tiles() !== 'rpnew+' || o.T.S.setupPlan[0].error === undefined) bad('ticked items open the same setup', o.tiles());
+  },
+  // New LTO, Add a vendor and Send to more stores share the vendor rows.
+  async shared(src, bad) {
+    const o = await openSetup(src, world());
+    o.set('data-sufrom', 'rpnew', 'rpr'); o.set('data-map', 'rpnew|sysco', '__leave__');
+    const st = o.T.storeBy('rpnew'), items = clone(LIB), rows = o.T.vendorRowsHtml(items, [st]);
+    if (/__leave__|data-suday/.test(rows)) bad('a setup\'s choices show in New LTO');
+    if (!/data-newday="sysco"/.test(rows) || !/Same days as Fairfax FOH/.test(rows)) bad('New LTO lost its delivery days');
+    const p = o.T.rolloutPlan(items, 'x', [st, o.T.storeBy('rprfo')], '');
+    if (p.some(x => x.error) || p[0].out.result.itemsAdded.length !== 8 || p[0].out.result.copied) bad('New LTO\'s plan isn\'t what it was', JSON.stringify(p.map(x => x.error)));
+  }
+};
+
+const CONTROLS = [
+  { name: 'filled stores ticked by themselves', on: 'offered', find: "!!S.pick.setup[s.slug] : name === 'fresh'; }", replace: "!!S.pick.setup[s.slug] : true; }" },
+  { name: 'a hidden store stays in the save', on: 'offered', find: "      S.pick.setup = pick;\n", replace: "      Object.assign(pick, Object.assign(S.pick.setup, pick)); su.group = Object.assign({}, was, su.group);\n" },
+  { name: 'the plan takes the other side', on: 'offered', find: "if (su && libKey(st.concept, st.side) !== su.key)", replace: "if (false)" },
+  { name: 'a model preselected', on: 'copy', find: "return modelsFor(st).find(o => o.slug === su.from[st.slug]);", replace: "return modelsFor(st).find(o => o.slug === su.from[st.slug]) || modelsFor(st)[0];" },
+  { name: 'pars ticked by themselves', on: 'copy', find: "days: true, pars: false }", replace: "days: true, pars: true }" },
+  { name: 'days not copied', on: 'copy', find: "(from && copyOf(su, st).days && daysAt(from, v))", replace: "null" },
+  { name: 'days with no day unnamed', on: 'copy', find: "if (dayless.length)", replace: "if (false)" },
+  { name: 'the save without the look', on: 'copy', find: "(!su.looks || su.seen === su.sig)", replace: "true" },
+  { name: 'a par across another pack', on: 'pars', file: CEF, find: "if (!m || low(m.pack) !== low(it.pack))", replace: "if (!m)" },
+  { name: 'places in the library\'s order', on: 'copy', file: CEF, find: "for (const r of model.pickRows || []) {", replace: "for (const r of (model.pickRows || []).slice().reverse()) {" },
+  { name: '"Nothing" not taken as an answer', on: 'nothing', find: "su.from[st.slug] === 'none') return null", replace: "false) return null" },
+  { name: 'deleted items come back', on: 'look', find: "const gone = new Set((st.dropped || [])", replace: "const gone = new Set(([])" },
+  { name: 'a store its own vendor', on: 'look', find: "if (su && isItself(st, hqName))", replace: "if (false)" },
+  { name: 'the tick over another plan', on: 'look', find: "su.seen === su.sig ? ' checked'", replace: "su.seen ? ' checked'" },
+  { name: 'a left-out vendor added anyway', on: 'look', find: "          if (c.value === LEAVE) continue;\n", replace: "" },
+  { name: 'the library not sent', on: 'save', find: "if (library && S.data.stores.some(s => s.dropped))", replace: "if (false)" },
+  { name: 'the library sent to an older database', on: 'save', find: "if (library && S.data.stores.some(s => s.dropped))", replace: "if (library)" },
+  { name: 'the old plan sent again', on: 'save', find: "const ok = !stale && ", replace: "const ok = " },
+  { name: 'Remove beside the setup', on: 'bar', find: "id=\"lib-untick\">Clear</button></div>", replace: "id=\"lib-untick\">Clear</button> <button type=\"button\" class=\"btn\" id=\"lib-rm-ticked\">x</button></div>" },
+  { name: 'New LTO gets the setup\'s choice', on: 'shared', find: "(su ? '<option value=\"' + LEAVE", replace: "(true ? '<option value=\"' + LEAVE" }
+];
+
+async function run(src, only) {
+  const out = [];
+  for (const [name, f] of Object.entries(SCENARIOS)) {
+    if (only && only !== name) continue;
+    try { await f(src, (what, detail) => out.push(name + ': ' + what + (detail ? ' :: ' + String(detail).slice(0, 700) : ''))); }
+    catch (e) { out.push(name + ': threw ' + e.stack.split('\n').slice(0, 3).join(' ')); }
+  }
+  return out;
+}
+
+async function main() {
+  const src = {};
+  // LF, as CI's Linux runner has them.
+  for (const f of [PAGE, CEF, LTF]) src[f] = F.source(null, f).replace(/\r\n/g, '\n');
+  const wrong = await run(src);
+  if (wrong.length) { wrong.forEach(w => console.log('FAIL  ' + w)); console.log('hq_setup: FAILED'); process.exit(1); }
+  console.log('PASS  which stores are offered; what a new store copies, with one Undo; what needs a look; the save; the bar; New LTO as before');
+  let missed = 0;
+  for (const c of CONTROLS) {
+    const f = c.file || PAGE, hit = await run(Object.assign({}, src, { [f]: F.plant(src[f], c.find, c.replace) }), c.on);
+    if (!hit.length) { missed++; console.log('MISSED  ' + c.name); }
+  }
+  if (missed) { console.log('hq_setup: FAILED'); process.exit(1); }
+  console.log('PASS  all ' + CONTROLS.length + ' planted defects caught');
+  console.log('hq_setup: ALL PASS');
+}
+if (require.main === module) main();
+module.exports = { world, signIn };
