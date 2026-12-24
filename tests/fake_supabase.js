@@ -1472,6 +1472,44 @@ FakeSupabase.prototype.hqState = function () {
                             ltos: new Map(), ltoStores: [] };
   return this.hq;
 };
+// mog.lto_swap_vendor (v47): an LTO's items with one vendor name in place of
+// another (null: taken off), no vendor twice on an item.
+const lowT = v => String(v == null ? '' : v).trim().toLowerCase();
+function swapVendor(items, from, to) {
+  const f = String(from).toLowerCase(), put = v => (lowT(v) === f ? to : v);
+  return items.map(it => {
+    const backs = Array.isArray(it.backups) ? it.backups : [], main = put(it.vendor);
+    if (lowT(it.vendor) !== f && !backs.some(b => lowT(b) === f)) return it;
+    const seen = [String(main).toLowerCase()];
+    return Object.assign({}, it, { vendor: main, backups: backs.map(put).filter(v => v !== null && seen.indexOf(v.toLowerCase()) < 0 && seen.push(v.toLowerCase())) });
+  });
+}
+const hasVendor = (items, name) => items.some(it => [it.vendor].concat(it.backups || []).some(v => lowT(v) === String(name).toLowerCase()));
+// mog.hq_name_used (v47)
+const hqNameUsed = (libs, ltos, concept, name) => Array.from(libs.values()).some(l => l.concept === concept && hasVendor(l.items, name)) ||
+  Array.from(ltos.values()).some(l => l.concept === concept && l.status === 'running' && hasVendor(l.items, name));
+// mog.lto_vendor_before (v47)
+function vendorBefore(ltos, stores, links, libs, lto, changes) {
+  const { how, concept, from, to } = lto, low = v => String(v).toLowerCase();
+  if (['rename', 'merge', 'remove'].indexOf(how) < 0) throw new Error('REJECTED: a vendor name is renamed, merged or removed');
+  if (!from || (how === 'remove') !== (to == null) || (how !== 'remove' && (!to || to !== to.trim() || to.length > 100 || to === from)) || (how === 'merge' && low(to) === low(from))) {
+    throw new Error('REJECTED: a vendor name becomes another one, of at most 100 characters');
+  }
+  if (!Array.isArray(lto.ltos)) throw new Error('REJECTED: the LTOs\' versions are missing');
+  const at = slug => (stores.get(slug) || { profile: {} }).profile.concept;
+  const stray = changes.find(c => at(c.slug) !== concept);
+  if (stray) throw new Error('REJECTED: ' + (stray.slug || '(no store)') + ' isn\'t a ' + (concept || '(none)') + ' store');
+  if (!hqNameUsed(libs, ltos, concept, from) && !links.some(l => at(l.slug) === concept && low(l.hqName) === low(from))) {
+    throw new Error('CONFLICT: "' + from + '" isn\'t one of HQ\'s vendor names any more');
+  }
+  if (how === 'rename' && low(to) !== low(from) && hqNameUsed(libs, ltos, concept, to)) throw new Error('CONFLICT: "' + to + '" is one of HQ\'s vendor names now');
+  const mine = Array.from(ltos.values()).filter(l => l.concept === concept && (lto.ltos.some(x => x.id === l.id) || (l.status === 'running' && hasVendor(l.items, from))));
+  for (const l of mine) {
+    if (l.status !== 'running' || !lto.ltos.some(x => x.id === l.id && x.version === l.version)) throw new Error('CONFLICT: LTO "' + l.name + '" was sent or changed since HQ loaded it');
+    if (how === 'remove' && l.items.some(it => lowT(it.vendor) === low(from))) throw new Error('REJECTED: "' + from + '" is a main vendor in LTO "' + l.name + '"');
+  }
+  if (mine.length !== lto.ltos.length) throw new Error('CONFLICT: an LTO with "' + from + '" isn\'t there any more');
+}
 // mog.lto_before over copies (v14): the LTO's checks, before any store
 // changes; send creates it. Throws REJECTED: / CONFLICT: as the SQL raises
 // them. changes are mog_hq_apply's p_changes.
@@ -1525,6 +1563,12 @@ function ltoBefore(ltos, ltoStores, stores, by, lto, changes, nowIso) {
 // mog.lto_after over copies (v14): the stores it went to, or its new status.
 function ltoAfter(ltos, ltoStores, by, lto, out, nowIso) {
   if (lto == null) return null;
+  if (lto.action === 'vendor') {   // v47, mog.lto_vendor_after's first half; followHqVendor is the other
+    for (const l of ltos.values()) {
+      if (l.concept === lto.concept && l.status === 'running' && hasVendor(l.items, lto.from)) { l.items = swapVendor(l.items, lto.from, lto.to == null ? null : lto.to); l.version++; }
+    }
+    return null;
+  }
   const row = ltos.get(lto.id);
   if (lto.action === 'send' || lto.action === 'more') {
     for (const x of lto.stores) {
@@ -1671,6 +1715,26 @@ FakeSupabase.prototype.followVendorRenames = function (slug, s, ops) {
     for (const pr of s.presence.values()) if (pr.vendor === from) pr.vendor = to;
     const H = this.hqState();
     for (const l of H.links) if (l.slug === slug && l.vendor === from) l.vendor = to;
+    // mog.hq_links_follow (v47)
+    const low = v => String(v).toLowerCase();
+    H.links = H.links.filter(l => !(l.slug === slug && l.vendor === to && low(l.hqName) === low(to)));
+    if (low(from) !== low(to) && hqNameUsed(H.libraries, H.ltos, s.profile.concept, from) && !H.links.some(l => l.slug === slug && low(l.hqName) === low(from))) {
+      H.links.push({ slug, hqName: from, vendor: to });
+    }
+  }
+};
+// mog.lto_vendor_after's second half (v47): what HQ remembers under the name.
+FakeSupabase.prototype.followHqVendor = function (lto) {
+  const H = this.hqState(), low = v => String(v).toLowerCase();
+  for (const [slug, s] of this.stores) {
+    if (s.profile.concept !== lto.concept) continue;
+    const names = ((s.tables || {}).vendors || []).map(v => v.name);
+    const k = H.links.find(l => l.slug === slug && low(l.hqName) === low(lto.from)), calls = k ? k.vendor : names.find(n => low(n) === low(lto.from));
+    if (!calls) continue;
+    H.links = H.links.filter(l => l !== k);
+    if (lto.how === 'remove' || low(calls) === low(lto.to) || H.links.some(l => l.slug === slug && low(l.hqName) === low(lto.to))) continue;
+    if (lto.how === 'merge' && names.some(n => low(n) === low(lto.to))) continue;
+    H.links.push({ slug, hqName: lto.to, vendor: calls });
   }
 };
 FakeSupabase.prototype.hqLinks = function () {
@@ -1768,7 +1832,7 @@ FakeSupabase.prototype.handleHq = function (fn, p) {
                      vendorsAdded: clone(r.vendorsAdded), backupsAdded: clone(r.backupsAdded) })) }));
     const managerPin = mp ? { setAt: mp.setAt, setBy: mp.setBy,
                                everyStore: Array.from(this.stores.values()).every(s => s.pins.master === mp.pin) } : null;
-    return ok({ name, managerPin, stores, links: clone(this.hqLinks()).sort((a, b) => (a.hqName < b.hqName ? -1 : a.hqName > b.hqName ? 1 : 0) || (a.slug < b.slug ? -1 : 1)),
+    return ok({ name, schema: 47, managerPin, stores, links: clone(this.hqLinks()).sort((a, b) => (a.hqName < b.hqName ? -1 : a.hqName > b.hqName ? 1 : 0) || (a.slug < b.slug ? -1 : 1)),
                 libraries, ltos, recent: recent.slice(0, 50) });
   }
 
@@ -1811,7 +1875,10 @@ FakeSupabase.prototype.handleHq = function (fn, p) {
     const m = String(e.message);
     return m.indexOf('CONFLICT: ') === 0 ? err('CONFLICT', { detail: m.slice(10) }) : err(m.indexOf('REJECTED: ') === 0 ? m : 'REJECTED: ' + m);
   };
-  try { ltoBefore(ltosNext, ltoStoresNext, this.stores, by, lto, changes, nowIso); } catch (e) { return failed(e); }
+  try {
+    if (lto && lto.action === 'vendor') vendorBefore(ltosNext, this.stores, this.hqLinks(), H.libraries, lto, changes);
+    else ltoBefore(ltosNext, ltoStoresNext, this.stores, by, lto, changes, nowIso);
+  } catch (e) { return failed(e); }
   const ltoIds = new Set(ltosNext.keys());
   const next = new Map();
   for (const ch of changes.slice().sort((a, b) => (String(a.slug) < String(b.slug) ? -1 : 1))) {
@@ -1847,8 +1914,12 @@ FakeSupabase.prototype.handleHq = function (fn, p) {
   let seq = this.changeSeq || 0;
   const outIds = Array.from(next.keys()).map(slug => ({ slug, changeId: ++seq }));
   let ltoOut;
-  try { ltoOut = ltoAfter(ltosNext, ltoStoresNext, by, lto, outIds, nowIso); } catch (e) { return failed(e); }
-  H.libraries = libsNext;
+  try {
+    ltoOut = ltoAfter(ltosNext, ltoStoresNext, by, lto, outIds, nowIso);
+    if (lto && lto.action === 'vendor' && String(lto.to).toLowerCase() !== lto.from.toLowerCase() && hqNameUsed(libsNext, ltosNext, lto.concept, lto.from)) {
+      throw new Error('CONFLICT: a library has "' + lto.from + '" on an item HQ hadn\'t loaded');
+    }
+  } catch (e) { return failed(e); }
   for (const g of logNext) H.libraryLog.push(Object.assign({ id: H.libraryLog.length + 1 }, g));
   H.ltos = ltosNext;
   H.ltoStores = ltoStoresNext;
@@ -1864,6 +1935,8 @@ FakeSupabase.prototype.handleHq = function (fn, p) {
     H.links = H.links.filter(k => !(k.slug === l.slug && k.hqName.toLowerCase() === hq.toLowerCase()));
     if (l.vendor) H.links.push({ slug: l.slug, hqName: hq, vendor: l.vendor });
   }
+  H.libraries = libsNext;   // after the stores' own renames, which look at HQ's names as they were
+  if (lto && lto.action === 'vendor') this.followHqVendor(lto);
   return ok({ by, changes: out, libraries: libsOut, lto: ltoOut });
 };
 

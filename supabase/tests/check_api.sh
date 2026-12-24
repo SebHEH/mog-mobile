@@ -344,6 +344,10 @@ check "v45 helper: dropped_items not exposed"       404 ''   -X POST "${J[@]}" -
 check "v46 hq_library_log: bad token refused"       200 'SESSION_EXPIRED' -X POST "${J[@]}" -d '{"p_token":"bogus","p_concept":"x","p_side":"BOH"}' "$(rpc mog_hq_library_log)"
 check "v46 helper: library_put not exposed"         404 ''   -X POST "${J[@]}" -d '{"p_by":"x","p_lib":{}}' "$(rpc library_put)"
 
+# schema v47 (no new entry point: mog_hq_apply's p_lto takes `vendor`). A bogus token only.
+check "v47 hq_apply on a vendor name: bad token"    200 'SESSION_EXPIRED' -X POST "${J[@]}" -d '{"p_token":"bogus","p_changes":[],"p_links":[],"p_lto":{"action":"vendor","how":"rename","concept":"x","from":"a","to":"b","ltos":[]}}' "$(rpc mog_hq_apply)"
+check "v47 helper: hq_links_follow not exposed"     404 ''   -X POST "${J[@]}" -d '{"p_slug":"rpr","p_from":"a","p_to":"b"}' "$(rpc hq_links_follow)"
+
 echo "---"
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

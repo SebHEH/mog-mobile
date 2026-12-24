@@ -161,7 +161,7 @@ function checks(text, out) {
                              { vendor: 'B&T Distribution', id: 'ITEM-0003', onHand: 5 }, { vendor: 'Sysco', id: 'ITEM-0001', onHand: 4 }], 'Maria');
   s.quickEdits = [{ qid: 1, cycle, kind: 'add_today', vendor: 'B&T', id: 'ITEM-0003', active: true, review: 'open' }];
   s.presence.set('zzdevice01', { name: 'Maria', vendor: 'B&T', seenAt: sb.nowMs });
-  sb.hqState().links.push({ slug: 'zzr', hqName: 'B&T Distribution', vendor: 'B&T' });
+  sb.hqState().links.push({ slug: 'zzr', hqName: 'B and T', vendor: 'B&T' });
   const count = (v, id) => { const row = sb.countsIn(s, cycle).get(v + '\u0001' + id); return row ? row.onHand : null; };
   const ed = sb.handle('mog_editor_login', { p_slug: 'zzr', p_pin: '4321' });
   const tables0 = clone(ed.data.tables);
