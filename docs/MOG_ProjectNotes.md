@@ -300,7 +300,7 @@ Facts and gotchas every Claude session in this repo needs, whoever is running it
   1. `git worktree add --no-checkout --detach <scratch dir> origin/main`, then `git -C <scratch dir> reset -q`.
   2. `MSYS_NO_PATHCONV=1 git -C <scratch dir> sparse-checkout set --no-cone '/docs/' '/CLAUDE.md'`. Without the variable, Git Bash turns `/docs/` into `C:/Program Files/Git/docs/` and nothing is checked out.
   3. Edit and commit there, push (to `main` for Sebastian, a branch for Donny), then `git worktree remove <scratch dir>`.
-- **Sebastian's computer has no GitHub CLI** (2026-11-02). A pull request is opened by hand from `https://github.com/SebHEH/mog-mobile/compare/main...<branch>?expand=1`; the app can't bind it or watch its CI, so read CI through the runs API (CI and tests).
+- **Sebastian's computer has the GitHub CLI** (`gh` 2.92.0, signed in as SebHEH; measured 2026-12-24): `gh pr list`, `gh pr checks` and `gh run list` work from a session, and its token can open pull requests (`gh pr create`). On a computer without it, a pull request is opened by hand from `https://github.com/SebHEH/mog-mobile/compare/main...<branch>?expand=1`, and CI is read through the runs API (CI and tests).
 
 ## Google Drive connector
 
