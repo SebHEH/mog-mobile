@@ -31,6 +31,8 @@ mog-mobile/
 │   │                            the order guide's computer look with the HEH brand; heh-logo.svg and the concept marks beside it come from the HEH brand kit.
 │   │                            hq/ltos.js (schema v14): each concept's LTOs, where each stands at each store, and Send to
 │   │                            more stores, Make it standard, End and Roll back (rules in catalogEdit.js commitHqLto).
+│   │                            hq/vendors.js (schema v47): Vendors, each concept's HQ vendor names, where each one is and what each
+│   │                            store calls it; Rename, Merge into another, Remove. Gate: hq_vendors.
 │   │                            hq/stores.js (schema v26, Sheet retirement step 4): Stores (every store, its PIN, its nightly
 │   │                            close; Change PIN; the one manager PIN for every store) and New store (one save, in the
 │   │                            picked concept's colours and logo; an-mark.svg and leid-mark.svg beside it). Gate: hq_stores.
@@ -174,6 +176,7 @@ mog-mobile/
 │                                and names a pair that ended or started; an impossible count is skipped. Run after v43, once app v0.48.0 is at every store (no row changes).
 │   ├── schema_v45.sql           HQ audit P0: setting up stores from a library refuses an older version of it and a store of another side or concept (mog_hq_apply, one function now, gains p_library), and HQ reads what each store deleted (mog_hq_data's dropped)
 │   ├── schema_v46.sql           HQ audit P1: a renamed library item stays the same item (mog.library_items' id and was, worked out in mog.library_put), and HQ reads a library's saves (mog_hq_library_log)
+│   ├── schema_v47.sql           HQ audit P1: an HQ vendor name is renamed, merged or removed in one save (mog_hq_apply's LTO action `vendor`), and a store's own vendor rename keeps HQ's remembered name in step (mog.hq_links_follow)
 │   ├── me_units.sql             Run once after v28: which stores each MarginEdge location covers (BOH and FOH share one).
 │   ├── night_schedule.sql       Run once after v23 (again after v24, v31 and v33): pg_cron + pg_net, the Vault secret, mog.night_tick every 15 minutes,
 │                                mog.night_test (a test email), mog.backup_watch_test (the watchdog's test email), mog.night_alert_test (v31's alert),
