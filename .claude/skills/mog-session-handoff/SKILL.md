@@ -48,6 +48,8 @@ The script here is now a thin wrapper over the canonical `~/.claude/skills/sessi
 
 **After writing, have the docs read cold when the session was long or CurrentState was rewritten** (2026-12-24): helpers who didn't write them, one checking every claim against the code, git and the live tables, one playing the next session with only the opening prompt (a fresh clone, every command run), and one more that tries to refute what they find. The writer had checked links, paths and commits; the readers still found 36 points, a rollback recipe that broke the gate runner among them.
 
+**Right before the last commit, read what changed live since the docs' facts were read** (2026-12-24): `mog.stores`, `mog.change_log`, `mog.library_log`, and correct the docs. That day two stores were made and set up while the handoff was being written: 13 closes that night, not 11.
+
 ## Date discipline (the script makes this call — this is the why)
 
 Use **today's actual date** — the date in the session context is authoritative. Then:

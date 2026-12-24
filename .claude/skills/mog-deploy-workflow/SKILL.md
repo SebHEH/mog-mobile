@@ -76,7 +76,7 @@ For an app change (`build.py` regenerating every store folder), do the canary fi
 - `deploy.py --relay` fetches `origin/main` first and refuses unless this copy is exactly it (missing commits, commits not on main, or a fetch or compare that fails: audit #84), or when `mail-relay/` has uncommitted changes, because clasp pushes the local folder as-is. `--skip-git-check` is for emergencies.
 - **Anything new that emails or messages people ships behind a per-store switch, off** (2026-12-22: schema v33's Sunday email to the GMs had none, so the next `close` deploy, for any reason, would have started it at 10 stores unasked; v42 added `mog.stores.unscanned_on`). The deploy then starts nothing by itself, a preview goes to the maintainer first, and turning a switch on is its own question.
 - A deploy that changes nothing a live store does (code behind a switch that's off, a canary of it) runs without a question: run it, then report. Turning on a store's `close_direct`, or any other cutover, runs without a question too since 2026-11-15, one store first and the rest after its nights are clean; report what ran, the gate line and the rollback (CLAUDE.md, Working conventions 2).
-- Rollback is fix forward plus the nightly backup (`SebHEH/mog-backup`): there is no Apps Script to switch back to. A `git revert` recipe is told only once it was tried in a clone: after `build.py`, every built page has to equal the commit before the release. One that stops on a conflict in a doc leaves the pages as they were, and the gates pass on that too (2026-12-24).
+- Rollback is fix forward plus the nightly backup (`SebHEH/mog-backup`): there is no Apps Script to switch back to. A `git revert` recipe is told only once it was tried in a clone: after `build.py`, every built page has to equal the commit before the release. One that stops on a conflict in a doc leaves the pages as they were, and the gates pass on that too (2026-12-24). Run every gate after each step as well: one recipe gave back the right pages and left a gate red. When a release goes on top of another, put its steps in front of the older recipe in CurrentState and try that one again: v0.48.2's, right in the morning, broke HQ's Libraries page by the evening.
 
 The reason for the canary: store data and per-store state vary subtly. A change that works in the canary's data shape may surface a bug in tnyt's. Catching it on the canary means 1 store affected, not all of them.
 
@@ -92,6 +92,11 @@ question **before** building, and rewrite the brief in the same change if the an
 (2026-11-15: the Daily summary was removed on "nobody uses it"; the brief's 11-03 rule making it a
 DO NOT SKIP step for placing orders surfaced only after the rprfo canary shipped, and the decision
 had to be asked a second time.)
+
+**When a page's words or steps change, look the old ones up in the same release** (2026-12-24): search
+`.claude/skills/` (the runbooks, the live checks) and `docs/` for them, and change what still says it
+the old way. `live_hq.js` still wanted the old wording, and `mog-add-store` described the setup from
+before the HQ audit on the day a new store was set up with it.
 
 ## When the layer choice isn't obvious
 
