@@ -44,6 +44,8 @@ python .claude/skills/mog-session-handoff/scripts/handoff_facts.py
 
 The script here is now a thin wrapper over the canonical `~/.claude/skills/session-handoff/scripts/handoff_facts.py` (this script was born in MOG and got promoted/genericized on 2026-06-10). It prints today's date in filename form, today's existing handoff file(s) with the two legal collision moves — **MOG always picks UPDATE-IN-PLACE** (a script can't be tempted to bump the date to dodge a collision — that's the whole point) — the commits not yet on `origin/main` (your "Commits landed this session" block), and any uncommitted changes (so the handoff doesn't claim work shipped that's still dirty). It's read-only and never commits. Use its output as the factual spine; spend your judgment on the prose.
 
+**After a session that used helpers, check their reports against the audit before writing** (2026-12-24). One helper that worked on none of them reads every report and lists what is neither fixed nor logged, and what was logged wrongly: a point noted in passing is lost with the chat. That day it found twelve small ones, and one filed as small that was the main fault again (audit #163).
+
 ## Date discipline (the script makes this call — this is the why)
 
 Use **today's actual date** — the date in the session context is authoritative. Then:
