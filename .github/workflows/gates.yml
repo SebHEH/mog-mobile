@@ -1,7 +1,6 @@
-# The order-math and app gates (tests/README.md) on every push and pull
-# request, so a change never reaches main with a gate nobody ran. Branch
-# protection on main requires this check before a pull request can merge
-# (CLAUDE.md, Two maintainers).
+# The order-math and app gates (tests/README.md) on every push and pull request.
+# Nothing on GitHub enforces them yet: main has no branch protection (read
+# 2026-12-24), so a red run doesn't stop a merge (CLAUDE.md, Two maintainers).
 name: gates
 
 on:

@@ -77,7 +77,7 @@ Sebastian owns the accounts; Donny is a collaborator. Both edit, deploy and run 
 
 Where this file or a repo skill says "Sebastian" about testing, approving, running SQL or committing, read "the maintainer running this session". Account ownership stays Sebastian's.
 
-1. **Start every session with `git pull`.** ONBOARDING.md's session-start prompt does it.
+1. **Start every session with `git pull origin main`** (a bare `git pull` fails in a session's worktree: its branch has no upstream). ONBOARDING.md's session-start prompt does it.
 2. **The collaborator's changes go through a pull request, and the owner merges.**
    - GitHub doesn't enforce this yet: `main` has no branch protection (read 2026-12-24). Turning it on is the owner's setting: a pull request and the `gates` check required.
    - CI (`.github/workflows/gates.yml`) runs `node tests/run_all.js` on every push and pull request.

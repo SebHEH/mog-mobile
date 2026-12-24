@@ -1,6 +1,6 @@
 # MOG: retiring each store's Google Sheet (spec)
 
-**Status:** approved by Sebastian, 2026-11-11 (spec-first: R1, R3, R4 and R5 picked as recommended; R2 and R6 to R11 approved as stated). Step 1 (the backup) is built and live (2026-11-11, "Step 1, built" below). Step 2 is built and gated: schema v23, the function and the schedule are live, and all 10 stores switched on 2026-11-15 ("Step 2" below). Step 3 is live (2026-11-15) apart from the sign-in fallback, moved to step 5. Step 4 is built and its code live; schema v26 waits to run ("Step 4" below). Step 5 is not started. It replaces the stub in [MOG_Warehouse_Spec.md](MOG_Warehouse_Spec.md) §3, which links here.
+**Status:** approved by Sebastian, 2026-11-11 (spec-first: R1, R3, R4 and R5 picked as recommended; R2 and R6 to R11 approved as stated). Step 1 (the backup) is built and live (2026-11-11, "Step 1, built" below). Step 2 is built and gated: schema v23, the function and the schedule are live, and all 10 stores switched on 2026-11-15 ("Step 2" below). Step 3 is live (2026-11-15) apart from the sign-in fallback, moved to step 5. Step 4 is live (schema v26, 2026-11-15; "Step 4" below). Step 5 is done (2026-11-20; "Step 5" below): every store's web app is archived and nothing is deployed to the Sheets.
 **Read with:** [MOG_SupabaseMigration.md](MOG_SupabaseMigration.md) (D9: the Sheet is retired from the app's path), [MOG_OneApp_Spec.md](MOG_OneApp_Spec.md).
 
 ---
