@@ -55,7 +55,7 @@
         return rec.status === 'rolledback' ? row('Removed', '', 'Rolled back by ' + who(rec.statusBy) + '. The store can undo it in its own Changes.')
           : row('Removed', '', x.changeId ? 'Deleted at the store.' : 'It already had these items, so nothing was added.');
       }
-      if (rec.status === 'ended' && s.inactive < s.items.length) return row('Active again', 'warn', 'The store undid the end in its own Changes.');
+      if (rec.status === 'ended' && s.inactive < s.items.length) return row('Active again', 'warn', 'Made active again since the end: at the store, or by a setup in HQ.');
       if (s.setup) {
         const need = s.items.filter(i => i.state === 'setup').map(i => i.name + ' (' + [i.par === '' ? 'no par' : '', i.area ? '' : 'no storage area'].filter(Boolean).join(', ') + ')');
         return row('Needs setup', 'warn', few(need) + '. Shown at the top of the store\'s Items page.');

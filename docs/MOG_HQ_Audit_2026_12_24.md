@@ -36,7 +36,7 @@ Live 2026-12-24: schema v45 (smoke 18/18, public probe 218/218), HQ `14d5736`. A
 
 ## P1
 
-**8 to 16 are built, not live** (12-24). Order: `supabase/schema_v46.sql` first (today's live page keeps working on it), its smoke, then the push. The new page works on v45 too, without History.
+**8 to 16 are built, not live** (12-24). Order: `supabase/schema_v46.sql` first (today's live page keeps working on it), its smoke, then the push. The new page works on v45 too, without History (there, an item loses its tick when it is renamed). An independent review in a browser found ten points, all fixed the same day, each with a check.
 
 6. **Vendors page** (`open`). A list of every vendor name of a concept: in which library, on how many items, at which stores. Rename and merge change the library items, the LTO items and the remembered names in one save; the stores are a separate tick each, off, and until a store is renamed too, HQ remembers what it calls the vendor there. Remove: refused while it's an item's main vendor (listed), else taken off the backups. "Add a vendor" stays, on the same page.
 7. **A store renames a vendor** (`open`). The server keeps HQ's remembered name for that store in step, so the next setup finds the vendor. HQ's Vendors page shows "Rosslyn BOH calls it X now" with "Use that name in the library too". A store's rename never changes a library by itself.

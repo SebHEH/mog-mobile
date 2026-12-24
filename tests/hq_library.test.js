@@ -11,6 +11,9 @@
 //     no old value goes over a newer one;
 //   - history: each save with what it changed, by name; Restore is a new save;
 //   - list:    sort, the vendor filter with counts, "At one store only" gone at 0;
+//   - out:     left while its save is out: it goes on once the save was taken;
+//   - next:    Previous and Next after a save that moved or hid the item;
+//   - ticks:   a renamed item keeps its tick; ticked items not shown are counted;
 //   - bulk, order: only what's filled in changes, named before the one save;
 //   - csv:     read back as written; a preview, then one save, nothing removed;
 //   - start:   the concept's own side first, with the count that is loaded;
@@ -33,6 +36,7 @@ function other(sb, change) {
 const shown = o => Array.from(o.html('lib-list').matchAll(/<span class="n">([^<]*)</g)).map(m => m[1]).join();
 const title = o => (o.html('lib-panel').match(/<h2>([^<]*)</) || [])[1];
 const pick = async (o, sb, name) => o.press('data-libsel', get(sb, name).id);
+const tick = (o, sb, name, on) => o.set('data-libtick', get(sb, name).id, on !== false);
 const typed = (o, k) => (o.T.S.panel || {})[k];
 const drawn = (o, k) => o.find('data-pk', k).value;   // after the page drew the panel again
 
@@ -107,7 +111,7 @@ const SCENARIOS = {
     await o.press('id', 'lib-add'); o.type('data-pk', 'notes', 'x'); await leaves('order');
     if (!/new item isn't saved/.test(o.dialog())) bad('a new item: no question');
     await o.press('data-ask', 'discard');
-    await o.set('data-libtick', 'rice', true); await o.press('data-libmove', 'top'); await leaves('history');
+    await tick(o, sb, 'Rice'); await o.press('data-libmove', 'top'); await leaves('history');
     if (!/new order isn't saved/.test(o.dialog())) bad('a new order: no question', o.dialog());
     await o.press('data-ask', 'discard'); await o.press('id', 'lib-list-btn');
     await o.press('id', 'lib-bulk-edit'); await o.press('id', 'bk-cancel'); await o.press('id', 'lib-bulk-edit');
@@ -142,6 +146,14 @@ const SCENARIOS = {
     if (typed(o, 'pack') !== 'LOST' || o.dialog()) bad('a lost answer drops what was typed', typed(o, 'pack'));
     o.down = false; await o.T.load(); await o.idle();
     if (get(sb, 'Lime').pack !== 'LOST' || !o.find('id', 'pn-save').disabled) bad('saved after all: Save is still on');
+    // A rename whose answer was lost, and one someone else made: nothing typed is left to save.
+    o.type('data-pk', 'name', 'Limes'); o.lose = true; await o.press('id', 'pn-save'); o.down = false; await o.T.load(); await o.idle();
+    if (get(sb, 'Limes').was.join() !== 'Lime' || !o.find('id', 'pn-save').disabled) bad('a rename that was saved after all: Save is still on');
+    await o.press('id', 'pn-next');
+    if (o.dialog() || title(o) !== 'Salt') bad('a rename that was saved after all still asks', o.dialog());
+    other(sb, l => { l[1].name = 'Sea salt'; }); await o.T.load(); await o.idle();
+    if (title(o) !== 'Sea salt' || !o.find('id', 'pn-save').disabled) bad('nothing typed, someone else renamed it, and Save is on', title(o));
+    other(sb, l => { l[1].name = 'Salt'; l[0].name = 'Lime'; }); await o.T.load(); await o.idle();
     // A new item whose answer was lost: not added twice.
     await o.press('id', 'lib-add'); o.type('data-pk', 'name', 'Basil'); await o.set('id', 'pn-main', 'Sysco'); o.lose = true;
     await o.press('id', 'pn-save'); o.down = false; await o.T.load(); await o.idle();
@@ -153,7 +165,7 @@ const SCENARIOS = {
     await o.press('id', 'pn-save');
     if (get(sb, 'Zest').notes !== 'keep me') bad('it can\'t be put back');
     // A bulk edit and an order are worked out again over the newer list.
-    await o.set('data-libtick', 'salt', true); await o.press('id', 'lib-bulk-edit'); await o.set('data-bulk', 'vendor', 'Sysco'); other(sb, l => { l[1].notes = 'new note'; });
+    await tick(o, sb, 'Salt'); await o.press('id', 'lib-bulk-edit'); await o.set('data-bulk', 'vendor', 'Sysco'); other(sb, l => { l[1].notes = 'new note'; });
     await o.press('id', 'bk-save'); await o.press('id', 'bk-save');
     if (get(sb, 'Salt').notes !== 'new note' || get(sb, 'Salt').vendor !== 'Sysco') bad('a bulk edit over a newer list', JSON.stringify(get(sb, 'Salt')));
     await o.press('id', 'lib-order'); await o.press('data-libmove', 'top'); other(sb, l => l.concat({ name: 'Fresh', pack: '', vendor: 'Sysco', backups: [], notes: '' }));
@@ -163,6 +175,61 @@ const SCENARIOS = {
     o.type('data-pk', 'notes', 'left'); o.T.S.name = 'Someone else';
     await o.T.signedIn({ token: signIn(sb), roles: ['hq'], name: 'Ana' });
     if (!o.reloaded || o.window.onbeforeunload({ preventDefault() {} }) !== undefined) bad('the next person gets asked about what the last one typed');
+  },
+
+  async out(src, bad) {
+    const sb = world(), o = await open(src, sb), leave = async (attr, value) => { const s = o.click('id', 'pn-save'); await o.press(attr, value); await s; };
+    o.type('data-pk', 'pack', 'TUB'); await leave('data-nav', 'links');
+    if (get(sb, 'Lime').pack !== 'TUB' || o.T.S.view !== 'links' || o.dialog()) bad('left while its save was out: the press is lost', o.T.S.view);
+    await o.press('data-nav', 'libraries');
+    // Refused: it stays, with what was typed and why.
+    o.type('data-pk', 'pack', 'JAR'); other(sb, l => { l[1].pack = 'BOX'; }); await leave('data-nav', 'links');
+    if (o.T.S.view !== 'libraries' || typed(o, 'pack') !== 'JAR' || !/Something changed/.test(o.text('lib-status'))) bad('the save was refused, and it went on', o.T.S.view + ' ' + typed(o, 'pack'));
+    // Another save of HQ's is out: said.
+    o.T.S.busy = true; await o.press('data-nav', 'links');
+    if (o.T.S.view !== 'libraries' || !/HQ is still saving something else/.test(o.text('lib-status'))) bad('another save is out: nothing said', o.text('lib-status'));
+    o.T.S.busy = false;
+    const s = o.click('id', 'pn-save'), gone = o.window.document.getElementById('signout').onclick(); await o.idle(); await s; await gone;
+    if (get(sb, 'Lime').pack !== 'JAR' || o.T.S.token) bad('Sign out while its save was out', get(sb, 'Lime').pack);
+  },
+
+  async next(src, bad) {
+    const sb = world(), o = await open(src, sb);
+    await o.set('id', 'lib-vendor', 'sysco');   // Lime, Mint, Rice, Yuzu
+    await pick(o, sb, 'Mint'); await o.set('id', 'pn-main', 'B&T'); await o.press('id', 'pn-next'); await o.press('data-ask', 'save');
+    if (get(sb, 'Mint').vendor !== 'B&T' || title(o) !== 'Rice' || !/Item 2 of 3/.test(o.text('lib-panel'))) bad('Next after a save that took the item out of the list', title(o));
+    await o.set('id', 'pn-main', 'B&T'); await o.press('id', 'pn-prev'); await o.press('data-ask', 'save');
+    if (title(o) !== 'Lime') bad('Previous after such a save', title(o));
+    // The same with Save first.
+    await o.press('id', 'lib-add'); o.type('data-pk', 'name', 'Basil'); await o.set('id', 'pn-main', 'Sysco'); await o.press('id', 'pn-save');
+    await pick(o, sb, 'Yuzu'); await o.set('id', 'pn-main', 'B&T'); await o.press('id', 'pn-save');
+    if (title(o) !== 'Yuzu' || !/Not in the list as shown/.test(o.text('lib-panel')) || o.find('id', 'pn-prev').disabled) bad('saved out of the list: its place is lost', o.text('lib-panel'));
+    await o.press('id', 'pn-next');
+    if (title(o) !== 'Basil') bad('Next after Save, from where it was', title(o));
+    // A new name moves it in the sort: Next still goes on from where it was.
+    await o.set('id', 'lib-vendor', ''); await o.set('id', 'lib-sort', 'name'); await pick(o, sb, 'Dough'); o.type('data-pk', 'name', 'Zz dough'); await o.press('id', 'pn-next'); await o.press('data-ask', 'save');
+    if (title(o) !== 'House sauce') bad('Next after a save that moved the item', title(o));
+    // Another filter: from its start.
+    await o.set('id', 'lib-vendor', 'zed farms'); await o.press('id', 'pn-next');
+    if (title(o) !== 'Zest') bad('Next in another filter', title(o));
+  },
+
+  async ticks(src, bad) {
+    const sb = world(), o = await open(src, sb);
+    for (const k of ['Salt', 'Mint', 'Rice']) await tick(o, sb, k);
+    await pick(o, sb, 'Mint'); o.type('data-pk', 'name', 'Mint leaves');
+    await o.press('id', 'lib-send-ticked'); await o.press('data-ask', 'save');
+    if (!/^Set up stores from these 3 items/.test(o.text('su-h')) || !/Salt, Mint leaves, Rice/.test(o.text('su-sub'))) bad('a renamed item loses its tick on the way to the setup', o.text('su-h') + ' ' + o.text('su-sub').slice(0, 80));
+    // Renamed again while the setup is open.
+    other(sb, l => { l[2].name = 'Fresh mint'; }); await o.T.load(); await o.idle();
+    if (!/^Set up stores from these 3 items/.test(o.text('su-h')) || !/Salt, Fresh mint, Rice/.test(o.text('su-sub'))) bad('renamed under an open setup, and left out', o.text('su-sub').slice(0, 80));
+    await o.press('data-nav', 'libraries');
+    await o.set('id', 'lib-vendor', 'zed farms');
+    if (!/3 ticked, 3 not shown/.test(o.text('lib-head')) || !/3 items ticked, 3 not shown/.test(o.text('lib-bulk'))) bad('ticked items that aren\'t shown: not said', o.text('lib-head') + ' ' + o.text('lib-bulk'));
+    await o.set('id', 'lib-all', true); await o.press('id', 'lib-bulk-edit');
+    if (!/Edit 4 ticked items, 3 not shown/.test(o.text('lib-panel'))) bad('the form doesn\'t say it', o.text('lib-panel').slice(0, 120));
+    await o.set('id', 'lib-vendor', '');
+    if (/not shown/.test(o.text('lib-panel').slice(0, 40) + o.text('lib-head'))) bad('all shown, and it still says so');
   },
 
   async history(src, bad) {
@@ -227,7 +294,7 @@ const SCENARIOS = {
 
   async bulk(src, bad) {
     const sb = world(), o = await open(src, sb);
-    for (const k of ['lime', 'salt', 'mint']) await o.set('data-libtick', k, true);
+    for (const k of ['Lime', 'Salt', 'Mint']) await tick(o, sb, k);
     await o.press('id', 'lib-bulk-edit');
     if (!/Edit 3 ticked items/.test(o.text('lib-panel')) || !o.find('id', 'bk-save').disabled) bad('the form', o.text('lib-panel'));
     await o.set('data-bulk', 'vendor', 'B&T');
@@ -239,7 +306,7 @@ const SCENARIOS = {
     if (o.sent.length !== 1 || L.slice(0, 3).some(i => i.vendor !== 'B&T' || i.backups.join() !== 'Sysco' || i.pack !== 'TUB') || L[3].vendor !== 'Sysco' || L[3].pack !== '50 LB') bad('one save, the ticked items only', JSON.stringify(L.slice(0, 4)));
     if (o.sent[0].p_libraries[0].label !== 'Edited 3 items: main vendor B&T, added backup Sysco, pack TUB') bad('its label', o.sent[0].p_libraries[0].label);
     await o.press('id', 'lib-bulk-edit'); await o.set('data-bulk', 'drop', 'Sysco');
-    await o.set('data-libtick', 'mint', false);
+    await tick(o, sb, 'Mint', false);
     if (!/Edit 2 ticked items/.test(o.text('lib-panel'))) bad('the form doesn\'t follow the ticks', o.text('lib-panel'));
     await o.press('id', 'bk-save');
     if (get(sb, 'Lime').backups.length || get(sb, 'Mint').backups.join() !== 'Sysco' || get(sb, 'Lime').vendor !== 'B&T') bad('dropping a backup', JSON.stringify(lib(sb).items.slice(0, 3)));
@@ -247,7 +314,7 @@ const SCENARIOS = {
 
   async order(src, bad) {
     const sb = world(), o = await open(src, sb);
-    await o.set('id', 'lib-sort', 'name'); await o.set('data-libtick', 'mint', true); await o.set('data-libtick', 'rice', true);
+    await o.set('id', 'lib-sort', 'name'); await tick(o, sb, 'Mint'); await tick(o, sb, 'Rice');
     await o.press('id', 'lib-order');
     if (shown(o) !== 'Lime,Salt,Mint,Rice,Yuzu,Dough,House sauce,Zest' || !o.find('id', 'or-save').disabled) bad('opens in the library\'s own order', shown(o));
     const go = async (how, want) => { await o.press('data-libmove', how); if (shown(o) !== want) bad(how, shown(o)); };
@@ -289,8 +356,19 @@ const SCENARIOS = {
     await o.press('data-libsel', get(sb, 'Mint').id); o.type('data-pk', 'name', 'Mint leaves'); await o.press('id', 'pn-save');
     await load('Item,Main vendor\nMint,Sysco\n');
     if (!/the library calls it "Mint leaves" now/.test(o.text('lib-body'))) bad('an item under its older name', o.text('lib-body'));
-    await o.press('id', 'csv-cancel'); await load('Name;Price\nMint;3\n');
-    if (!/no "Item" column/.test(o.text('lib-status')) || o.T.S.libMode) bad('a file of something else', o.text('lib-status'));
+    // Empty lines count, as in Excel; a line break inside a cell doesn't.
+    await load('\n\nItem,Pack,Main vendor,Backup vendors\n\nRice,"50\nLB",SYSCO,\n,X,,\nBasil,BOX,zed farm,b&t; sysco\nOkra,,ZED FARM,\n\n');
+    const v = o.text('lib-body');
+    if (!/\(1\) Row 6: it has no item name/.test(v)) bad('the row isn\'t the one Excel shows', v);
+    if (/SYSCO|b&t|sysco/.test(v) || !/Basil : pack CS → BOX; backup vendors none → B&T; Sysco/.test(v) || !/New \(1\) Okra Zed Farm/.test(v)) bad('a vendor in other capitals becomes another one', v);
+    await o.press('id', 'csv-save');
+    if (get(sb, 'Rice').vendor !== 'Sysco' || get(sb, 'Okra').vendor !== 'Zed Farm') bad('saved in other capitals', JSON.stringify([get(sb, 'Rice'), get(sb, 'Okra')]));
+    for (const x of ['Name;Price\nMint;3\n', 'Item;Pack\nMint;3\n', 'Item\tPack\nMint\t3\n', Buffer.from('\ufeffItem\tPack\nMint\t3\n', 'utf16le')]) {
+      await load(x);
+      if (!/can't find an "Item" column.*CSV UTF-8 \(Comma delimited\)/.test(o.text('lib-status')) || o.T.S.libMode) bad('a file it can\'t read', o.text('lib-status'));
+    }
+    await load(' \n');
+    if (!/This file is empty/.test(o.text('lib-status'))) bad('an empty file', o.text('lib-status'));
     if (CE.libraryFromCsv('Item\nMint leaves\n', lib(sb).items).items[2].pack !== 'EA') bad('a column the file doesn\'t have changes something');
   },
 
@@ -325,7 +403,7 @@ const SCENARIOS = {
 
 const CEF = 'template/editor/catalogEdit.js';
 const CONTROLS = [
-  { name: 'Next by the library\'s order', on: 'panel', find: "const shown = libShown(libItems(S.lib)), to =", replace: "const shown = libItems(S.lib), to =" },
+  { name: 'Next by the library\'s order', on: 'panel', find: "const shown = libShown(items), i = libIndex(shown", replace: "const shown = items, i = libIndex(shown" },
   { name: 'Cancel opens another item', on: 'panel', find: "openItem(S.libSel === NEW ? null : S.libSel)", replace: "openItem(null)" },
   { name: 'Remove beside Save', on: 'panel', find: "'<div class=\"danger-zone\">' + btn('pn-remove'", replace: "'<div>' + btn('pn-remove'" },
   { name: 'the buttons don\'t ask', on: 'unsaved', find: "      if (leavesList(t) && unsaved() && !(await letGo())) return;\n", replace: "" },
@@ -340,6 +418,16 @@ const CONTROLS = [
   { name: 'a new item saved twice', on: 'two', find: "p.vendor) { openItem(keyOf(twin)); return; }", replace: "false) { return; }" },
   { name: 'the next person is asked', on: 'two', find: "{ dropUnsaved(); location.reload();", replace: "{ location.reload();" },
   { name: 'an old order over new items', on: 'two', find: "return out.concat(Array.from(left));", replace: "return out;" },
+  { name: 'a saved rename reads as typed', on: 'two', find: "p.id = now.id; p.was = now.was;", replace: "" },
+  { name: 'the press is lost while a save is out', on: 'out', find: "if (libOut) return libOut;", replace: "if (libOut) return false;" },
+  { name: 'it goes on when that save is refused', on: 'out', find: "if (libOut) return libOut;", replace: "if (libOut) return libOut.then(() => true);" },
+  { name: 'another save is out, and nothing said', on: 'out', find: "if (S.busy) libStatus('bad', 'HQ is still", replace: "if (false) libStatus('bad', 'HQ is still" },
+  { name: 'Next worked out after the save', on: 'next', find: "        if (to) { openItem(keyOf(to));", replace: "        const to = beside(libItems(S.lib))[t.id.slice(3)];\n        if (to) { openItem(keyOf(to));" },
+  { name: 'the place of an item saved out of the list', on: 'next', find: "const at = S.libAt.view === view ? S.libAt.i : 0;", replace: "const at = i < 0 ? 0 : i;" },
+  { name: 'that place in another filter', on: 'next', find: "const at = S.libAt.view === view ? S.libAt.i : 0;", replace: "const at = S.libAt.i || 0;" },
+  { name: 'a tick goes by the name', on: 'ticks', find: "    const keyOf = it => it.id || lc(it.name);", replace: "    const keyOf = it => lc(it.name);" },
+  { name: 'a setup\'s items go by the name', on: 'ticks', find: "S.setupOnly.indexOf(keyOf(it)) >= 0) : items;", replace: "(S.names = S.names || items.filter(x => S.setupOnly.indexOf(keyOf(x)) >= 0).map(x => x.name)).indexOf(it.name) >= 0) : items;" },
+  { name: 'ticked and not shown, not said', on: 'ticks', find: "return n ? ', ' + n + ' not shown' : '';", replace: "return '';" },
   { name: 'History over an old list', on: 'history', find: "          await load();\n          if (S.hist !== h", replace: "          if (S.hist !== h" },
   { name: 'History read once', on: 'history', find: "S.hist.saves[0].version !== libraryOf(S.lib).version) {", replace: "false) {" },
   { name: 'Restore without asking', on: 'history', find: "(h.back === x.id && !same ? ", replace: "(false ? " },
@@ -347,7 +435,7 @@ const CONTROLS = [
   { name: 'the page\'s ids aren\'t sent', on: 'history', find: "delete row.was; return row;", replace: "delete row.was; delete row.id; return row;" },
   { name: '"At one store only" at 0', on: 'list', find: "(alone || S.libFilter === 'lonely' ?", replace: "(true ?" },
   { name: 'the filter in use disappears', on: 'list', find: "(alone || S.libFilter === 'lonely' ?", replace: "(alone ?" },
-  { name: 'a bulk edit of every item', on: 'bulk', find: "(!S.libTick[lc(it.name)] ? it :", replace: "(false ? it :" },
+  { name: 'a bulk edit of every item', on: 'bulk', find: "(!S.libTick[keyOf(it)] ? it :", replace: "(false ? it :" },
   { name: 'the empty pack is written', on: 'bulk', find: "pack: b.pack.trim() || it.pack,", replace: "pack: b.pack.trim()," },
   { name: 'each move saves the sort', on: 'order', find: "S.order = libItems(S.lib).map(keyOf);", replace: "S.order = libShown(libItems(S.lib)).map(keyOf);" },
   { name: 'moved up past each other', on: 'order', find: "if (on(l[i]) && !on(l[i - 1]))", replace: "if (on(l[i]))" },
@@ -357,9 +445,12 @@ const CONTROLS = [
   { name: 'a missing column empties', on: 'csv', file: CEF, find: "if (cell(1) !== null) next.pack = cell(1);", replace: "next.pack = cell(1) || '';" },
   { name: 'Excel\'s own letters', on: 'csv', find: "{ fatal: true }", replace: "{}" },
   { name: 'an older name added again', on: 'csv', file: CEF, find: "      if (now) return no(", replace: "      if (false) return no(" },
+  { name: 'empty lines not counted', on: 'csv', file: CEF, find: "parseCsv(text, true)", replace: "parseCsv(text)" },
+  { name: 'a vendor as the file spells it', on: 'csv', file: CEF, find: "next.vendor = spell(cell(2));", replace: "next.vendor = cell(2);" },
+  { name: 'a backup as the file spells it', on: 'csv', file: CEF, find: ".split(';').map(spell);", replace: ".split(';');" },
   { name: 'every store at once', on: 'start', find: "all.filter(x => x.own || S.startAll)", replace: "all" },
   { name: 'the count of all its items', on: 'start', find: "return CE.librarySeed(st.tables).items.length;", replace: "return st.tables.items.length;" },
   { name: 'History on an older database', on: 'v45', find: "(lib.version && hasLog() ?", replace: "(lib.version ?" }
 ];
 
-if (require.main === module) gate('hq_library', SCENARIOS, CONTROLS, 'the item panel; what isn\'t saved; two people and lost answers; History and Restore; sort and filters; ticked items; the order; CSV out and in; Start from; a database without v46');
+if (require.main === module) gate('hq_library', SCENARIOS, CONTROLS, 'the item panel; what isn\'t saved; two people and lost answers; leaving while a save is out; Next after a save; ticks by item; History and Restore; sort and filters; ticked items; the order; CSV out and in; Start from; a database without v46');

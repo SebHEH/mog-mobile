@@ -16,6 +16,8 @@
 //     that item, keeps its name, isn't added again and gains vendors;
 //   - asleep:   items the store made inactive, by name, back only with the tick; a
 //     pack or main vendor that differs is listed, never changed; long lists fold;
+//   - twins:    an active item under the older name goes before an inactive one under
+//     the new name; one that came with a finished LTO is named as that;
 //   - look:     deleted items, a transfer vendor that is the store itself, an
 //     item with no vendor left, a vendor with no day: by name, before the save;
 //   - save:     a double press sends once; a refusal shows the plan again; the
@@ -392,7 +394,7 @@ const SCENARIOS = {
   async bar(src, bad) {
     const o = await open(src, world());
     const tick = i => o.set('data-libtick', i, true);
-    const keys = LIB.map(it => it.name.toLowerCase());
+    const keys = o.sb.hqState().libraries.get('roll-play|BOH').items.map(it => it.id);
     tick(keys[0]); tick(keys[1]);
     const h = o.html('lib-bulk'), t = o.text('lib-bulk');
     if (!/Set up stores from these 2 items/.test(t) || !/Remove 2 from the library/.test(t)) bad('the bar\'s words', t);
@@ -447,6 +449,27 @@ const SCENARIOS = {
     if (!now.slice(0, 4).every((x, i) => x.active && same(x, before[i]))) bad('more than active changed, or they aren\'t active', JSON.stringify(now.slice(0, 4)));
     const said = sb.handle('mog_hq_data', { p_token: o.T.S.token }).data.recent[0].label;
     if (!/made 2 items active again \(Lime, Rice\)/.test(said)) bad('the store\'s change log doesn\'t name them', said);
+  },
+  async twins(src, bad) {
+    const sb = withLto(world()), t = sb.stores.get('rpr').tables, L = sb.hqState().libraries.get('roll-play|BOH').items, mint = t.items.find(i => i.name === 'Mint');
+    Object.assign(L[2], { name: 'Mint leaves', was: ['Mint'] });
+    t.items.push(Object.assign(clone(mint), { id: 'ITEM-0009', name: 'Mint leaves', active: false, seq: 9, pack: 'OLD' }));
+    // An LTO that ended, and its item is in the library too.
+    t.items.find(i => i.name === 'Pho broth').active = false; sb.hqState().ltos.get('lto_test0001chefspho').status = 'ended';
+    L.push({ name: 'Pho broth', pack: 'QT', vendor: 'Sysco', backups: [], notes: '' });
+    const o = await openSetup(src, sb);
+    await o.press('data-tile', 'rpnew'); o.set('id', 'su-have', true); await o.press('data-tile', 'rpr'); await o.press('id', 'su-next');
+    const T = o.text('su-preview');
+    if (!/Here under an older name: Mint \(now Mint leaves\)\./.test(T) || /pack OLD here/.test(T)) bad('the inactive one is taken for the item', T);
+    if (!/Make this 1 item active again\. Inactive at this store: Pho broth \(came with an LTO\)\./.test(T)) bad('an LTO\'s item isn\'t named as one', T);
+    o.set('data-suwake', 'rpr', true);
+    if (!/Pho broth \(came with an LTO\)/.test(o.text('su-preview'))) bad('ticked, and it isn\'t named as one any more', o.text('su-preview'));
+    o.set('id', 'su-seen', true); await o.press('id', 'su-save');
+    const now = sb.stores.get('rpr').tables.items;
+    if (now.filter(i => i.active && /mint/i.test(i.name)).map(i => i.name).join() !== 'Mint') bad('the same product active twice', JSON.stringify(now.map(i => [i.name, i.active])));
+    if (!now.find(i => i.name === 'Pho broth').active) bad('the tick makes nothing active');
+    o.T.S.view = 'ltos'; o.T.renderAll(); await o.press('data-lto-filter', 'finished'); await o.press('data-lto-sel', 'lto_test0001chefspho');
+    if (!/Active again Made active again since the end: at the store, or by a setup in HQ\./.test(o.text('lt-cols'))) bad('the LTO page says the store undid the end', o.text('lt-cols'));
   },
   async rollback(src, bad) {
     const sb = withLto(world()), o = await open(src, sb), has = () => sb.stores.get('rpr').tables.items.some(i => i.name === 'Pho broth');
@@ -513,7 +536,11 @@ const CONTROLS = [
   { name: 'Roll back beside End this LTO', on: 'rollback', file: LTF, find: "data-lto-act=\"end\">End this LTO</button></div>'", replace: "data-lto-act=\"end\">End this LTO</button><button type=\"button\" class=\"btn\" data-lto-act=\"rollback\">Roll back</button></div>'" },
   { name: 'Roll back with half the name', on: 'rollback', file: LTF, find: "return !!same(rec.name) && same(L.typed) === same(rec.name);", replace: "return !!same(rec.name) && same(rec.name).indexOf(same(L.typed)) === 0;" },
   { name: 'only the button asks for the name', on: 'rollback', file: LTF, find: "      if (L.confirm === 'rollback' && !typedOk(rec)) return;\n", replace: "" },
-  { name: 'an older name is another item', on: 'older', file: CEF, find: "|| byName.get(was.find(k => byName.has(k)))", replace: "" },
+  { name: 'an older name is another item', on: 'older', file: CEF, find: "[name.toLowerCase()].concat(was)", replace: "[name.toLowerCase()]" },
+  { name: 'an inactive one under the new name first', on: 'twins', file: CEF, find: "here.find(it => it.active === true) || here[0]", replace: "here[0]" },
+  { name: 'the page takes the inactive one', on: 'twins', find: "return all.find(x => x.active === true) || all[0] || null;", replace: "return all[0] || null;" },
+  { name: 'an LTO\'s item made active unnamed', on: 'twins', find: "' (came with an LTO)' : ''", replace: "'' : ''" },
+  { name: 'the LTO page blames the store', on: 'twins', file: LTF, find: "Made active again since the end: at the store, or by a setup in HQ.", replace: "The store undid the end in its own Changes." },
   { name: 'an older name\'s place isn\'t copied', on: 'older', file: CEF, find: "same.length ? same : named(older.get(low(it.name)) || [])", replace: "same" },
   { name: 'an older name isn\'t said', on: 'older', find: "if (r.older.length)", replace: "if (false)" },
   { name: 'deleted under an older name comes back', on: 'older', find: "[it.name].concat(it.was || []).some(n => gone.has(lc(n)))", replace: "gone.has(lc(it.name))" },

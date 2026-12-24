@@ -1074,9 +1074,10 @@
   // an item the store already has (same name) keeps its main vendor, par and
   // area, and any of the rollout's vendors it doesn't list yet is added the
   // way the Items page's "Add to a vendor" does. An item under a name the
-  // library's item had before is that item: it keeps its own name. With an LTO, each new item
-  // carries its id; an item the store already had never does, so ending the
-  // LTO can't touch the store's own item.
+  // library's item had before is that item: it keeps its own name. An active
+  // item under an older name goes before an inactive one under the name of now.
+  // With an LTO, each new item carries its id; an item the store already had
+  // never does, so ending the LTO can't touch the store's own item.
 
   // A new store's setup from another store of its concept and side: all that
   // store's storage areas, in its order, and for each new item it has too
@@ -1162,7 +1163,8 @@
         .filter((v, i, all) => v.toLowerCase() !== main.toLowerCase() && all.indexOf(v) === i);
       const was = (Array.isArray(row.was) ? row.was : []).map(v => s_(v).toLowerCase()).reverse();
       wasOf.set(name.toLowerCase(), was);
-      const have = byName.get(name.toLowerCase()) || byName.get(was.find(k => byName.has(k)));
+      const here = [name.toLowerCase()].concat(was).map(k => byName.get(k)).filter(Boolean);
+      const have = here.find(it => it.active === true) || here[0];
       if (have && s_(have.name).toLowerCase() !== name.toLowerCase()) older.push({ name: s_(have.name), now: name });
       if (!have) {
         fresh.push({ name: name, primaryVendor: main, eligible: backups, pack: row.pack, notes: row.notes });
@@ -1511,15 +1513,22 @@
   // Such a file read over a library: { items: the list with the file's changes
   // in it, refused: [{ row, name, why }], rows: how many lines it had }. An item
   // is matched by its name; one the file doesn't have stays, a new one goes at
-  // the end, and a column the file doesn't have changes nothing.
-  function libraryFromCsv(text, items) {
-    const list = cleanLibrary(items), rows = parseCsv(text), low = v => v.toLowerCase();
-    const head = (rows[0] || []).map(h => low(s_(h))), at = CSV_HEAD.map(h => head.indexOf(low(h)));
-    if (at[0] < 0) throw new Error('The first row of this file has no "Item" column. Download the library as CSV to see the columns it needs.');
+  // the end, and a column the file doesn't have changes nothing. row is the one
+  // Excel shows. vendors: the names HQ knows; one that differs from them, or
+  // from the library's own, only in capitals takes their spelling.
+  function libraryFromCsv(text, items, vendors) {
+    const list = cleanLibrary(items), low = v => v.toLowerCase();
+    const rows = parseCsv(text, true).map((cells, i) => ({ cells: cells, row: i + 1 })).filter(r => !blankRow(r.cells));
+    if (!rows.length) throw new Error('This file is empty.');
+    const names = new Map(), spell = v => { const k = low(s_(v)); if (!names.has(k)) names.set(k, s_(v)); return names.get(k); };
+    list.forEach(r => [r.vendor].concat(r.backups).forEach(spell));
+    (vendors || []).forEach(spell);
+    const head = rows[0].cells.map(h => low(s_(h))), at = CSV_HEAD.map(h => head.indexOf(low(h)));
+    if (at[0] < 0) throw new Error('HQ can\'t find an "Item" column in the first row of this file. In Excel, save it as "CSV UTF-8 (Comma delimited)". Download the library as CSV to see the columns it needs.');
     const refused = [], seen = new Set();
-    rows.slice(1).forEach((row, i) => {
-      const cell = n => (at[n] < 0 ? null : s_(row[at[n]]).replace(/^'(?='*[=+\-@])/, ''));
-      const name = cell(0), no = why => { refused.push({ row: i + 2, name: name, why: why }); };
+    rows.slice(1).forEach(line => {
+      const cell = n => (at[n] < 0 ? null : s_(line.cells[at[n]]).replace(/^'(?='*[=+\-@])/, ''));
+      const name = cell(0), no = why => { refused.push({ row: line.row, name: name, why: why }); };
       if (!name) return no('it has no item name');
       if (seen.has(low(name))) return no('the file has this item twice; the first line counts');
       seen.add(low(name));
@@ -1528,9 +1537,9 @@
       if (now) return no('the library calls it "' + now.name + '" now');
       const next = Object.assign({ pack: '', vendor: '', backups: [], notes: '' }, have, { name: name });
       if (cell(1) !== null) next.pack = cell(1);
-      if (cell(2) !== null) next.vendor = cell(2);
+      if (cell(2) !== null && !(have && cell(2) === have.vendor)) next.vendor = spell(cell(2));
       // As it was sent out: the same vendors, even one with a ; in its name.
-      if (cell(3) !== null && !(have && cell(3) === backupText(have))) next.backups = cell(3).split(';');
+      if (cell(3) !== null && !(have && cell(3) === backupText(have))) next.backups = cell(3).split(';').map(spell);
       if (cell(4) !== null) next.notes = cell(4);
       let clean;
       try { clean = cleanLibrary([next])[0]; } catch (e) { return no(e.message.replace(/\.$/, '')); }
@@ -1767,8 +1776,9 @@
   // ---- CSV (Import Vendor, Import from MarginEdge) -------------------------------
 
   // RFC 4180: quoted fields, "" inside quotes, commas and line breaks in
-  // quotes, a byte-order mark. Blank lines are dropped.
-  function parseCsv(text) {
+  // quotes, a byte-order mark. Blank lines are dropped, unless `blanks` is true.
+  const blankRow = r => r.every(f => String(f).trim() === '');
+  function parseCsv(text, blanks) {
     const s = String(text == null ? '' : text).replace(/^﻿/, '');
     const rows = [];
     let row = [], field = '', quoted = false;
@@ -1790,7 +1800,7 @@
       }
     }
     if (field !== '' || row.length) { row.push(field); rows.push(row); }
-    return rows.filter(r => r.some(f => String(f).trim() !== ''));
+    return blanks ? rows : rows.filter(r => !blankRow(r));
   }
 
   // Import from MarginEdge (meImport.js builds the payload). Supabase editor
