@@ -1,7 +1,7 @@
 -- =====================================================================
 -- MOG schema v47 — smoke test (run AFTER schema_v47.sql)
 -- =====================================================================
--- HQ audit 2026-12-24, P1 6 and 7, on three test stores of a concept no other
+-- HQ audit 2026-12-24, P1 6, 7, 17 and 18, on three test stores of a concept no other
 -- store has ('zz-smoke47'), its two libraries and an LTO. Checks:
 --   * a store renames a vendor: a remembered name follows; with none, an HQ
 --     name is remembered under the new one (a library's or a running LTO's,
@@ -12,7 +12,14 @@
 --     rename, what the others call it), merge (no vendor twice on an item)
 --     and remove; refused, with nothing written, on an older LTO, a taken
 --     name, a name that is gone, an item HQ hadn't loaded, a main vendor in an
---     LTO, a store of another concept.
+--     LTO, a store of another concept;
+--   * a store's time zone: a name nobody knows and a change to another date
+--     refused, a change on the same date saved, the phones' catalog with it;
+--   * a store archived: refused with something of Happy Supply open; then no
+--     close, recap, Sunday email, alert or sign-in, its sessions gone, no
+--     pair, not in Happy Supply's lists, no save from HQ but its LTO's; and
+--     brought back after some days it goes on from today;
+--   * an LTO edited, archived and back; an older version is a CONFLICT.
 --
 -- Rolls itself back, as smoke_v25 on do: every write happens inside one
 -- inner block that ends by raising 'mog_smoke47_rollback', which undoes all
@@ -62,6 +69,19 @@ create or replace function pg_temp.act47(p_tok text, p_how text, p_from text, p_
       'ltos', coalesce(p_ltos, (select jsonb_build_array(jsonb_build_object('id', l.id, 'version', l.version)) from mog.ltos l where l.id = 'lto_zzsmoke47'))));
 $$;
 
+-- What the night would do at a store, and what it would alert about.
+create or replace function pg_temp.due47(p_at timestamptz) returns text language sql as $$
+  select coalesce(string_agg(d ->> 'step', ' ' order by d ->> 'step'), '') from jsonb_array_elements(mog.night_due(p_at)) d where d ->> 'slug' = 'zztest47b';
+$$;
+create or replace function pg_temp.prob47(p_at timestamptz) returns text language sql as $$
+  select coalesce(string_agg(d ->> 'kind', ' ' order by d ->> 'kind'), '') from jsonb_array_elements(mog.night_problems(p_at)) d where d ->> 'slug' = 'zztest47b';
+$$;
+-- One action on the second LTO, at the version p_v (null: the one it has).
+create or replace function pg_temp.do47(p_tok text, p_act text, p_more jsonb default '{}', p_changes jsonb default '[]', p_v int default null) returns jsonb language sql as $$
+  select public.mog_hq_apply(p_token => p_tok, p_changes => p_changes, p_links => '[]', p_lto => jsonb_build_object('action', p_act, 'id', 'lto_zzsmoke47b',
+    'version', coalesce(p_v, (select l.version from mog.ltos l where l.id = 'lto_zzsmoke47b')::int)) || p_more);
+$$;
+
 do $$
 declare
   tok   text;     -- HQ's session
@@ -78,10 +98,18 @@ declare
   c2    bigint;
   v_ok  boolean;
   v_out text;
+  z_ok  text;     -- a zone on the same date as New York right now, and one on another
+  z_no  text;
+  sun   timestamptz := timestamptz '2026-12-06 13:00:00+00';   -- Sunday 8:00 AM New York
+  today date := (now() at time zone 'America/New_York')::date;
+  ph    text;     -- the phone's session at zztest47b
+  v_loc text;
+  v_id  bigint;
 begin
   if exists (select 1 from mog.stores where slug like 'zztest47%') or exists (select 1 from mog.hq_users where name like 'zz smoke 47%')
      or exists (select 1 from mog.libraries where concept = 'zz-smoke47') or exists (select 1 from mog.library_log where concept = 'zz-smoke47')
-     or exists (select 1 from mog.ltos where concept = 'zz-smoke47') then
+     or exists (select 1 from mog.ltos where concept = 'zz-smoke47') or exists (select 1 from mog.me_units where me_unit_id = 9000047)
+     or exists (select 1 from mog.wh_locations where name = 'ZZ 47 place') then
     raise exception 'smoke_v47: a zztest47 store, a zz smoke 47 HQ person, its library or LTO already exists; this file never keeps one, so look before running';
   end if;
 
@@ -230,6 +258,203 @@ begin
       (r ->> 'ok')::boolean and pg_temp.lib47('BOH') = 'Lime=B&T/ Salt=B&T/' and pg_temp.lto47() = '4 running Mango=B&T/Zed' and pg_temp.links47() = 'c:B&T>Sysco'
         and exists (select 1 from mog.vendors where slug = 'zztest47b' and name = 'Sysco Foods'), to_jsonb(pg_temp.lib47('BOH') || ' ' || pg_temp.lto47() || ' ' || pg_temp.links47()));
 
+    -- ---- A store's time zone (17) ----
+    select z into z_ok from unnest('{America/Chicago,America/Halifax}'::text[]) z where (now() at time zone z)::date = today limit 1;
+    select z into z_no from unnest('{Pacific/Kiritimati,Etc/GMT+12}'::text[]) z where (now() at time zone z)::date <> today limit 1;
+    r := public.mog_hq_stores(tok, 'edit', '{"slug": "zztest47x", "timeZone": "America/Ballston"}');
+    v_ok := r ->> 'error' = 'REJECTED: America/Ballston isn''t a time zone';
+    r := public.mog_hq_stores(tok, 'edit', '{"slug": "zztest47x", "timeZone": ""}');
+    v_ok := v_ok and r ->> 'error' = 'REJECTED: (none) isn''t a time zone';
+    r := public.mog_hq_stores(tok, 'edit', jsonb_build_object('slug', 'zztest47x', 'timeZone', z_no, 'address', '2 Test St'));
+    perform pg_temp.chk('time zone: a name nobody knows, and one on another date right now, are refused; nothing of that save is written',
+      v_ok and r ->> 'error' like 'REJECTED: it''s another date there right now%Try again during the day'
+        and (select time_zone = 'America/New_York' and address = '1 Test St' from mog.stores where slug = 'zztest47x'), r);
+    r := public.mog_hq_stores(tok, 'edit', jsonb_build_object('slug', 'zztest47x', 'timeZone', z_ok));
+    v_ok := (r ->> 'ok')::boolean and r -> 'data' -> 'changed' = '["zone"]' and not (r -> 'data' ->> 'web')::boolean
+      and (select time_zone = z_ok from mog.stores where slug = 'zztest47x') and (select payload ->> 'timeZone' = z_ok from mog.catalog where slug = 'zztest47x')
+      and mog.night_local('zztest47x', now()) = now() at time zone z_ok;
+    r := public.mog_hq_stores(tok, 'edit', jsonb_build_object('slug', 'zztest47x', 'timeZone', z_ok));
+    v_ok := v_ok and r -> 'data' -> 'changed' = '[]';
+    r := public.mog_hq_stores(tok, 'edit', '{"slug": "zztest47x", "address": "3 Test St"}');
+    perform pg_temp.chk('time zone: one on the same date is saved, for the phones and the night too; saved again, or left out, it isn''t a change',
+      v_ok and r -> 'data' -> 'changed' = '["address"]' and (select time_zone = z_ok from mog.stores where slug = 'zztest47x'), r);
+
+    -- ---- A store archived (17) ----
+    update mog.stores set is_test = false, location = 'ZZ Leid''s 47 BOH', unscanned_on = true where slug = 'zztest47b';
+    update mog.stores set is_test = false, location = 'ZZ Leid''s 47 FOH', side = 'FOH' where slug = 'zztest47c';
+    v_loc := 'ZZ Leid''s 47 BOH';
+    update mog.store_state set cycle_date = today - 3, recap_due = today - 4, emergency_override = true, todays_log = '[1]' where slug = 'zztest47b';
+    insert into mog.recipients (slug, pos, name, email, active, gm) values ('zztest47b', 1, 'GM', 'zz47b@example.com', true, true);
+    insert into mog.me_units (me_unit_id, slug) values (9000047, 'zztest47b');
+    insert into mog.me_invoices (me_order_id, me_unit_id, vendor, vendor_key, invoice_date, updated_at)
+      values ('zz47-b', 9000047, 'ZZ47', mog.vendor_key('ZZ47'), date '2026-12-01', sun - interval '14 hours');
+    insert into mog.counts (slug, cycle_date, vendor, item_id, on_hand) values ('zztest47b', today - 3, 'B&T', 'ITEM-0009', 2);
+    insert into mog.vendors (slug, name, mults) values ('zztest47b', 'ZZ47 Only here', '{0,0,0,0,0,0,0}');
+    insert into mog.wh_products (name) values ('ZZ 47 product') returning id into v_id;
+    insert into mog.items (slug, item_id, name, active, seq, wh_product) values ('zztest47b', 'ITEM-0009', 'ZZ Routed', true, 1, v_id);
+    ph := public.mog_login('zztest47b', '61472') -> 'data' ->> 'token';
+    ed := public.mog_editor_login('zztest47b', '61472') -> 'data' ->> 'token';
+    insert into mog.sr_signins (code_hash, slug, name, made_at, expires_at) values (mog.sha256_hex('zz47code'), 'zztest47b', 'ZZ', now(), now() + interval '60 seconds');
+    v_ok := (public.mog_snapshot(ph) ->> 'ok')::boolean and (public.mog_editor_get(ed) ->> 'ok')::boolean and mog.store_sibling('zztest47b') = 'zztest47c'
+      and pg_temp.due47(now()) = 'close recap' and pg_temp.prob47(now()) like 'close%' and pg_temp.due47(sun) like '%unscanned%'
+      and exists (select 1 from jsonb_array_elements(mog.wh_state('x') -> 'stores') s where s ->> 'slug' = 'zztest47b')
+      and mog.wh_state('x') -> 'vendorNames' ? 'ZZ47 Only here' and mog.wh_state('x') -> 'routes' @> '[{"slug": "zztest47b"}]'
+      and not exists (select 1 from jsonb_array_elements(public.mog_hq_data(tok) -> 'data' -> 'stores') s where s ->> 'slug' like 'zztest47%' and s ? 'archivedAt');
+    perform pg_temp.chk('before: a real store with a close, a recap and the Sunday email due, a pair, two sessions, in every list', v_ok, to_jsonb(pg_temp.due47(now()) || ' / ' || pg_temp.due47(sun)));
+
+    r := public.mog_hq_stores(tok, 'archive', '{"slug": "zztest47a", "confirm": "x"}');
+    perform pg_temp.chk('archive: a test store is refused', r ->> 'error' like 'REJECTED: % is a test store%', r);
+    insert into mog.wh_locations (name, held_by, held_store) values ('ZZ 47 place', 'ZZ 47 holder', 'zztest47b') returning id into v_id;
+    r := public.mog_hq_stores(tok, 'archivePreview', '{"slug": "zztest47b"}');
+    v_ok := r ->> 'error' like 'REJECTED: the Happy Supply place ZZ 47 place is held at ' || v_loc || '%';
+    update mog.wh_locations set held_store = null where id = v_id;
+    insert into mog.wh_orders (number, slug, vendor, cycle_date, status, held_at) values ('ZZ47-1', 'zztest47b', 'x', today - 9, 'sent', null), ('ZZ47-2', 'zztest47b', 'x', today - 8, 'shipped', null),
+      ('ZZ47-3', 'zztest47b', 'x', today - 7, 'ordered', v_id), ('ZZ47-4', 'zztest47b', 'x', today - 6, 'cancelled', null);
+    r := public.mog_hq_stores(tok, 'archive', jsonb_build_object('slug', 'zztest47b', 'confirm', v_loc));
+    v_ok := v_ok and r ->> 'error' = 'REJECTED: ' || v_loc || ' has a Happy Supply order that isn''t finished (ZZ47-1, ZZ47-2): receive or cancel it first';
+    update mog.wh_orders set status = 'received' where number in ('ZZ47-1', 'ZZ47-2');
+    r := public.mog_hq_stores(tok, 'archivePreview', '{"slug": "zztest47b"}');
+    perform pg_temp.chk('archive: refused with a place held there, an order open or a delivery not checked in, each named',
+      v_ok and r ->> 'error' = 'REJECTED: ' || v_loc || ' has a delivery that isn''t checked in (ZZ47-3): check it in first', r);
+    update mog.wh_orders set status = 'received' where number = 'ZZ47-3';
+    r := public.mog_hq_stores(tok, 'archivePreview', '{"slug": "zztest47b"}');
+    v_ok := (r ->> 'ok')::boolean and r -> 'data' = jsonb_build_object('slug', 'zztest47b', 'location', v_loc, 'archived', false);
+    r := public.mog_hq_stores(tok, 'archive', '{"slug": "zztest47b", "confirm": "zztest47b"}');
+    perform pg_temp.chk('archive: the look before it, and another name typed, write nothing',
+      v_ok and r ->> 'error' = 'REJECTED: type ' || v_loc || ' to archive it' and (select archived_at is null from mog.stores where slug = 'zztest47b')
+        and (public.mog_snapshot(ph) ->> 'ok')::boolean, r);
+    s0 := (select to_jsonb(s)::text || mog.tables_json(s.slug)::text || (select to_jsonb(t)::text from mog.store_state t where t.slug = s.slug) || (select count(*) from mog.counts c where c.slug = s.slug)
+             from mog.stores s where s.slug = 'zztest47b');
+    r := public.mog_hq_stores(tok, 'archive', jsonb_build_object('slug', 'zztest47b', 'confirm', ' zz  leid' || chr(8217) || 's 47 boh '));
+    perform pg_temp.chk('archived with its name typed, other capitals, spaces and apostrophe; nothing else of it changed',
+      (r ->> 'ok')::boolean and (r -> 'data' ->> 'archived')::boolean and (select archived_at is not null and archived_by = 'zz smoke 47' from mog.stores where slug = 'zztest47b')
+        and s0 = (select to_jsonb(s) || '{"archived_at": null, "archived_by": null}' || '{}' from mog.stores s where s.slug = 'zztest47b')::text || mog.tables_json('zztest47b')::text
+          || (select to_jsonb(t)::text from mog.store_state t where t.slug = 'zztest47b') || (select count(*) from mog.counts c where c.slug = 'zztest47b'), r);
+    r := public.mog_hq_stores(tok, 'archive', jsonb_build_object('slug', 'zztest47b', 'confirm', v_loc));
+    perform pg_temp.chk('archived twice: refused, by whom it was', r ->> 'error' = 'REJECTED: ' || v_loc || ' is archived already (by zz smoke 47)', r);
+
+    perform pg_temp.chk('archived: the night has no close, recap or Sunday email for it, and nothing to alert about',
+      pg_temp.due47(now()) = '' and pg_temp.prob47(now()) = '' and pg_temp.due47(sun) = '', to_jsonb(pg_temp.due47(now()) || ' / ' || pg_temp.prob47(now()) || ' / ' || pg_temp.due47(sun)));
+    update mog.store_state set recap_tries = 3 where slug = 'zztest47b';
+    v_ok := pg_temp.prob47(now()) = '';
+    update mog.me_invoices set updated_at = sun - interval '3 days' where me_order_id = 'zz47-b';
+    v_ok := v_ok and pg_temp.prob47(sun) = '';
+    insert into mog.unscanned_runs (slug, sunday, tries, state) values ('zztest47b', '2026-12-06', 3, 'gave_up');
+    v_ok := v_ok and pg_temp.prob47(sun) = '';
+    update mog.stores set archived_at = null where slug = 'zztest47b';
+    v_out := pg_temp.prob47(sun);
+    update mog.unscanned_runs set state = null, tries = 0 where slug = 'zztest47b';
+    v_out := v_out || ' / ' || pg_temp.prob47(sun);
+    update mog.stores set archived_at = now() where slug = 'zztest47b';
+    update mog.store_state set recap_tries = 0 where slug = 'zztest47b';
+    update mog.me_invoices set updated_at = sun - interval '14 hours' where me_order_id = 'zz47-b';
+    perform pg_temp.chk('archived: no alert about a recap or a Sunday email that gave up, or old invoices; in use, each of them alerts',
+      v_ok and v_out = 'recap unscanned / feed recap', to_jsonb(v_out));
+    r := mog.night_recap_claim('zztest47b', now());
+    v_ok := r = '{"due": false}';
+    r := mog.unscanned_claim('zztest47b', sun);
+    v_ok := v_ok and r ->> 'reason' = 'not a store this email covers';
+    r := mog.night_close('zztest47b', today - 3, today, to_char(today, 'Dy'), '[]', now(), 1);
+    perform pg_temp.chk('archived: a claim or a close already on its way does nothing', v_ok and r ->> 'error' = 'NOT_CLOSE_DIRECT'
+      and (select cycle_date = today - 3 from mog.store_state where slug = 'zztest47b'), r);
+
+    v_ok := public.mog_snapshot(ph) ->> 'error' = 'SESSION_EXPIRED' and public.mog_editor_get(ed) ->> 'error' = 'SESSION_EXPIRED';
+    perform pg_temp.chk('archived: the sessions on its phones and in Manage are over', v_ok, null);
+    v_ok := public.mog_login('zztest47b', '61472') = '{"ok": false, "error": "Unknown store"}' and public.mog_editor_login('zztest47b', '61472') = '{"ok": false, "error": "Unknown store"}'
+      and public.mog_login('zztest47b', '000') ->> 'error' = 'Unknown store';
+    r := public.mog_sr_signin('zztest47b', 'zz47code');
+    v_ok := v_ok and r ->> 'error' = 'Unknown store';
+    insert into mog.sr_stores (slug, sr_store, dept) values ('zztest47b', 'zz_smoke47', 'boh');
+    r := public.mog_sr_signin_new(mog.sr_signin_new_key(), 'zztest47b', 'ZZ');
+    perform pg_temp.chk('archived: no sign-in, by PIN, in Manage or through Store Reports, and no wrong-PIN count',
+      v_ok and r ->> 'error' = 'UNKNOWN_STORE' and (select fail_count = 0 from mog.stores where slug = 'zztest47b') and not exists (select 1 from mog.sessions where slug = 'zztest47b'), r);
+    perform pg_temp.chk('archived: it is nobody''s other side, and has none', mog.store_sibling('zztest47c') is null and mog.store_sibling('zztest47b') is null, null);
+    t0 := mog.wh_state('x');
+    perform pg_temp.chk('archived: Happy Supply''s stores, routes and vendor names are without it, the others are there',
+      not exists (select 1 from jsonb_array_elements(t0 -> 'stores') s where s ->> 'slug' = 'zztest47b') and exists (select 1 from jsonb_array_elements(t0 -> 'stores') s where s ->> 'slug' = 'zztest47c')
+        and not t0 -> 'vendorNames' ? 'ZZ47 Only here' and not t0 -> 'routes' @> '[{"slug": "zztest47b"}]', null);
+    select s into t0 from jsonb_array_elements(public.mog_hq_data(tok) -> 'data' -> 'stores') s where s ->> 'slug' = 'zztest47b';
+    perform pg_temp.chk('archived: HQ still reads it, with when and by whom, and its items', t0 ->> 'archivedBy' = 'zz smoke 47' and t0 ? 'archivedAt' and jsonb_array_length(t0 -> 'tables' -> 'items') = 1, null);
+    r := public.mog_hq_stores(tok, 'edit', '{"slug": "zztest47b", "address": "9 Test St"}');
+    v_ok := r ->> 'error' = 'REJECTED: ' || v_loc || ' is archived: bring it back first';
+    r := public.mog_hq_apply(p_token => tok, p_links => '[]', p_changes => jsonb_build_array(jsonb_build_object('slug', 'zztest47b', 'label', 'x', 'ops', jsonb_build_array(jsonb_set(vend, '{after,name}', '"New"')))));
+    perform pg_temp.chk('archived: HQ can''t edit it or save to it', v_ok and r ->> 'error' = 'REJECTED: ' || v_loc || ' is archived: bring it back on the Stores page first', r);
+    r := public.mog_hq_stores(tok, 'managerPin', '{"pin": "86414747"}');
+    perform pg_temp.chk('archived: the manager PIN is still set there', (r ->> 'ok')::boolean
+      and (select s.master_pin_hash = m.pin_hash from mog.stores s, mog.manager_pin m where s.slug = 'zztest47b')
+      and (public.mog_hq_data(tok) -> 'data' -> 'managerPin' ->> 'everyStore')::boolean, null);
+
+    -- ---- An LTO edited and archived (18), one of its stores archived ----
+    update mog.stores set archived_at = null, unscanned_on = false where slug = 'zztest47b';
+    va := '[{"name": "ZZ Mango", "pack": "CS", "vendor": "B&T", "backups": [], "notes": ""}]';
+    r := public.mog_hq_apply(p_token => tok, p_links => '[]', p_changes => '[{"slug": "zztest47a", "label": "x", "ops": [{"t": "items", "key": "ITEM-0047", "before": null, "after": {"id": "ITEM-0047", "name": "ZZ Mango", "primaryVendor": "B&T", "pack": "CS", "par": null, "active": true, "useMult": true, "notes": "", "sku": "", "category": "", "eligible": ["B&T"], "seq": 47, "lto": "lto_zzsmoke47b"}}]}]',
+      p_lto => jsonb_build_object('action', 'send', 'id', 'lto_zzsmoke47b', 'concept', 'zz-smoke47', 'name', 'ZZ Two', 'items', va,
+        'stores', '[{"slug": "zztest47a", "vendorsAdded": ["Sent"], "backupsAdded": []}, {"slug": "zztest47b", "vendorsAdded": [], "backupsAdded": []}]'::jsonb));
+    v_ok := (r ->> 'ok')::boolean;
+    update mog.stores set archived_at = now() where slug = 'zztest47b';
+    s0 := (select to_jsonb(l)::text from mog.ltos l where l.id = 'lto_zzsmoke47b') || mog.tables_json('zztest47a')::text;
+    t0 := jsonb_build_object('name', 'ZZ Two B', 'items', (va || '[{"name": "Boba", "pack": "", "vendor": "Zed", "backups": [], "notes": ""}]'), 'stores', '[{"slug": "zztest47a", "vendorsAdded": ["Edited"], "backupsAdded": [{"id": "ITEM-0001", "vendors": ["Zed"]}]}]'::jsonb);
+    r := pg_temp.do47(tok, 'edit', t0, '[{"slug": "zztest47a", "label": "x", "ops": [{"t": "items", "key": "ITEM-0047", "before": {"pack": "CS"}, "after": {"pack": "EA"}}]}]', 0);
+    v_ok := v_ok and r ->> 'error' = 'CONFLICT' and r ->> 'detail' = 'LTO "ZZ Two" was changed since HQ loaded it (by HQ · zz smoke 47)';
+    v_ok := v_ok and pg_temp.do47(tok, 'edit', t0 || '{"items": []}') ->> 'error' like 'REJECTED: an LTO''s items are a list of 1 to 200'
+      and pg_temp.do47(tok, 'edit', t0 || '{"name": " "}') ->> 'error' like 'REJECTED: an LTO needs a name%' and pg_temp.do47(tok, 'edit', t0 || jsonb_build_object('name', repeat('x', 81))) ->> 'error' like 'REJECTED: an LTO needs a name%'
+      and pg_temp.do47(tok, 'edit', t0 || '{"stores": [{"slug": "zztest47c"}]}') ->> 'error' = 'REJECTED: this LTO never went to zztest47c'
+      and pg_temp.do47(tok, 'edit', t0, '[{"slug": "zztest47c", "label": "x", "ops": [{"t": "x"}]}]') ->> 'error' = 'REJECTED: LTO "ZZ Two" never went to zztest47c'
+      and pg_temp.do47(tok, 'archive') ->> 'error' = 'REJECTED: LTO "ZZ Two" is running: end it first';
+    perform pg_temp.chk('LTO edit: an older version is CONFLICT; no items, no name, a store it never went to, and archiving it while it runs are refused; nothing written',
+      v_ok and s0 = (select to_jsonb(l)::text from mog.ltos l where l.id = 'lto_zzsmoke47b') || mog.tables_json('zztest47a')::text, r);
+    select jsonb_build_array(jsonb_build_object('slug', x.slug, 'label', 'x', 'ops', jsonb_build_array(jsonb_build_object('t', 'items', 'key', x.id,
+             'before', mog.editor_current(x.slug, 'items', jsonb_build_object('id', x.id)), 'after', mog.editor_current(x.slug, 'items', jsonb_build_object('id', x.id)) || x.to_)))) into va
+      from (values ('zztest47a', 'ITEM-0047', '{"pack": "EA"}'::jsonb)) x(slug, id, to_);
+    va := va || (select jsonb_build_array(jsonb_build_object('slug', 'zztest47b', 'label', 'x', 'ops', jsonb_build_array(jsonb_build_object('t', 'items', 'key', 'ITEM-0009',
+             'before', mog.editor_current('zztest47b', 'items', '{"id": "ITEM-0009"}'), 'after', mog.editor_current('zztest47b', 'items', '{"id": "ITEM-0009"}') || '{"pack": "BX"}')))));
+    r := pg_temp.do47(tok, 'edit', t0, va);
+    perform pg_temp.chk('LTO edit: its name, items and version, and the change at its stores, an archived one too',
+      (r ->> 'ok')::boolean and r -> 'data' -> 'lto' = '{"id": "lto_zzsmoke47b", "status": "running", "version": 2}'
+        and (select l.name = 'ZZ Two B' and l.items = t0 -> 'items' and l.edited_by = 'HQ · zz smoke 47' and l.status_by is null from mog.ltos l where l.id = 'lto_zzsmoke47b')
+        and (select pack = 'EA' from mog.items where slug = 'zztest47a' and item_id = 'ITEM-0047') and (select pack = 'BX' from mog.items where slug = 'zztest47b' and item_id = 'ITEM-0009'), r);
+    perform pg_temp.chk('LTO edit: the vendors and backups it added are kept with what sending it added, for a roll back',
+      (select vendors_added = '{Sent,Edited}' and backups_added = '[{"id": "ITEM-0001", "vendors": ["Zed"]}]' from mog.lto_stores where lto_id = 'lto_zzsmoke47b' and slug = 'zztest47a')
+        and (select vendors_added = '{}' from mog.lto_stores where lto_id = 'lto_zzsmoke47b' and slug = 'zztest47b'), null);
+    r := public.mog_hq_apply(p_token => tok, p_links => '[]', p_changes => '[]', p_lto => jsonb_build_object('action', 'send', 'id', 'lto_zzsmoke47c', 'concept', 'zz-smoke47', 'name', 'ZZ Three', 'items', '[]'::jsonb, 'stores', '[{"slug": "zztest47b"}]'::jsonb));
+    perform pg_temp.chk('no LTO is sent to an archived store', r ->> 'error' = 'REJECTED: ' || v_loc || ' is archived: bring it back on the Stores page first', r);
+    v_ok := (pg_temp.do47(tok, 'end') ->> 'ok')::boolean;
+    v_ok := v_ok and pg_temp.do47(tok, 'edit', t0) ->> 'error' = 'REJECTED: LTO "ZZ Two B" is ended already'
+      and pg_temp.do47(tok, 'archive', '{}', '[]', 2) ->> 'error' = 'CONFLICT'
+      and pg_temp.do47(tok, 'archive', '{}', '[{"slug": "zztest47a", "ops": [{"t": "x"}]}]') ->> 'error' = 'REJECTED: archiving an LTO changes no store';
+    r := pg_temp.do47(tok, 'archive');
+    select l into va from jsonb_array_elements(public.mog_hq_data(tok) -> 'data' -> 'ltos') l where l ->> 'id' = 'lto_zzsmoke47b';
+    v_ok := v_ok and r -> 'data' -> 'lto' = '{"id": "lto_zzsmoke47b", "status": "ended", "version": 4}' and va ->> 'archivedBy' = 'HQ · zz smoke 47' and va ? 'archivedAt' and va ? 'editedAt';
+    r := pg_temp.do47(tok, 'unarchive');
+    select l into va from jsonb_array_elements(public.mog_hq_data(tok) -> 'data' -> 'ltos') l where l ->> 'id' = 'lto_zzsmoke47b';
+    perform pg_temp.chk('a finished LTO is archived and brought back, at its version, still ended; an ended one isn''t edited',
+      v_ok and (r ->> 'ok')::boolean and not va ? 'archivedAt' and va ->> 'status' = 'ended', r);
+
+    -- ---- The store brought back after some days (17) ----
+    r := public.mog_hq_stores(tok, 'unarchive', '{"slug": "zztest47b"}');
+    perform pg_temp.chk('brought back after some days: it goes on from today, with no close or recap of the days before',
+      (r ->> 'ok')::boolean and r -> 'data' ->> 'cycleDate' = to_char(today, 'YYYY-MM-DD') and pg_temp.due47(now()) = '' and pg_temp.prob47(now()) = ''
+        and (select cycle_date = today and day_of_week = to_char(today, 'Dy') and not emergency_override and todays_log = '[]' and recap_due is null from mog.store_state where slug = 'zztest47b')
+        and not exists (select 1 from mog.order_log where slug = 'zztest47b'), r);
+    perform pg_temp.chk('and the next midnight closes it', pg_temp.due47(now() + interval '24 hours') = 'close', to_jsonb(pg_temp.due47(now() + interval '24 hours')));
+    r := public.mog_login('zztest47b', '61472');
+    perform pg_temp.chk('and its PIN, its pair, its counts and its place in the lists are back', (r ->> 'ok')::boolean and mog.store_sibling('zztest47b') = 'zztest47c'
+      and (select on_hand = 2 from mog.counts where slug = 'zztest47b' and cycle_date = today - 3) and mog.wh_state('x') -> 'vendorNames' ? 'ZZ47 Only here', to_jsonb(left(r::text, 200)));
+    update mog.store_state set recap_due = today - 1, emergency_override = true, todays_log = '[1]' where slug = 'zztest47b';
+    t0 := (select to_jsonb(t) from mog.store_state t where t.slug = 'zztest47b');
+    r := public.mog_hq_stores(tok, 'unarchive', '{"slug": "zztest47b"}');
+    v_ok := (r ->> 'ok')::boolean and t0 = (select to_jsonb(t) from mog.store_state t where t.slug = 'zztest47b');
+    r := public.mog_hq_stores(tok, 'archive', jsonb_build_object('slug', 'zztest47b', 'confirm', v_loc));
+    v_ok := v_ok and (r ->> 'ok')::boolean;
+    r := public.mog_hq_stores(tok, 'unarchive', '{"slug": "zztest47b"}');
+    perform pg_temp.chk('brought back on the day it was archived, or pressed twice: the day it was in goes on as it was',
+      v_ok and (r ->> 'ok')::boolean and t0 = (select to_jsonb(t) from mog.store_state t where t.slug = 'zztest47b') and pg_temp.due47(now()) = 'recap', r);
+    perform pg_temp.chk('privileges: the sign-ins and HQ''s stores stay open to the public key, archiving isn''t',
+      has_function_privilege('anon', 'public.mog_login(text, text)', 'execute') and has_function_privilege('anon', 'public.mog_editor_login(text, text)', 'execute')
+        and has_function_privilege('anon', 'public.mog_sr_signin(text, text)', 'execute') and has_function_privilege('anon', 'public.mog_sr_signin_new(text, text, text)', 'execute')
+        and has_function_privilege('anon', 'public.mog_hq_stores(text, text, jsonb)', 'execute') and not has_function_privilege('anon', 'mog.store_archive(text, text, text)', 'execute')
+        and not has_function_privilege('anon', 'mog.store_unarchive(text, text)', 'execute') and not has_function_privilege('anon', 'mog.night_due(timestamptz)', 'execute'), null);
+
     -- Undo every write above; the results leave in the error's detail.
     raise exception 'mog_smoke47_rollback' using detail = current_setting('mog.smoke47');
   exception when raise_exception then
@@ -241,7 +466,9 @@ begin
   perform pg_temp.chk('rollback: nothing kept',
     not exists (select 1 from mog.stores where slug like 'zztest47%') and not exists (select 1 from mog.libraries where concept = 'zz-smoke47')
       and not exists (select 1 from mog.library_log where concept = 'zz-smoke47') and not exists (select 1 from mog.ltos where concept = 'zz-smoke47')
-      and not exists (select 1 from mog.hq_vendor_links where slug like 'zztest47%') and not exists (select 1 from mog.hq_users where name like 'zz smoke 47%'), null);
+      and not exists (select 1 from mog.hq_vendor_links where slug like 'zztest47%') and not exists (select 1 from mog.hq_users where name like 'zz smoke 47%')
+      and not exists (select 1 from mog.me_units where me_unit_id = 9000047) and not exists (select 1 from mog.wh_orders where number like 'ZZ47-%')
+      and not exists (select 1 from mog.wh_locations where name = 'ZZ 47 place') and not exists (select 1 from mog.sr_signins where slug like 'zztest47%'), null);
 end;
 $$;
 
