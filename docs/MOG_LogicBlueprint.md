@@ -1,6 +1,6 @@
 # MOG (Master Ordering Guide): Logic Blueprint
 
-`current_as_of: a21863f (2026-12-24) · covers: Layers 1 to 3, owner-verified via the blueprint questionnaire`
+`current_as_of: b682efc (2026-12-24) · covers: Layers 1 to 3, owner-verified via the blueprint questionnaire`
 · maintained in `docs/MOG_LogicBlueprint.md`
 <!-- Regenerate the presentable HTML any time with:
      python "$HOME/.claude/skills/project-logic-blueprint/scripts/render_blueprint_html.py" docs/MOG_LogicBlueprint.md -->
@@ -334,7 +334,7 @@ naive rebuild silently loses.*
   put on the web (the store list and a build), and its items come from a concept library or its own
   Overview checklist. *(Confirmed: `mog_hq_stores('create')`, `mog.store_create`, `build.py` taking
   a store with no `/exec`, skill `mog-add-store`; owner-confirmed 2026-11-15.)*
-- **R15c. A test store can be deleted in HQ, for good; a real store can't** (since 2026-12-10, schema
+- **R15c. A test store can be deleted in HQ, for good; a real store can't, only archived (R15e)** (since 2026-12-10, schema
   v39). A store in use (counts, orders, a link to MarginEdge or Store Reports) can't be made a test
   store either, so Edit store is no way around it (2026-12-22, schema v42). HQ → Stores → a test store's Delete first shows what the store holds, then takes its web
   address typed to confirm, and removes the store and every record that names it at once: its
@@ -360,6 +360,16 @@ naive rebuild silently loses.*
   `mog.store_sibling`, `mog_login`, `mog_editor_login`, smoke_v41 in PGlite, gate `side_switch`;
   owner-confirmed 2026-12-21: one app with two sides, one PIN opens both, a recap per side,
   switch option A.)*
+- **R15e. A real store that closes is archived in HQ, and can be brought back** (since 2026-12-24, schema
+  v47). HQ → Stores → Archive says what stops, takes the store's name typed, and from then on nobody signs
+  in there (the manager PIN neither), no close, recap or Sunday email runs, and no HQ list has it. Nothing
+  it holds is deleted. What was counted since the last close isn't ordered. Its other side stays open, with
+  its own PIN only. Refused while a Happy Supply order or delivery is open there, or a place is held at it.
+  Bring it back makes it as it was, its PIN too, and goes on from that day: the days in between are never
+  closed, and the page names a day whose counts were left. The hub's tile goes with the next app update.
+  A store's time zone is changed in Edit store, only at an hour when both zones have the same date, so no
+  day is closed twice or left out. *(Confirmed: `mog.store_archive`, `mog.store_unarchive`, `mog.store_edit`,
+  smoke_v47 in PGlite; the owner's HQ audit, 2026-12-24.)*
 - **R16. Every store is strictly isolated**: one store's app only ever sees its own items, vendors,
   orders, and recipients. A user has no need to see another store's ordering, and it keeps the app
   simple. The one exception is a location's other side (R15d): its PIN signs in, and the switch
@@ -427,7 +437,7 @@ naive rebuild silently loses.*
 - **R28. HQ adds to many stores at once; each store still owns its catalog.**
   - HQ (the maintainers, each signed in as themselves with the hq role, R30) adds a vendor, with starting delivery days, cutoff and contact, or new items (an LTO) to any set of stores in one save. Every store gets it or none does.
   - New items arrive with no par and no storage area: they wait in the store's Needs setup and are on no count list until the store sets them up. An item the store already has (same name) keeps its main vendor, par and area, and only gains the rollout's vendors it didn't list, as backups. A store that already has the vendor keeps it as it is.
-  - HQ names a vendor once and remembers what each store calls it ("B&T" is "B&T Distributions" at Rosslyn BOH). HQ never renames a store's vendor; the store can, on its Vendors page, and HQ's remembered name follows.
+  - HQ names a vendor once and remembers what each store calls it ("B&T" is "B&T Distributions" at Rosslyn BOH). HQ renames, merges or removes one of its names in one save, in the concept's libraries, its running LTOs and what it remembers per store (HQ → Vendors, schema v47). A store's own vendor is renamed with it only when that store is ticked; the store can also do it itself, on its Vendors page, and HQ's remembered name follows.
   - A store renaming one of its vendors keeps everything that vendor had: its items' main and backup vendor, its count lists, the counts already saved today (one already under the new name keeps its place), the day's "just today" edits and day picks. Past orders keep the name they had. A name another vendor at the store has, ignoring capitals, is refused: two vendors are never merged by a rename. The store can undo it in its change log. *(Confirmed: owner 2026-11-02, schema v15.)*
   - Each store sees HQ's change in its own change log, signed by the person, and can undo it there (R23).
   - Why: a concept's stores should order the same items (R22), and an LTO has to reach every store at once, while pars, areas and cadence stay each store's. *(Confirmed: owner 2026-11-01; `docs/MOG_Warehouse_Spec.md`.)*
@@ -455,11 +465,12 @@ naive rebuild silently loses.*
   - Sending new items to stores (R28) makes one LTO: a name (required), one concept, the items as sent, the stores it went to, and a status: running, ended, rolled back or made standard.
   - Each item the LTO creates at a store carries the LTO's id as part of the item itself, so a store's edit keeps it and a store's Undo brings it back with the item. An item the store already had (same name) is never linked, and an item the store adds later never is, even when it takes a deleted item's number.
   - While it runs, HQ can send it to more stores, or do one of three things at every store it went to, every store or none, each store seeing one change it can undo:
-    - **End** (it came off the menu): its items become inactive, off every count list, with par, storage area and order history kept, so they come back set up if it returns.
+    - **End** (it came off the menu): its items become inactive, off every count list, with the par and the order history kept; the storage area goes, as for any item made inactive. An item an edit took out before, and the store made active again, stays.
     - **Roll back** (a mistake or a test): its items are deleted even if a store set them up, the backup vendors it gave items a store already had come off again, and a vendor it added is removed when no item uses it, so the store is as it was before.
     - **Make it standard** (it stays on the menu): its items go into the concept library for each side it reached (R29) and stop being LTO items at the stores.
   - Where an LTO stands at each store (needs setup, set up, inactive, removed) is read from that store's own items, never stored apart, so a store's setup or Undo shows at once.
   - At the store, a running LTO's items that still lack a par or a storage area sit at the very top of the Items page, under a banner per LTO, newest first, until each has both; every LTO item carries an "LTO · name" mark.
+  - A running LTO can be edited (name, items, packs, notes, vendors; schema v47). At a store only items with its id change, and only in what is still as the LTO sent it: what the store changed itself stays, and the step before the save says so per store. A new item goes to the stores it is at, a removed one becomes inactive there. A finished LTO can be archived out of HQ's list and brought back; nothing changes at a store.
   - An action made from an older view of the LTO is refused, as is any change to a store the action isn't about.
   - Why: an LTO reaches many stores in one step (R28) and has to leave them the same way, without a sign-in at each store. *(Confirmed: owner 2026-11-02, `docs/MOG_LTO_Spec.md`. The owner picked "inactive" for End over deleting, "delete anyway, name the stores" for Roll back, and "Make it standard" over the rollout's library box.)*
 - **R32. A store orders from Happy Supply in its order guide, and the warehouse ships it.**
