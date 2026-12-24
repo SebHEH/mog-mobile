@@ -6,7 +6,7 @@ Node gates that run the real Apps Script code locally. No dependencies; Node 18+
 node tests/run_all.js
 ```
 
-A passing run ends with `run_all: ALL PASS (N gates)`. A gate passes only when it exits 0 AND its last line says `<name>: ALL PASS`: a gate that stops early with exit 0 fails. Run it before any deploy.
+A passing run ends with `run_all: ALL PASS (N gates)`. A gate passes only when it exits 0 AND its last line says `<name>: ALL PASS`: a gate that stops early with exit 0 fails. Run it before any deploy. On a computer up to six gates run side by side (about 3 minutes in all), on GitHub one at a time; so a gate that writes files does it in a temp folder of its own (`fs.mkdtempSync`), never in the repo or on a fixed port.
 
 | Gate | What it proves |
 |---|---|
