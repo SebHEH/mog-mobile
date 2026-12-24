@@ -211,9 +211,9 @@ async function seedSave(html, lost, back) {
     console, S: { busy: false, token: 't', lib: key, unsure: {}, data: { stores: [], libraries: [] },
       seed: { key, from: 'Founders BOH', note: '', items: [1, 2, 3].map(n => ({ name: 'Item ' + n, pack: '', vendor: 'Berg', backups: [] })) } },
     $: id => (els[id] = els[id] || { className: '', textContent: '', innerHTML: '', disabled: false, hidden: false }),
-    esc: String, plural: (n, w) => n + ' ' + w + (n === 1 ? '' : 's'), CHEV: '', SEARCH: '', SIDES: ['BOH', 'FOH'], CE: { cleanLibrary: x => x },
+    esc: String, plural: (n, w) => n + ' ' + w + (n === 1 ? '' : 's'), CHEV: '', SEARCH: '', SIDES: ['BOH', 'FOH'], NEW: '__new__', CE: { cleanLibrary: x => x, librarySeed: t => ({ items: t.items }) },
     conceptKeys: () => ['roll-play'], conceptName: () => 'Roll Play', markHtml: () => '',
-    renderLibList: () => { c.$('lib-list').innerHTML = 'LIST'; }, renderPanel() {}, resetLibView() {}, keepToken() {}, showSignin() {},
+    renderLibList: () => { c.$('lib-list').innerHTML = 'LIST'; }, renderPanel() {}, resetLibView() {}, syncPanel() {}, libItems: () => [], storeName: String, keepToken() {}, showSignin() {},
     rpc: async () => { if (lost) throw new Error('Failed to fetch'); return { ok: true, data: { changes: [], libraries: [{ concept: 'roll-play', side: 'BOH' }], by: 'HQ' } }; },
     load: async () => {
       if (back === null) throw new Error('Failed to fetch');
@@ -225,7 +225,7 @@ async function seedSave(html, lost, back) {
   vm.createContext(c);
   const at = html.indexOf("if (t.id === 'seed-discard'"), end = html.indexOf('\n      }', html.indexOf("if (t.id === 'seed-save'", at)) + 8;
   if (at < 0 || end < 8) throw new Error('the card\'s buttons not found');
-  vm.runInContext(slices(html, ['libraryOf', 'libUnsure', 'libName', 'libStatus', 'renderLibraries', 'renderStart', 'renderSeed', 'saveLibrary', 'save']) +
+  vm.runInContext(slices(html, ['libraryOf', 'libUnsure', 'libName', 'libStatus', 'btn', 'hasLog', 'renderLibraries', 'renderStart', 'renderSeed', 'saveLibrary', 'save']) +
     "\nconst libKey = (concept, side) => concept + '|' + side;\nasync function press(t) { " + html.slice(at, end) + ' }', c, { filename: IDX });
   const says = () => ['not saved yet', 'Nothing saved yet', 'BOH · empty', 'library is empty', 'reload the page to see it'].filter(w => (els['lib-bar'].innerHTML + els['lib-body'].innerHTML).indexOf(w) >= 0).join(', ');
   const r = {};
@@ -325,7 +325,7 @@ const CONTROLS = [
   { name: '#141 that outlives HQ\'s next reading', file: IDX, find: 'return S.unsure[key] === S.data;', replace: 'return key in S.unsure;' },
   { name: '#141 a library saved but not read again loses its card', file: IDX, find: 'if (libUnsure(sd.key)) { if (S.lib === sd.key) renderLibraries(); }\n        else if (done)', replace: 'if (done)' },
   { name: '#141 the card always says not saved yet', file: IDX, find: "(libUnsure(sd.key) ? '' : ', not saved yet')", replace: "', not saved yet'" },
-  { name: '#141 the bar always says nothing saved yet', file: IDX, find: "!lib.items.length && libUnsure(S.lib) ? 'HQ couldn\\'t reload it after the last save: reload the page to see it.' : lib.version", replace: 'lib.version' },
+  { name: '#141 the bar always says nothing saved yet', file: IDX, find: "!n && libUnsure(S.lib) ? 'HQ couldn\\'t reload it after the last save: reload the page to see it.' : lib.version", replace: 'lib.version' },
   { name: '#141 the side always says empty', file: IDX, find: "libUnsure(k) ? '' : ' · empty'", replace: "' · empty'" },
   { name: '#141 Discard always calls the library empty', file: IDX, find: "(libUnsure(S.lib) ? '' : ' is empty')", replace: "' is empty'" }
 ];

@@ -104,20 +104,20 @@ const un = s => String(s).replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace
 function parse(tag) {
   const attrs = {};
   for (const m of tag.replace(/^<\w+/, '').matchAll(/([\w-]+)(?:="([^"]*)")?/g)) attrs[m[1]] = m[2] === undefined ? '' : un(m[2]);
-  const el = { id: attrs.id || '', value: attrs.value || '', checked: 'checked' in attrs, disabled: 'disabled' in attrs, textContent: '', className: '', focus() {},
-    getAttribute: k => (k in attrs ? attrs[k] : null), hasAttribute: k => k in attrs };
+  const el = { id: attrs.id || '', value: attrs.value || '', checked: 'checked' in attrs, disabled: 'disabled' in attrs, textContent: '', className: '', focus() {}, click() {}, scrollIntoView() {}, close() { el.open = false; }, showModal() { el.open = true; },
+    getAttribute: k => (k in attrs ? attrs[k] : null), hasAttribute: k => k in attrs, setAttribute(k, v) { attrs[k] = v; } };
   el.closest = () => el;
   return el;
 }
 async function open(src, sb, opts) {
   opts = opts || {};
-  const html = src[PAGE], hosts = {}, on = {}, sent = [], o = { sent, sb, on, lose: false, down: false };
+  const html = src[PAGE], hosts = {}, on = {}, sent = [], o = { sent, sb, on, lose: false, down: false, asks: [] };
   const cut = html.lastIndexOf('<script>'), body = html.slice(0, cut), script = html.slice(cut + 8, html.lastIndexOf('</script>'));
   // An element with an id, in the page or in what the page wrote into one.
   const host = tag => {
     const el = parse(tag);
     let inner = '', kids = [];
-    Object.defineProperty(el, 'innerHTML', { get: () => inner, set: v => { inner = String(v); kids.forEach(k => { hosts[k].innerHTML = ''; delete hosts[k]; }); kids = add(inner); } });
+    Object.defineProperty(el, 'innerHTML', { get: () => inner, set: v => { inner = String(v); kids.forEach(k => { if (hosts[k]) hosts[k].innerHTML = ''; delete hosts[k]; }); kids = add(inner); } });
     el.hidden = el.hasAttribute('hidden'); el.classList = { toggle() {}, add() {}, remove() {} }; el.style = {};
     return el;
   };
@@ -125,21 +125,25 @@ async function open(src, sb, opts) {
   add(body);
   // The setup's and the library's own boxes first: every view stays in the page.
   const order = () => Object.keys(hosts).sort((a, b) => /^(su|lib)-/.test(b) - /^(su|lib)-/.test(a)).map(k => hosts[k]);
-  const findTag = re => { for (const h of order()) for (const m of h.innerHTML.matchAll(/<(?:button|input|select)\b[^>]*>/g)) if (re.test(m[0])) return hosts[parse(m[0]).id] || parse(m[0]); return null; };
+  const findTag = re => { for (const text of order().map(h => h.innerHTML).concat(body)) for (const m of text.matchAll(/<(?:button|input|select)\b[^>]*>/g)) if (re.test(m[0])) return hosts[parse(m[0]).id] || parse(m[0]); return null; };
   const byId = id => hosts[id] || null;
   const store = new Map([['mog_hq_token', signIn(sb)], ['mog_hq_roles', '["hq"]']]);
   const storage = { getItem: k => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v), removeItem: k => store.delete(k) };
   const none = { getItem: () => null, setItem() {}, removeItem() {} };
   const concepts = { 'roll-play': 'Roll Play', teasnyou: 'Teas\'n You' };
-  const ctx = { console, setTimeout, clearTimeout, AbortController, URL, location: { reload() {} }, sessionStorage: storage, localStorage: none, scrollTo() {}, confirm: () => true,
-    document: { getElementById: byId, querySelectorAll: () => [], querySelector: s => (o.asked = findTag(new RegExp('\\s' + s.slice(1, -1)))), addEventListener: (k, f) => { on[k] = f; }, body: {} },
+  const ctx = { console, setTimeout, clearTimeout, AbortController, TextDecoder, location: { reload() { o.reloaded = true; } }, sessionStorage: storage, localStorage: none, scrollTo() {},
+    confirm: text => { o.asks.push(text); return true; }, Blob: class { constructor(parts) { o.file = parts.join(''); } }, URL: { createObjectURL: () => 'blob:x', revokeObjectURL() {} },
+    document: { getElementById: byId, querySelectorAll: () => [], querySelector: s => (o.asked = findTag(new RegExp('\\s' + s.slice(1, -1)))), addEventListener: (k, f) => { on[k] = f; }, body: { appendChild() {} },
+      createElement: () => ({ click() { o.download = this.download; }, remove() {} }) },
     fetch: async (url, q) => {
       const fn = url.split('/rpc/')[1], p = JSON.parse(q.body);
       if (fn === 'mog_hq_apply') { sent.push(p); await new Promise(r => setImmediate(r)); }
       if (o.down) throw new Error('Failed to fetch');
       if (fn === 'mog_hq_data') await o.hold;
+      if (opts.v45 && fn === 'mog_hq_library_log') return { status: 404, text: async () => '{}' };
       const r = sb.handle(fn, p);
       if (opts.v44 && fn === 'mog_hq_data') for (const s of r.data.stores) delete s.dropped;
+      if ((opts.v44 || opts.v45) && fn === 'mog_hq_data') for (const l of r.data.libraries) for (const it of l.items) { delete it.id; delete it.was; }
       if (o.lose && fn === 'mog_hq_apply') { o.lose = false; o.down = true; throw new Error('Failed to fetch'); }
       return { status: 200, text: async () => JSON.stringify(r) };
     } };
@@ -148,7 +152,7 @@ async function open(src, sb, opts) {
   ctx.MOG_HQ = { url: 'https://fake.test', key: 'k', concepts };
   vm.runInContext(src[CEF], ctx, { filename: CEF });
   vm.runInContext(src[LTF], ctx, { filename: LTF });
-  vm.runInContext(F.plant(script, '    resume();\n  })();', '    window.T = { S, renderAll, rolloutPlan, vendorRowsHtml, storeBy };\n    resume();\n  })();'), ctx, { filename: PAGE });
+  vm.runInContext(F.plant(script, '    resume();\n  })();', '    window.T = { S, renderAll, rolloutPlan, vendorRowsHtml, storeBy, load, signedIn };\n    resume();\n  })();'), ctx, { filename: PAGE });
   o.idle = async () => { for (let i = 0; i < 30; i++) await new Promise(r => setImmediate(r)); };
   await o.idle();
   o.T = ctx.T;
@@ -158,14 +162,17 @@ async function open(src, sb, opts) {
   o.find = find;
   // A press: a real one can't reach a button that isn't there, or is off.
   o.click = (attr, value) => { const t = hosts[value] && attr === 'id' ? hosts[value] : find(attr, value); if (!t) throw new Error('nothing to press: ' + attr + '=' + value); return on.click({ target: t }); };
+  o.type = (attr, value, to) => { const t = find(attr, value); if (!t) throw new Error('nowhere to type: ' + attr + '=' + value); t.value = to; on.input({ target: t }); };
+  o.window = ctx; o.dialog = () => (hosts.ask.open ? hosts['ask-what'].textContent : '');
   o.set = (attr, value, to) => {
     const t = find(attr, value);
     if (!t) throw new Error('nothing to set: ' + attr + '=' + value);
     if (typeof to === 'boolean') t.checked = to; else t.value = to;
-    on.change({ target: t });
+    return on.change({ target: t });
   };
   o.tiles = () => Array.from(o.html('su-stores').matchAll(/<button[^>]*data-tile="(\w+)"[^>]*aria-pressed="(\w+)"/g)).map(m => m[1] + (m[2] === 'true' ? '+' : '')).join(' ');
-  o.press = async (...a) => { await o.click(...a); await o.idle(); };
+  // Not only the handler: one that asks first waits for its answer.
+  o.press = async (...a) => { await Promise.race([o.click(...a), o.idle()]); await o.idle(); };
   ctx.T.S.view = 'libraries'; ctx.T.S.lib = 'roll-play|BOH';
   ctx.T.renderAll();
   return o;
@@ -291,7 +298,7 @@ const SCENARIOS = {
     L = looks(q);
     if (!/A guess by name, check it: Zed Farms is “Zed Farm Supply” here/.test(L)) bad('a guessed vendor isn\'t in the last step', L);
     if (!/Main vendor left out here, so ordered from another one: Dough \(Sysco\)/.test(L)) bad('an item that takes its next vendor isn\'t named', L);
-    if (!/<details open><summary>The new items<\/summary>Dough, Zest</.test(q.html('su-preview'))) bad('what a store with items gets isn\'t shown by name', q.text('su-preview'));
+    if (!/The new items Dough, Zest/.test(q.text('su-preview'))) bad('what a store with items gets isn\'t shown by name', q.text('su-preview'));
     // The store itself, under a name HQ remembers.
     const w = world(); w.hqState().links.push({ slug: 'rpr', hqName: 'Transfer (Rosslyn)', vendor: 'Transfer (Rosslyn)' });
     w.stores.get('rpr').tables.vendors.push({ name: 'Transfer (Rosslyn)', mults: day(), cutoff: null });
@@ -385,7 +392,7 @@ const SCENARIOS = {
     tick(keys[0]); tick(keys[1]);
     const h = o.html('lib-bulk'), t = o.text('lib-bulk');
     if (!/Set up stores from these 2 items/.test(t) || !/Remove 2 from the library/.test(t)) bad('the bar\'s words', t);
-    if (!(h.indexOf('id="lib-send-ticked"') < h.indexOf('2 items ticked') && h.indexOf('2 items ticked') < h.indexOf('id="lib-rm-ticked"'))) bad('the two buttons are side by side');
+    if (!(h.indexOf('id="lib-send-ticked"') < h.indexOf('2 items ticked') && h.indexOf('2 items ticked') < h.indexOf('id="lib-rm-ticked"')) || !/^[^]*?<\/div><\/div><\/div><button type="button" class="btn danger-line" $/.test(h.split('id="lib-rm-ticked"')[0])) bad('the two buttons are side by side');
     if (!/class="btn danger-line" id="lib-rm-ticked"/.test(h)) bad('Remove doesn\'t look like a danger');
     await o.press('id', 'lib-send-ticked');
     if (o.text('su-h') !== 'Set up stores from these 2 items of the Roll Play BOH library' || !/› Set up stores$/.test(o.text('su-crumb'))) bad('the page\'s words', o.text('su-h') + ' · ' + o.text('su-crumb'));
@@ -459,9 +466,9 @@ const CONTROLS = [
   { name: 'New LTO gets the setup\'s choice', on: 'shared', find: "(su ? '<option value=\"' + LEAVE", replace: "(true ? '<option value=\"' + LEAVE" }
 ];
 
-async function run(src, only) {
+async function run(src, scenarios, only) {
   const out = [];
-  for (const [name, f] of Object.entries(SCENARIOS)) {
+  for (const [name, f] of Object.entries(scenarios)) {
     if (only && only !== name) continue;
     try { await f(src, (what, detail) => out.push(name + ': ' + what + (detail ? ' :: ' + String(detail).slice(0, 700) : ''))); }
     catch (e) { out.push(name + ': threw ' + e.stack.split('\n').slice(0, 3).join(' ')); }
@@ -469,21 +476,21 @@ async function run(src, only) {
   return out;
 }
 
-async function main() {
+async function gate(gateName, scenarios, controls, passed) {
   const src = {};
   // LF, as CI's Linux runner has them.
   for (const f of [PAGE, CEF, LTF]) src[f] = F.source(null, f).replace(/\r\n/g, '\n');
-  const wrong = await run(src);
-  if (wrong.length) { wrong.forEach(w => console.log('FAIL  ' + w)); console.log('hq_setup: FAILED'); process.exit(1); }
-  console.log('PASS  which stores are offered; what a new store copies, with one Undo; names that are only close; what needs a look; the save; the bar; New LTO as before');
+  const wrong = await run(src, scenarios);
+  if (wrong.length) { wrong.forEach(w => console.log('FAIL  ' + w)); console.log(gateName + ': FAILED'); process.exit(1); }
+  console.log('PASS  ' + passed);
   let missed = 0;
-  for (const c of CONTROLS) {
-    const f = c.file || PAGE, hit = await run(Object.assign({}, src, { [f]: F.plant(src[f], c.find, c.replace) }), c.on);
+  for (const c of controls) {
+    const f = c.file || PAGE, hit = await run(Object.assign({}, src, { [f]: F.plant(src[f], c.find, c.replace) }), scenarios, c.on);
     if (!hit.length) { missed++; console.log('MISSED  ' + c.name); }
   }
-  if (missed) { console.log('hq_setup: FAILED'); process.exit(1); }
-  console.log('PASS  all ' + CONTROLS.length + ' planted defects caught');
-  console.log('hq_setup: ALL PASS');
+  if (missed) { console.log(gateName + ': FAILED'); process.exit(1); }
+  console.log('PASS  all ' + controls.length + ' planted defects caught');
+  console.log(gateName + ': ALL PASS');
 }
-if (require.main === module) main();
-module.exports = { world, withLto, signIn };
+if (require.main === module) gate('hq_setup', SCENARIOS, CONTROLS, 'which stores are offered; what a new store copies, with one Undo; names that are only close; what needs a look; the save; the bar; New LTO as before');
+module.exports = { world, withLto, signIn, open, gate, clone };

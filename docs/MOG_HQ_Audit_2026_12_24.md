@@ -36,14 +36,16 @@ Live 2026-12-24: schema v45 (smoke 18/18, public probe 218/218), HQ `14d5736`. A
 
 ## P1
 
+**8 to 16 are built, not live** (12-24). Order: `supabase/schema_v46.sql` first (today's live page keeps working on it), its smoke, then the push. The new page works on v45 too, without History.
+
 6. **Vendors page** (`open`). A list of every vendor name of a concept: in which library, on how many items, at which stores. Rename and merge change the library items, the LTO items and the remembered names in one save; the stores are a separate tick each, off, and until a store is renamed too, HQ remembers what it calls the vendor there. Remove: refused while it's an item's main vendor (listed), else taken off the backups. "Add a vendor" stays, on the same page.
 7. **A store renames a vendor** (`open`). The server keeps HQ's remembered name for that store in step, so the next setup finds the vendor. HQ's Vendors page shows "Rosslyn BOH calls it X now" with "Use that name in the library too". A store's rename never changes a library by itself.
-8. **Library item panel** (`open`). Previous and Next with "Item 1 of 116"; Cancel drops what was typed; "Remove from the library" away from Save.
-9. **Unsaved typing in a library** (`open`). "Save, discard, or keep editing?" before another item, another concept or side, another page, Sign out, and the browser's own question when the tab closes.
-10. **Library history** (`open`). Who saved, when, what changed (`mog.library_log`), and Restore, which saves the old list as a new version.
-11. **Library list** (`open`). Sort by name or vendor or the library's own order, a vendor filter, and "At one store only" hidden at 0.
-12. **Bulk tools** (`open`). For ticked items: main vendor, add or drop a backup, pack. Reorder. CSV out, and CSV in with a preview (adds and changes; never removes).
-13. **"Start from"** (`open`). Stores of the same concept and side first, the rest behind "Show other stores"; the count is active items with a vendor, which is what is loaded.
+8. **Library item panel** (`built`). Previous and Next with "Item 1 of 116"; Cancel drops what was typed; "Remove from the library" away from Save.
+9. **Unsaved typing in a library** (`built`). "Save, discard, or keep editing?" before another item, another concept or side, another page, Sign out, and the browser's own question when the tab closes.
+10. **Library history** (`built`). Who saved, when, what changed (`mog.library_log`), and Restore, which saves the old list as a new version.
+11. **Library list** (`built`). Sort by name or vendor or the library's own order, a vendor filter, and "At one store only" hidden at 0.
+12. **Bulk tools** (`built`). For ticked items: main vendor, add or drop a backup, pack. Reorder. CSV out, and CSV in with a preview (adds and changes; never removes).
+13. **"Start from"** (`built`). Stores of the same concept and side first, the rest behind "Show other stores"; the count is active items with a vendor, which is what is loaded.
 14. **A renamed library item stays the same item** (`open`). Items get an id and keep the names they had. In a setup, a store's item under an old name is the same item: said so, not added again.
 15. **Setup's summary** (`open`). "Show all" for long lists; it says that items only a store has aren't touched and that vendor choices are remembered in Vendor names; the save carries the library's version, and an older copy is refused.
 16. **Inactive, deleted, different** (`open`). An item the store made inactive is listed with a tick to make it active again, off. Deleted ones: 1, above. A different pack or main vendor is listed, never changed.

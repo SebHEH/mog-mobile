@@ -254,6 +254,19 @@
     .el-line { padding: 12px 0; border-bottom: 1px solid var(--hair); }
     .err { margin: 0; font-size: 14px; font-weight: 600; color: var(--bad); }
     .panel h2 { font-size: 19px; }
+    details.more { display: inline; }
+    details.more[open] { display: block; margin-top: 4px; }
+    details.more summary { display: inline; margin-left: 6px; font-weight: 600; text-decoration: underline; cursor: pointer; }
+    details.more[open] summary { display: block; margin: 0 0 4px; }
+    .toolbar .tools { flex: 1 0 100%; }
+    label.lrow .ltick { padding-left: 0; }
+    /* The list is long: its panel, and why a save wasn't taken, stay in view. */
+    #lib-status.bad:not(:empty) { position: sticky; top: 0; z-index: 2; margin: 0 -8px; padding: 10px 8px; background: var(--ground); color: var(--bad); }
+    @media (min-width: 1240px) { #lib-panel { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto; }
+      #v-libraries:has(#lib-bulk:not([hidden])) #lib-panel { max-height: calc(100vh - 180px); } }
+    #bk-what { max-height: 240px; overflow: auto; }
+    dialog { width: min(440px, calc(100vw - 32px)); padding: 24px; border: 0; border-radius: 16px; color: inherit; }
+    dialog::backdrop { background: rgba(0,0,0,0.45); }
     [id^="v-wh-"] > .status:empty { display: none; }
     /* Stores and New store (schema v26, stores.js) */
     .ctiles { margin-top: 16px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
@@ -422,6 +435,7 @@
           </div>
           <div class="card toolbar" id="lib-bar"></div>
           <div class="status" id="lib-status" role="status"></div>
+          <input type="file" id="lib-csv-file" accept=".csv,text/csv" aria-label="CSV file" hidden>
           <div id="lib-body"></div>
           <div class="bar" id="lib-bulk" role="region" aria-label="Ticked items" hidden></div>
         </section>
@@ -500,6 +514,11 @@
     </main>
   </div>
 
+  <dialog id="ask" aria-labelledby="ask-h">
+    <h2 id="ask-h">Save what you changed?</h2>
+    <p id="ask-what"></p>
+    <div class="actions"><button type="button" class="btn primary" data-ask="save">Save</button><button type="button" class="btn danger-line" data-ask="discard">Discard</button><button type="button" class="btn" data-ask="keep">Keep editing</button></div>
+  </dialog>
   <script>
   (function () {
     'use strict';
@@ -529,7 +548,8 @@
     const S = { token: null, name: '', data: null, view: 'rollout', busy: false, invite: false,
                 pick: { rollout: {}, setup: {}, vendor: {} }, concept: { rollout: null, vendor: null },
                 rows: [], map: {}, newDays: {}, daysFrom: {},
-                lib: null, libQ: '', libFilter: 'all', libSel: 0, panel: null, seed: null, setupLib: null, su: null, setupStale: null,
+                lib: null, libQ: '', libFilter: 'all', libVendor: '', libSort: '', libSel: null, libMode: null,
+                panel: null, panelBase: null, panelNote: '', bulk: null, order: null, hist: null, csv: null, startAll: false, seed: null, setupLib: null, su: null, setupStale: null,
                 libTick: {}, setupOnly: null, unsure: {},
                 vDays: blankDays(), vAddAnyway: {}, roles: null, remember: false };
     readKept();
@@ -584,7 +604,7 @@
       keepRoles(d.roles);
       await remember();
       // Someone else than before: a fresh page, so nothing typed is left for them (audit #76).
-      if (S.name && S.name !== d.name) { location.reload(); return true; }
+      if (S.name && S.name !== d.name) { dropUnsaved(); location.reload(); return true; }
       return load().catch(err => showLost(err, d.token));
     }
     // A kept sign-in carries on, a remembered device's 30 days starting
@@ -668,7 +688,7 @@
       } catch (err) { $('si-status').textContent = err.message; }
       finally { $('si-go').disabled = false; }
     };
-    $('signout').onclick = signOut;
+    $('signout').onclick = async () => { if (await letGo()) signOut(); };
     $('nl-signout').onclick = signOut;
     $('nl-again').onclick = () => { $('nl-again').disabled = true; $('nl-status').textContent = 'Loading…'; resume(); };
 
@@ -1059,63 +1079,111 @@
     function libUnsure(key) { return S.unsure[key] === S.data; }
     function libName(key) { const [c, s] = key.split('|'); return conceptName(c) + ' ' + s; }
     function libItems(key) { try { return CE.cleanLibrary(libraryOf(key).items); } catch (e) { return libraryOf(key).items; } }
-    // The concept's stores of that side that carry an item of this name.
+    // The concept's stores of that side, and each one's item for a library item:
+    // the one of its name, else of a name it had before (schema v46).
     function libStores(key) { const [c, s] = key.split('|'); return storesOf(c).filter(st => !st.isTest && st.side === s && usable(st)); }
-    function carriedAt(key, name) { return libStores(key).map(st => ({ st, has: st.tables.items.some(x => lc(x.name) === lc(name)) })); }
+    function itemAt(st, it) {
+      for (const n of [it.name].concat((it.was || []).slice().reverse()).map(lc)) {
+        const all = st.tables.items.filter(x => lc(x.name) === n);
+        if (all.length) return all.find(x => x.active === true) || all[0];
+      }
+      return null;
+    }
+    function carriedAt(key, it) { return libStores(key).map(st => ({ st, has: !!itemAt(st, it) })); }
     function libStatus(cls, text) { $('lib-status').className = 'status' + (cls ? ' ' + cls : ''); $('lib-status').textContent = text; }
+    // An item in the page's own state: its id (schema v46), else its name.
+    const keyOf = it => it.id || lc(it.name);
+    function libIndex(items, key) { const i = items.findIndex(it => it.id === key); return i >= 0 ? i : items.findIndex(it => lc(it.name) === key); }
+    // A database before v46 sends no ids, and has no History to ask for.
+    function hasLog() { return S.data.libraries.every(l => l.items.every(it => it.id)); }
+    // Names or lines, as HTML: past twelve the rest wait behind "Show all N".
+    const LONG = 12;
+    function foldHtml(list, sep) {
+      return list.slice(0, LONG).join(sep) + (list.length > LONG ? '<details class="more"><summary>Show all ' + list.length + '</summary>' + list.slice(LONG).join(sep) + '</details>' : '');
+    }
+    const namesHtml = (names, sep) => foldHtml(names.map(esc), sep || ', ') + (names.length > LONG ? '' : '.');
+    const linesHtml = lines => foldHtml(lines.map(x => '<div>' + x + '</div>'), '');
+    // libraryDiff's changed items, one line each: from what to what.
+    function changedLines(d) {
+      return d.changed.map(c => {
+        const f = c.fields.filter(x => !(c.was && x[0] === 'name')).map(x => x[0] + ' ' + (x[1] || 'none') + ' → ' + (x[2] || 'none')).join('; ');
+        return (c.was ? '<b>' + esc(c.was) + '</b> is now <b>' + esc(c.name) + '</b>' : '<b>' + esc(c.name) + '</b>') + (f ? ': ' + esc(f) : '');
+      });
+    }
+    function btn(id, text, cls, off) { return '<button type="button" class="btn ' + (cls || '') + '" id="' + id + '"' + (off ? ' disabled' : '') + '>' + text + '</button>'; }
 
     function renderLibraries() {
       if (!S.lib) S.lib = conceptKeys().map(k => libKey(k, 'BOH')).find(k => libraryOf(k).items.length) || libKey(conceptKeys()[0], 'BOH');
       const [concept, side] = S.lib.split('|'), lib = libraryOf(S.lib);
       // Started after all (a lost answer), or by someone else: the list, not the card (audit #141).
       if (S.seed && S.seed.key === S.lib && lib.items.length) S.seed = null;
+      const seeding = !!(S.seed && S.seed.key === S.lib), n = lib.items.length;
       $('lib-bar').innerHTML = '<span class="mark">' + markHtml(concept) + '</span>' +
         '<label class="select"><span class="sr">Concept</span><select id="lib-concept">' + conceptKeys().map(k =>
           '<option value="' + esc(k) + '"' + (k === concept ? ' selected' : '') + '>' + esc(conceptName(k)) + '</option>').join('') + '</select>' + CHEV + '</label>' +
-        '<div class="seg" role="group" aria-label="Side">' + SIDES.map(sd => { const k = libKey(concept, sd), n = libraryOf(k).items.length;
-          return '<button type="button" data-libside="' + sd + '" aria-pressed="' + (sd === side) + '">' + sd + (n ? ' · ' + n : libUnsure(k) ? '' : ' · empty') + '</button>'; }).join('') + '</div>' +
-        '<div class="meta">' + esc(!lib.items.length && libUnsure(S.lib) ? 'HQ couldn\'t reload it after the last save: reload the page to see it.' : lib.version
-          ? plural(lib.items.length, 'item') + ' · version ' + lib.version + ' · saved by ' + String(lib.updatedBy || '').replace(/^HQ · /, '') + ', ' +
+        '<div class="seg" role="group" aria-label="Side">' + SIDES.map(sd => { const k = libKey(concept, sd), m = libraryOf(k).items.length;
+          return '<button type="button" data-libside="' + sd + '" aria-pressed="' + (sd === side) + '">' + sd + (m ? ' · ' + m : libUnsure(k) ? '' : ' · empty') + '</button>'; }).join('') + '</div>' +
+        '<div class="meta">' + esc(!n && libUnsure(S.lib) ? 'HQ couldn\'t reload it after the last save: reload the page to see it.' : lib.version
+          ? plural(n, 'item') + ' · version ' + lib.version + ' · saved by ' + String(lib.updatedBy || '').replace(/^HQ · /, '') + ', ' +
             new Date(lib.updatedAt).toLocaleDateString() + (lib.seededFrom ? ' · started from ' + lib.seededFrom : '')
-          : 'Nothing saved yet.') + '</div>';
-      $('lib-add').disabled = !!(S.seed && S.seed.key === S.lib);
-      $('lib-setup-btn').disabled = !lib.items.length || !!(S.seed && S.seed.key === S.lib);
+          : 'Nothing saved yet.') + '</div>' +
+        (seeding ? '' : '<div class="actions tools">' + (lib.version && hasLog() ? btn('lib-history', 'History', 'small') : '') +
+          (n > 1 ? btn('lib-order', 'Change the order', 'small') : '') + (n ? btn('lib-csv-out', 'Download as CSV', 'small') : '') + btn('lib-csv-in', 'Load a CSV', 'small') + '</div>');
+      $('lib-add').disabled = seeding;
+      $('lib-setup-btn').disabled = !n || seeding;
       $('lib-bulk').hidden = true;
-      if (S.seed && S.seed.key === S.lib) return renderSeed();
-      if (!lib.items.length && S.libSel !== 'new') return renderStart();
+      if (seeding) return renderSeed();
+      syncPanel(libItems(S.lib));
+      if (S.libMode === 'history') return renderHistory();
+      if (S.libMode === 'csv') return renderCsv();
+      if (!n && S.libSel !== NEW && !S.panel) return renderStart();
+      if (S.libMode === 'order') return renderOrder();
       $('lib-body').innerHTML = '<div class="cols"><section class="card list-card" aria-label="Library items">' +
         '<div class="list-tools"><label class="search"><span class="sr">Search this library</span>' + SEARCH +
-        '<input id="lib-q" value="' + esc(S.libQ) + '" placeholder="Search items or vendors"></label><div id="lib-filters" class="actions" style="gap:6px"></div></div>' +
+        '<input id="lib-q" value="' + esc(S.libQ) + '" placeholder="Search items or vendors"></label><div id="lib-filters" class="actions"></div></div>' +
         '<div class="lhead" id="lib-head"></div>' +
         '<div role="list" id="lib-list"></div><div class="list-foot" id="lib-foot"></div></section>' +
         '<section class="card panel" id="lib-panel" aria-label="Item"></section></div>';
       renderLibList();
       renderPanel();
     }
+    // The list as it's shown: searched, filtered and sorted. Previous and Next go through it.
+    const lonely = it => { const at = carriedAt(S.lib, it); return at.length > 1 && at.filter(x => x.has).length === 1; };
+    function libShown(items) {
+      const q = lc(S.libQ), by = { name: it => it.name, vendor: it => it.vendor }[S.libSort];
+      const shown = items.filter(it => (S.libFilter !== 'lonely' || lonely(it)) && (!S.libVendor || lc(it.vendor) === S.libVendor) &&
+        (!q || lc(it.name + ' ' + it.vendor + ' ' + it.backups.join(' ')).indexOf(q) >= 0));
+      return by ? shown.sort((a, b) => by(a).localeCompare(by(b), undefined, { sensitivity: 'base' })) : shown;
+    }
     function renderLibList() {
-      const items = libItems(S.lib), q = lc(S.libQ);
-      // "One store only" means something only when the side has two or more.
-      const several = libStores(S.lib).length > 1;
-      if (!several) S.libFilter = 'all';
-      const lonely = it => several && carriedAt(S.lib, it.name).filter(x => x.has).length === 1;
-      $('lib-filters').innerHTML = !several ? '' : [['all', 'All items'], ['lonely', 'At one store only · ' + items.filter(lonely).length]].map(f =>
-        '<button type="button" class="pill" data-libfilter="' + f[0] + '" aria-pressed="' + (S.libFilter === f[0]) + '">' + esc(f[1]) + '</button>').join('');
-      const shown = items.map((it, i) => ({ it, i })).filter(x =>
-        (S.libFilter !== 'lonely' || lonely(x.it)) && (!q || lc(x.it.name + ' ' + x.it.vendor + ' ' + x.it.backups.join(' ')).indexOf(q) >= 0));
-      S.libShown = shown.map(x => lc(x.it.name));
-      $('lib-list').innerHTML = shown.map(x => {
-        const at = carriedAt(S.lib, x.it.name), n = at.filter(a => a.has).length, on = !!S.libTick[lc(x.it.name)];
-        return '<div class="lwrap' + (on ? ' ticked' : '') + '" role="listitem"><label class="ltick"><input type="checkbox" data-libtick="' + esc(lc(x.it.name)) + '"' +
-          (on ? ' checked' : '') + ' aria-label="Tick ' + esc(x.it.name) + '"></label>' +
-          '<button type="button" class="lrow" data-libsel="' + x.i + '" aria-current="' + (S.libSel === x.i) + '">' +
-          '<span class="t"><span class="n">' + esc(x.it.name) + '</span><span class="s">' + esc((x.it.pack ? x.it.pack + ' · ' : '') + x.it.vendor +
-          (x.it.backups.length ? ' + ' + x.it.backups.join(', ') : '')) + '</span></span>' +
+      const items = libItems(S.lib), vendors = new Map();
+      for (const it of items) { const v = vendors.get(lc(it.vendor)); if (v) v.n++; else vendors.set(lc(it.vendor), { name: it.vendor, n: 1 }); }
+      if (!vendors.has(S.libVendor)) S.libVendor = '';
+      const alone = items.filter(lonely).length;
+      const pick = (id, label, value, list) => '<label class="select small"><span class="sr">' + label + '</span><select id="' + id + '">' + list.map(o =>
+        '<option value="' + esc(o[0]) + '"' + (o[0] === value ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('') + '</select>' + CHEV + '</label>';
+      $('lib-filters').innerHTML = pick('lib-vendor', 'Main vendor', S.libVendor, [['', 'Every main vendor (' + items.length + ')']].concat(
+          Array.from(vendors).sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([k, v]) => [k, v.name + ' (' + v.n + ')']))) +
+        pick('lib-sort', 'Sort', S.libSort, [['', 'In the library\'s order'], ['name', 'By name'], ['vendor', 'By main vendor']]) +
+        (alone || S.libFilter === 'lonely' ? '<button type="button" class="pill" data-libfilter="lonely" aria-pressed="' + (S.libFilter === 'lonely') + '">At one store only · ' + alone + '</button>' : '');
+      const shown = libShown(items);
+      S.libShown = shown.map(it => lc(it.name));
+      if (S.libSel !== NEW && libIndex(items, S.libSel) < 0) { const first = shown[0] || items[0]; S.libSel = first ? keyOf(first) : null; }
+      const sel = items[libIndex(items, S.libSel)];
+      $('lib-list').innerHTML = shown.map(it => {
+        const at = carriedAt(S.lib, it), n = at.filter(a => a.has).length;
+        return '<div class="lwrap" role="listitem">' + tickHtml(it, true) +
+          '<button type="button" class="lrow" data-libsel="' + esc(keyOf(it)) + '" aria-current="' + (sel === it && !S.bulk) + '">' + rowHtml(it) +
           (at.length > 1 && n === 1 ? '<span class="tag warn">One store only</span>' : '') +
           '<span class="at">' + n + ' of ' + at.length + ' stores</span></button></div>';
       }).join('') || '<p class="empty" style="margin:16px 18px">No item matches.</p>';
       $('lib-foot').textContent = 'Showing ' + shown.length + ' of ' + plural(items.length, 'item');
       renderLibTicks();
     }
+    const rowHtml = it => '<span class="t"><span class="n">' + esc(it.name) + '</span><span class="s">' + esc((it.pack ? it.pack + ' · ' : '') + it.vendor +
+      (it.backups.length ? ' + ' + it.backups.join(', ') : '')) + '</span></span>';
+    const tickHtml = (it, own) => { const k = lc(it.name), box = '<input type="checkbox" data-libtick="' + esc(k) + '"' + (S.libTick[k] ? ' checked' : '') + ' aria-label="Tick ' + esc(it.name) + '">';
+      return own ? '<label class="ltick">' + box + '</label>' : '<span class="ltick">' + box + '</span>'; };
     // The head's tick box ticks every item shown (the search and filter
     // apply); the bar acts on every ticked item, shown or not.
     function libTicked() { return libItems(S.lib).filter(it => S.libTick[lc(it.name)]); }
@@ -1129,71 +1197,340 @@
       const all = $('lib-all'); if (all) all.indeterminate = onShown > 0 && onShown < shown.length;
       document.querySelectorAll('.lwrap').forEach(w => { const c = w.querySelector('[data-libtick]'); w.classList.toggle('ticked', !!S.libTick[c.getAttribute('data-libtick')]); c.checked = !!S.libTick[c.getAttribute('data-libtick')]; });
       const bar = $('lib-bulk');
-      bar.hidden = !ticked.length;
-      if (!ticked.length) { bar.innerHTML = ''; return; }
-      bar.innerHTML = '<div class="bar-in"><div class="bulk-go"><button type="button" class="btn primary" id="lib-send-ticked"' + (S.busy ? ' disabled' : '') + '>Set up stores from ' +
-        (ticked.length === 1 ? 'this item' : 'these ' + plural(ticked.length, 'item')) + '</button>' +
+      if (S.libMode === 'order') {
+        bar.hidden = false;
+        bar.innerHTML = '<div class="bar-in"><div><div class="bar-title">' + (ticked.length ? plural(ticked.length, 'item') + ' ticked' : 'Tick the items to move') + '</div><div class="actions" style="margin-top:8px">' +
+          [['top', 'To the top'], ['up', 'Up'], ['down', 'Down'], ['end', 'To the end']].map(m =>
+            '<button type="button" class="btn small" data-libmove="' + m[0] + '"' + (ticked.length ? '' : ' disabled') + '>' + m[1] + '</button>').join('') + '</div></div>' +
+          '<div class="actions">' + btn('or-cancel', 'Cancel') + btn('or-save', 'Save the order', 'primary', S.busy || !orderChanged()) + '</div></div>';
+        return;
+      }
+      bar.hidden = !ticked.length || !!S.bulk;   // the form stands in for it
+      if (bar.hidden) { bar.innerHTML = ''; return; }
+      bar.innerHTML = '<div class="bar-in"><div class="bulk-go">' + btn('lib-send-ticked', 'Set up stores from ' + (ticked.length === 1 ? 'this item' : 'these ' + plural(ticked.length, 'item')), 'primary', S.busy) +
+        btn('lib-bulk-edit', 'Edit ' + (ticked.length === 1 ? 'this item' : 'these ' + plural(ticked.length, 'item')), '', S.busy) +
         '<div><div class="bar-title">' + plural(ticked.length, 'item') + ' ticked' + (ticked.length === items.length ? ': the whole library' : '') +
         ' <button type="button" class="linkbtn" id="lib-untick">Clear</button></div><div class="status">' + esc(few(ticked.map(it => it.name))) + '</div></div></div>' +
-        '<button type="button" class="btn danger-line" id="lib-rm-ticked"' + (S.busy ? ' disabled' : '') + '>Remove ' + ticked.length + ' from the library</button></div>';
+        btn('lib-rm-ticked', 'Remove ' + ticked.length + ' from the library', 'danger-line', S.busy) + '</div>';
     }
-    function panelItem() {
-      const items = libItems(S.lib);
-      if (S.libSel === 'new') return { name: '', pack: '', vendor: '', backups: [], notes: '' };
-      return items[S.libSel] || items[0] || null;
+
+    // ---- The item panel ----
+    // S.panel is what's in the boxes, S.panelBase the saved item it was drawn from.
+    const PANEL = [['name', 'the name'], ['pack', 'the pack'], ['vendor', 'the main vendor'], ['backups', 'the backup vendors'], ['notes', 'the notes']];
+    const blankItem = () => ({ name: '', pack: '', vendor: '', backups: [], notes: '' });
+    const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    function openItem(key) { setMode(null); S.libSel = key; }
+    // The library was read again: what someone else saved comes into the panel,
+    // what was typed stays, and a box changed on both sides is named.
+    function syncPanel(items) {
+      if (!S.panel) return;
+      const p = S.panel, was = S.panelBase, now = S.libSel === NEW ? null : items[libIndex(items, S.libSel)];
+      if (now) {
+        const both = [];
+        for (const [f, label] of PANEL) {
+          if (eq(p[f], was[f])) p[f] = JSON.parse(JSON.stringify(now[f]));
+          else if (!eq(now[f], was[f]) && !eq(now[f], p[f])) both.push(label + ' is ' + (String(now[f]) ? '“' + [].concat(now[f]).join(', ') + '”' : 'empty') + ' now');
+        }
+        if (both.length) S.panelNote = 'Someone else saved this item meanwhile: ' + both.join('; ') + '. Save puts yours in its place.';
+        S.panelBase = now;
+        return;
+      }
+      if (S.libSel !== NEW && PANEL.every(f => eq(p[f[0]], was[f[0]]))) { openItem(null); return; }
+      // A new item, or one typed in that isn't there any more. With a lost
+      // answer it may be there after all, just as it was typed.
+      const twin = items.find(it => lc(it.name) === lc(p.name));
+      if (twin && !CE.libraryDiff([twin], [Object.assign({}, p, { vendor: p.vendor || twin.vendor })]).changed.length && p.vendor) { openItem(keyOf(twin)); return; }
+      if (S.libSel !== NEW) S.panelNote = '“' + was.name + '” isn\'t in the library any more. What you typed is still here: Add to the library puts it back.';
+      S.libSel = NEW;
     }
     function renderPanel() {
-      const base = panelItem();
+      if (S.bulk) return renderBulk();
+      const items = libItems(S.lib), isNew = S.libSel === NEW, base = isNew ? blankItem() : items[libIndex(items, S.libSel)];
       if (!base) { $('lib-panel').innerHTML = ''; return; }
-      if (!S.panel) S.panel = JSON.parse(JSON.stringify(base));
-      const p = S.panel, isNew = S.libSel === 'new', items = libItems(S.lib);
+      if (!S.panel) { S.panel = JSON.parse(JSON.stringify(base)); S.panelBase = base; }
+      const p = S.panel, shown = libShown(items), pos = isNew ? -1 : shown.findIndex(it => keyOf(it) === keyOf(base));
       const choices = vendorChoices(S.lib.split('|')[0], [p.vendor].concat(p.backups));
-      const at = isNew ? [] : carriedAt(S.lib, base.name);
+      const at = isNew ? [] : carriedAt(S.lib, base);
       $('lib-panel').innerHTML = '<div class="card-head"><h2>' + esc(isNew ? 'New item' : base.name) + '</h2>' +
-        '<span class="muted">' + (isNew ? 'Added at the end' : 'Item ' + (S.libSel + 1) + ' of ' + items.length) + '</span></div>' +
+        (isNew ? '<span class="muted">Added at the end</span>' : '<div class="actions" style="align-items:center"><span class="muted">' + (pos < 0 ? 'Not in the list as shown' : 'Item ' + (pos + 1) + ' of ' + shown.length) + '</span>' +
+          btn('pn-prev', 'Previous', 'small', pos <= 0) + btn('pn-next', 'Next', 'small', pos + 1 >= shown.length) + '</div>') + '</div>' +
+        (S.panelNote ? '<div class="note-box warn" role="status">' + esc(S.panelNote) + '</div>' : '') +
         '<label class="field">Item name<input data-pk="name" value="' + esc(p.name) + '" maxlength="300"></label>' +
         '<div class="grid2"><label class="field">Pack<input data-pk="pack" value="' + esc(p.pack) + '" maxlength="300"></label>' +
         '<label class="field">Main vendor' + vendorSelectHtml('id="pn-main"', p.vendor, choices) + '</label></div>' +
         '<div role="group" aria-label="Backup vendors"><div class="chips-label">Backup vendors <span>· tap to add or remove</span></div>' +
         chipsHtml('data-pchip="1"', p.vendor, p.backups, choices) + '</div>' +
         '<label class="field">Notes<input data-pk="notes" value="' + esc(p.notes) + '" maxlength="1000"></label>' +
+        (base.was ? '<p class="help" style="margin:0">Called ' + esc(base.was.join(', ')) + ' before: a store\'s item of that name is this one.</p>' : '') +
         (at.length ? '<div class="where"><div class="chips-label">At the ' + esc(libName(S.lib)) + ' stores today</div><div class="chips">' +
           at.map(a => a.has ? '<span class="has">' + CHECK.replace('class="ck" ', '') + esc(shortName(a.st)) + '</span>'
                             : '<span class="not">Not at ' + esc(shortName(a.st)) + '</span>').join('') + '</div></div>' : '') +
-        '<div class="row-between" style="margin-top:4px">' +
-        (isNew ? '<button type="button" class="linkbtn" id="pn-cancel">Cancel</button>' : '<button type="button" class="linkbtn" id="pn-remove">Remove from the library</button>') +
-        '<button type="button" class="btn primary" id="pn-save">' + (isNew ? 'Add to the library' : 'Save') + '</button></div>';
+        '<div class="row-between" style="margin-top:4px">' + btn('pn-cancel', 'Cancel') + btn('pn-save', isNew ? 'Add to the library' : 'Save', 'primary') + '</div>' +
+        (isNew ? '' : '<div class="danger-zone">' + btn('pn-remove', 'Remove from the library', 'danger-line') + '</div>');
       updatePanelSave();
     }
     function panelChanged() {
-      const base = panelItem();
-      if (S.libSel === 'new') return !!S.panel.name.trim();
-      try { return JSON.stringify(CE.cleanLibrary([S.panel])[0]) !== JSON.stringify(CE.cleanLibrary([base])[0]); } catch (e) { return true; }
+      if (S.libSel === NEW) return !!S.panel.name.trim();
+      try { return !eq(CE.cleanLibrary([S.panel])[0], CE.cleanLibrary([S.panelBase])[0]); } catch (e) { return true; }
     }
-    function updatePanelSave() { const b = $('pn-save'); if (b) b.disabled = S.busy || !panelChanged(); }
+    const panelTyped = () => (S.libSel === NEW ? PANEL.some(f => String(S.panel[f[0]]).trim()) : panelChanged());
+    function updatePanelSave() {
+      const b = $('pn-save'), c = $('pn-cancel');
+      if (b) b.disabled = S.busy || !panelChanged();
+      if (c) c.disabled = S.libSel !== NEW && !panelChanged();
+    }
+    // On a phone the panel is under the list: show it.
+    function showPanel() { const p = $('lib-panel'), l = p && p.previousElementSibling; if (l && p.offsetTop > l.offsetTop) p.scrollIntoView({ block: 'start' }); }
+
+    // ---- Saving a library ----
+    // done: what the page forgets once the save was taken, before HQ reads again.
     // true = saved; null = refused here (fix it and save again: the edit
-    // stays); false = not saved by the server (HQ reloaded the libraries).
-    async function saveLibrary(key, items, label, extra) {
-      const lib = libraryOf(key);
+    // stays); false = not saved by the server (HQ read the libraries again, and
+    // the edit stays over what's there now).
+    async function saveLibrary(key, items, label, extra, done) {
+      const lib = libraryOf(key), parts = ['lib-bar', 'lib-body', 'lib-bulk'];
+      if (S.busy) return null;
       let clean;
       try { clean = CE.cleanLibrary(items); } catch (err) { libStatus('bad', err.message); return null; }
-      const payload = Object.assign({ concept: lib.concept, side: lib.side, version: lib.version, label, items: clean }, extra || {});
-      return save([], 'lib-status', () => {}, [payload]);
+      const payload = Object.assign({ concept: lib.concept, side: lib.side, version: lib.version, label,
+        items: clean.map(it => { const row = Object.assign({}, it); delete row.was; return row; }) }, extra || {});
+      // Nothing can be typed over a save that's out.
+      for (const id of parts) $(id).inert = true;
+      let ok = false;
+      try { ok = await save([], 'lib-status', done || (() => {}), [payload]); }
+      finally { for (const id of parts) $(id).inert = false; }
+      if (S.data && S.view === 'libraries') renderLibraries();   // also when HQ couldn't read it again
+      return ok;
+    }
+    // The save buttons, also pressed from the question below; true = saved.
+    async function savePanel() {
+      const items = libItems(S.lib), isNew = S.libSel === NEW, p = S.panel, i = isNew ? items.length : libIndex(items, S.libSel), before = items[i];
+      items[i] = p;
+      const name = p.name.trim(), renamed = !isNew && lc(before.name) !== lc(name);
+      const label = isNew ? 'Added "' + name + '"' : renamed ? 'Renamed "' + before.name + '" to "' + name + '"' : 'Edited "' + before.name + '"';
+      return await saveLibrary(S.lib, items, label, null, () => openItem(p.id || lc(name))) === true;
+    }
+    async function saveBulk() {
+      const b = S.bulk, n = CE.libraryDiff(libItems(S.lib), bulkItems()).changed.length;
+      const what = [b.vendor && 'main vendor ' + b.vendor, b.add && 'added backup ' + b.add, b.drop && 'dropped backup ' + b.drop, b.pack.trim() && 'pack ' + b.pack.trim()].filter(Boolean);
+      return n > 0 && await saveLibrary(S.lib, bulkItems(), 'Edited ' + plural(n, 'item') + ': ' + what.join(', '), null, () => { S.bulk = null; }) === true;
+    }
+    async function saveOrder() {
+      return await saveLibrary(S.lib, orderItems(), 'New order', null, () => setMode(null)) === true;
     }
 
-    // An empty library starts from one store's order guide.
+    // ---- Unsaved on this page: one question before anything leaves it ----
+    function unsaved() {
+      if (S.view !== 'libraries' || !S.data || !S.lib) return null;
+      if (S.order && orderChanged()) return { what: 'The new order isn\'t saved.', save: saveOrder };
+      if (S.bulk && Object.keys(S.bulk).some(k => S.bulk[k].trim())) return { what: 'The change to the ticked items isn\'t saved.', save: saveBulk };
+      if (S.panel && !S.bulk && panelTyped()) return { what: S.libSel === NEW ? 'The new item isn\'t saved.' : 'What you changed in “' + S.panelBase.name + '” isn\'t saved.', save: savePanel };
+      return null;
+    }
+    function dropUnsaved() { S.panel = S.bulk = S.order = null; S.panelNote = ''; if (S.libSel === NEW) S.libSel = null; if (S.libMode === 'order') S.libMode = null; }
+    // The list and its panel (null), 'order', 'history' or 'csv'.
+    function setMode(mode) {
+      dropUnsaved(); S.csv = S.hist = null; S.libMode = mode;
+      if (/bad/.test($('lib-status').className)) libStatus('', '');   // it was about what's left now
+    }
+    let answer = null;
+    function ask(what) {
+      $('ask-what').textContent = what;
+      return new Promise(resolve => { answer = how => { answer = null; $('ask').close(); resolve(how); }; $('ask').showModal(); });
+    }
+    $('ask').oncancel = e => { e.preventDefault(); if (answer) answer('keep'); };   // Escape
+    // true = go on. Save goes on only when the save was taken.
+    async function letGo() {
+      const u = unsaved();
+      if (!u) return true;
+      if (S.busy || answer) return false;   // its save is still out, or it's being asked
+      const how = await ask(u.what);
+      if (how === 'save') return u.save();
+      if (how === 'discard') { dropUnsaved(); renderLibraries(); }
+      return how === 'discard';
+    }
+    const LEAVES = ['lib-add', 'lib-setup-btn', 'lib-send-ticked', 'lib-rm-ticked', 'lib-bulk-edit', 'lib-order', 'lib-history', 'pn-prev', 'pn-next'];
+    const leavesList = t => LEAVES.indexOf(t.id) >= 0 || ['data-nav', 'data-libside', 'data-libsel'].some(a => t.getAttribute(a) != null);
+    window.onbeforeunload = e => { if (unsaved()) { e.preventDefault(); return ''; } };
+
+    // ---- The ticked items, edited together ----
+    function bulkItems() {
+      const b = S.bulk;
+      return libItems(S.lib).map(it => (!S.libTick[lc(it.name)] ? it : Object.assign({}, it, { vendor: b.vendor || it.vendor, pack: b.pack.trim() || it.pack,
+        backups: it.backups.concat(b.add || []).filter(v => !b.drop || lc(v) !== lc(b.drop)) })));
+    }
+    function renderBulk() {
+      const b = S.bulk, ticked = libTicked(), choices = vendorChoices(S.lib.split('|')[0]), drops = new Map();
+      for (const it of ticked) for (const v of it.backups) if (!drops.has(lc(v))) drops.set(lc(v), v);
+      const sel = (k, label, none, list) => '<label class="field">' + label + '<span class="select"><select data-bulk="' + k + '"><option value="">' + none + '</option>' + list.map(v =>
+        '<option value="' + esc(v) + '"' + (v === b[k] ? ' selected' : '') + '>' + esc(v) + '</option>').join('') + '</select>' + CHEV + '</span></label>';
+      if (b.drop && !drops.has(lc(b.drop))) b.drop = '';
+      $('lib-panel').innerHTML = '<div><h2>Edit ' + plural(ticked.length, 'ticked item') + '</h2><p class="help">Only what you fill in changes.</p></div>' +
+        '<div class="grid2">' + sel('vendor', 'Main vendor', 'Leave as it is', choices) +
+        '<label class="field">Pack<input data-bulk="pack" value="' + esc(b.pack) + '" maxlength="300" placeholder="Leave as it is"></label>' +
+        sel('add', 'Add a backup vendor', 'None', choices) + sel('drop', 'Drop a backup vendor', drops.size ? 'None' : 'They have none', Array.from(drops.values())) + '</div>' +
+        '<div class="where" id="bk-what" role="status"></div>' +
+        '<div class="row-between" style="margin-top:4px">' + btn('bk-cancel', 'Cancel') + btn('bk-save', '', 'primary') + '</div>';
+      renderBulkWhat();
+    }
+    // What the save would change, by name.
+    function renderBulkWhat() {
+      const d = CE.libraryDiff(libItems(S.lib), bulkItems()), n = d.changed.length, ticked = libTicked().length, filled = Object.keys(S.bulk).some(k => S.bulk[k].trim());
+      $('bk-what').innerHTML = !ticked ? 'Tick items in the list first.' : !filled ? 'Fill in what changes, and each item is named here before you save.'
+        : !n ? 'Nothing changes: the ticked items have that already.'
+        : linesHtml(changedLines(d)) + (n < ticked ? '<div class="muted">' + plural(ticked - n, 'other') + ' ' + (ticked - n === 1 ? 'has' : 'have') + ' that already.</div>' : '');
+      $('bk-save').textContent = n ? 'Save the change to ' + plural(n, 'item') : 'Save';
+      $('bk-save').disabled = S.busy || !n;
+    }
+
+    // ---- The library's own order ----
+    // S.order: the items' keys as moved; items someone else added meanwhile go last.
+    function orderItems() {
+      const items = libItems(S.lib), left = new Set(items), out = [];
+      for (const k of S.order) { const it = items[libIndex(items, k)]; if (left.delete(it)) out.push(it); }
+      return out.concat(Array.from(left));
+    }
+    function orderChanged() { const items = libItems(S.lib); return orderItems().some((it, i) => keyOf(it) !== keyOf(items[i])); }
+    function renderOrder() {
+      $('lib-body').innerHTML = '<section class="card list-card" aria-label="The library\'s order"><div class="list-tools"><div><h2>Change the order</h2>' +
+        '<p class="help">Tick items and move them. A store gets its new items in this order; a store that has them already keeps its own.</p></div></div>' +
+        '<div class="lhead" id="lib-head"></div><div role="list" id="lib-list"></div></section>';
+      renderOrderList();
+    }
+    function renderOrderList() {
+      const list = orderItems();
+      S.libShown = list.map(it => lc(it.name));
+      $('lib-list').innerHTML = list.map((it, i) => '<div class="lwrap" role="listitem"><label class="lrow">' + tickHtml(it) + '<span class="at">' + (i + 1) + '</span>' + rowHtml(it) + '</label></div>').join('');
+      renderLibTicks();
+    }
+    function moveTicked(how) {
+      let list = orderItems();
+      const on = it => !!S.libTick[lc(it.name)], ups = l => { for (let i = 1; i < l.length; i++) if (on(l[i]) && !on(l[i - 1])) l.splice(i - 1, 2, l[i], l[i - 1]); return l; };
+      if (how === 'top') list = list.filter(on).concat(list.filter(it => !on(it)));
+      if (how === 'end') list = list.filter(it => !on(it)).concat(list.filter(on));
+      if (how === 'up') list = ups(list);
+      if (how === 'down') list = ups(list.reverse()).reverse();
+      S.order = list.map(keyOf);
+      renderOrderList();
+      const b = document.querySelector('[data-libmove="' + how + '"]'), row = document.querySelector('.lwrap.ticked');
+      if (b) b.focus();
+      if (row && row.scrollIntoView) row.scrollIntoView({ block: 'nearest' });
+    }
+
+    // ---- History (schema v46): every save, and any list put back ----
+    const whenText = iso => new Date(iso).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    // The list a save left: the one before the next save, or the library's now.
+    const listAfter = i => (i ? S.hist.saves[i - 1].before : libItems(S.lib));
+    async function loadHistory(more, back) {
+      const key = S.lib, [concept, side] = key.split('|'), h = more ? S.hist : (S.hist = { key, saves: null, end: false, back: back || null });
+      if (!more) renderHistory();
+      try {
+        for (let tries = 0; tries < 3; tries++) {
+          const r = await rpc('mog_hq_library_log', { p_token: S.token, p_concept: concept, p_side: side, p_before: more ? h.saves[h.saves.length - 1].id : null });
+          if (S.hist !== h || !S.data) return;   // left meanwhile
+          if (!r.ok) {
+            if (r.error === 'SESSION_EXPIRED') { keepToken(null); showSignin('Your sign-in ran out. Sign in again.'); return; }
+            throw new Error(r.error);
+          }
+          const got = r.data.saves;
+          h.end = got.length < 20;
+          if (more) { h.saves = h.saves.concat(got); break; }
+          // Saved since HQ loaded it: HQ reads it again, so the newest save shows against its own list.
+          if (!got.length || got[0].version === libraryOf(key).version) { h.saves = got; break; }
+          await load();
+          if (S.hist !== h || !S.data) return;
+        }
+        if (!h.saves) throw new Error('Someone is saving this library right now. Open History again in a moment.');
+      } catch (err) {
+        if (S.hist !== h) return;
+        if (!more) setMode(null);
+        libStatus('bad', err.message);
+      }
+      if (S.view === 'libraries' && S.data) renderLibraries();
+    }
+    // A difference in words, as the lines of a list; how: what added and removed are called.
+    function diffHtml(d, how) {
+      const out = [];
+      if (d.added.length) out.push(how[0] + ': ' + namesHtml(d.added));
+      if (d.removed.length) out.push(how[1] + ': ' + namesHtml(d.removed));
+      if (d.changed.length) out.push('Changed: ' + linesHtml(changedLines(d)));
+      if (d.moved) out.push('In a new order.');
+      return out.length ? '<ul class="su-list">' + out.map(x => '<li>' + x + '</li>').join('') + '</ul>' : '';
+    }
+    function renderHistory() {
+      // Saved since it was opened, here or by someone else: read it again.
+      if (S.hist && S.hist.saves && S.hist.saves.length && S.hist.saves[0].version !== libraryOf(S.lib).version) { loadHistory(false, S.hist.back); return; }
+      const h = S.hist, head = '<section class="card" aria-labelledby="hs-h"><div class="card-head"><h2 id="hs-h">History of the ' + esc(libName(S.lib)) + ' library</h2>' + btn('lib-list-btn', 'Back to the list') + '</div>';
+      if (!h.saves) { $('lib-body').innerHTML = head + '<p class="help">Loading…</p></section>'; return; }
+      const now = libItems(S.lib);
+      $('lib-body').innerHTML = head + (h.saves.length ? '' : '<p class="empty">No save yet.</p>') + h.saves.map((x, i) => {
+        const list = listAfter(i), back = CE.libraryDiff(now, list), same = !back.added.length && !back.removed.length && !back.changed.length && !back.moved;
+        return '<div class="vrow"><div class="card-head"><div class="vrow-head"><b>' + esc(whenText(x.at)) + '</b><span class="muted">' + esc(String(x.by || '').replace(/^HQ · /, '')) + ' · version ' + x.version + '</span></div>' +
+          (!i ? '<span class="tag ok">The list now</span>' : same ? '<span class="tag">Same as the list now</span>' : h.back === x.id ? '' : '<button type="button" class="btn small" data-histback="' + x.id + '">Restore this list</button>') + '</div>' +
+          '<p style="margin:6px 0 0">' + esc(x.label) + '</p>' + (diffHtml(CE.libraryDiff(x.before, list), ['Added', 'Removed']) || '<p class="help">The items stayed the same.</p>') +
+          (h.back === x.id && !same ? '<div class="confirm" style="margin-top:12px"><div class="confirm-title">Restore the list of ' + esc(whenText(x.at)) + '?</div><div>What changes against the list now:' + diffHtml(back, ['Comes back', 'Goes']) + '</div>' +
+            '<p>Stores keep their own copies. It\'s saved as a new version, so the list you have now stays in this History.</p><div class="actions">' + btn('hs-restore', 'Restore it', 'primary') + btn('hs-no', 'Not now') + '</div></div>' : '') + '</div>';
+      }).join('') + (h.end || !h.saves.length ? '' : '<div class="actions" style="margin-top:14px">' + btn('hs-more', 'Show older saves') + '</div>') + '</section>';
+    }
+    async function restoreList() {
+      const id = S.hist.back, i = S.hist.saves.findIndex(x => x.id === id);
+      await saveLibrary(S.lib, CE.libraryDiff(libItems(S.lib), listAfter(i)).items, 'Restored the list of ' + whenText(S.hist.saves[i].at));
+    }
+
+    // ---- A CSV file, out and in ----
+    function csvOut() {
+      const url = URL.createObjectURL(new Blob([CE.libraryCsv(libItems(S.lib))], { type: 'text/csv' })), link = document.createElement('a');
+      link.href = url; link.download = lc(libName(S.lib)).replace(/[^a-z0-9]+/g, '-') + '-library.csv';
+      document.body.appendChild(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    // Excel saves "CSV" in Windows' own letters and "CSV UTF-8" in UTF-8: both are read.
+    function csvText(buffer) {
+      try { return new TextDecoder('utf-8', { fatal: true }).decode(buffer); } catch (e) { return new TextDecoder('windows-1252').decode(buffer); }
+    }
+    async function csvIn(file) {
+      let text;
+      try { text = csvText(await file.arrayBuffer()); CE.libraryFromCsv(text, libItems(S.lib)); } catch (err) { return libStatus('bad', err.message); }
+      libStatus('', '');
+      setMode('csv'); S.csv = { name: file.name, text };
+      renderLibraries();
+    }
+    // Worked out from the file each time, so it's always against the list there is now.
+    function renderCsv() {
+      const now = libItems(S.lib), r = CE.libraryFromCsv(S.csv.text, now), d = CE.libraryDiff(now, r.items), known = new Set(vendorChoices(S.lib.split('|')[0]).map(lc));
+      const fresh = r.items.slice(now.length), n = fresh.length + d.changed.length, same = r.rows - r.refused.length - n;
+      const strange = hqVendorsUsed(r.items).filter(v => !known.has(lc(v)));
+      const part = (title, lines) => (lines.length ? '<div class="vrow"><b>' + title + ' (' + lines.length + ')</b><div style="margin-top:6px;line-height:1.6">' + linesHtml(lines) + '</div></div>' : '');
+      $('lib-body').innerHTML = '<section class="card" aria-labelledby="csv-h"><h2 id="csv-h">What ' + esc(S.csv.name) + ' changes</h2>' +
+        '<p class="help">Nothing is saved yet. An item of the library that isn\'t in the file stays as it is. Excel can turn a pack like 12/1 into a date: check the packs below.</p>' +
+        part('New', fresh.map(it => '<b>' + esc(it.name) + '</b> ' + esc((it.pack ? it.pack + ' · ' : '') + it.vendor + (it.backups.length ? ' + ' + it.backups.join(', ') : '')))) +
+        part('Changed', changedLines(d)) +
+        part('Lines left out', r.refused.map(x => 'Row ' + x.row + (x.name ? ', <b>' + esc(x.name) + '</b>' : '') + ': ' + esc(x.why))) +
+        (strange.length ? '<div class="note-box warn" style="margin-top:14px">Vendor names HQ doesn\'t know yet: ' + namesHtml(strange) + ' Check the spelling: a store would get them as new vendors.</div>' : '') +
+        '<p>' + (same > 0 ? plural(same, 'line') + (same === 1 ? ' is' : ' are') + ' the same as in the library.' : n ? '' : 'Nothing in it changes the library.') + '</p>' +
+        '<div class="actions">' + btn('csv-save', n ? 'Save these ' + plural(n, 'change') : 'Nothing to save', 'primary', !n) + btn('csv-cancel', 'Cancel') + '</div></section>';
+    }
+    async function saveCsv() {
+      const now = libItems(S.lib), items = CE.libraryFromCsv(S.csv.text, now).items;
+      await saveLibrary(S.lib, items, CE.libraryLabel(now, items).replace('Saved the library', 'From a CSV file'), null, () => setMode(null));
+    }
+
+    // An empty library starts from one store's order guide: the stores of its
+    // concept and side, the others behind a tick. The count is what comes in.
     function renderStart() {
       const [concept, side] = S.lib.split('|');
-      const rank = st => (st.concept === concept ? 2 : 0) + (st.side === side ? 1 : 0) - (st.isTest ? 4 : 0);
-      const stores = S.data.stores.filter(st => st.tables && st.tables.items.length)
-        .sort((a, b) => rank(b) - rank(a) || storeName(a).localeCompare(storeName(b)));
+      const count = st => { try { return CE.librarySeed(st.tables).items.length; } catch (e) { return null; } };   // null: Load says what's wrong
+      const all = S.data.stores.filter(st => st.tables && st.tables.items.length).map(st => ({ st, n: count(st), own: st.concept === concept && st.side === side && !st.isTest })).filter(x => x.n !== 0)
+        .sort((a, b) => b.own - a.own || a.st.isTest - b.st.isTest || storeName(a.st).localeCompare(storeName(b.st)));
+      const list = all.filter(x => x.own || S.startAll), rest = all.filter(x => !x.own).length;
       $('lib-body').innerHTML = '<section class="card" aria-labelledby="start-h"><h2 id="start-h">The ' + esc(libName(S.lib)) + ' library' + (libUnsure(S.lib) ? '' : ' is empty') + '</h2>' +
         '<p class="help" style="max-width:640px">Start it from one store\'s order guide: its active items that have a vendor come in, in its list order. ' +
         'An item it lists twice (once per vendor) becomes one item, with the other vendor as a backup. Then clean it here, item by item.</p>' +
-        (stores.length ? '<div class="actions" style="margin-top:16px;align-items:flex-end"><label class="field">Start from<span class="select"><select id="lib-from">' +
-          stores.map(st => '<option value="' + esc(st.slug) + '">' + esc(storeName(st)) + ' (' + plural(st.tables.items.length, 'item') + ')</option>').join('') +
+        (list.length ? '<div class="actions" style="margin-top:16px;align-items:flex-end"><label class="field">Start from<span class="select"><select id="lib-from">' +
+          list.map(x => '<option value="' + esc(x.st.slug) + '">' + esc(storeName(x.st)) + (x.n === null ? '' : ' (' + plural(x.n, 'item') + ')') + '</option>').join('') +
           '</select>' + CHEV + '</span></label><button type="button" class="btn primary" id="lib-load">Load its items</button></div>'
-          : '<p class="empty">No store has items to start from.</p>') +
+          : '<p class="empty">No ' + esc(libName(S.lib)) + ' store has items to start from.</p>') +
+        (rest ? '<label class="check" style="margin-top:12px"><input type="checkbox" id="lib-from-all"' + (S.startAll ? ' checked' : '') + '>Show other stores (' + rest + ')</label>' : '') +
         '<p class="help">Or add items one at a time with <b>Add an item</b>.</p></section>';
     }
     function renderSeed() {
@@ -1488,6 +1825,9 @@
     document.addEventListener('click', async e => {
       const t = e.target.closest ? e.target.closest('button') : null;
       if (!t || t.disabled) return;
+      const how = t.getAttribute('data-ask');
+      if (how) { if (answer) answer(how); return; }
+      if (leavesList(t) && unsaved() && !(await letGo())) return;
       const nav = t.getAttribute('data-nav');
       if (nav && (S.data || nav.indexOf('wh-') === 0)) { go(nav); return; }
       if (!S.data) return;
@@ -1526,32 +1866,40 @@
       const side = t.getAttribute('data-libside');
       if (side) { S.lib = libKey(S.lib.split('|')[0], side); resetLibView(); return renderLibraries(); }
       const lf = t.getAttribute('data-libfilter');
-      if (lf) { S.libFilter = lf; return renderLibList(); }
+      if (lf) { S.libFilter = S.libFilter === lf ? 'all' : lf; renderLibList(); return renderPanel(); }
       const sel = t.getAttribute('data-libsel');
-      if (sel != null) { S.libSel = Number(sel); S.panel = null; renderLibList(); renderPanel(); return; }
+      if (sel != null) { openItem(sel); renderLibList(); renderPanel(); return showPanel(); }
       if (t.getAttribute('data-pchip')) { toggleIn(S.panel.backups, t.getAttribute('data-v')); return renderPanel(); }
-      if (t.id === 'lib-add') { S.libSel = 'new'; S.panel = null; S.libFilter = 'all'; libStatus('', ''); return renderLibraries(); }
-      if (t.id === 'pn-cancel') { S.libSel = 0; S.panel = null; return renderLibraries(); }
-      if (t.id === 'pn-save') {
-        const items = libItems(S.lib).slice(), isNew = S.libSel === 'new', p = S.panel;
-        const before = isNew ? null : items[S.libSel];
-        if (isNew) items.push(p); else items[S.libSel] = p;
-        const label = isNew ? 'Added "' + p.name.trim() + '"' : 'Edited "' + before.name + '"' + (lc(before.name) !== lc(p.name) ? ' (now "' + p.name.trim() + '")' : '');
-        const after = items.length - 1;
-        const done = await saveLibrary(S.lib, items, label);
-        if (done === null) return;
-        // Saved: show it. Not saved: the list may have moved under this
-        // edit, so start again from what's saved now.
-        if (done) S.libSel = isNew ? after : S.libSel; else if (isNew) S.libSel = 0;
-        S.panel = null; renderLibraries();
+      if (t.id === 'lib-add') { openItem(NEW); libStatus('', ''); renderLibraries(); return showPanel(); }
+      if (t.id === 'pn-prev' || t.id === 'pn-next') {
+        const shown = libShown(libItems(S.lib)), to = shown[libIndex(shown, S.libSel) + (t.id === 'pn-next' ? 1 : -1)];
+        if (to) { openItem(keyOf(to)); renderLibList(); renderPanel(); const b = $(t.id); if (b) b.focus(); }
         return;
       }
+      if (t.id === 'pn-cancel') { openItem(S.libSel === NEW ? null : S.libSel); return renderLibraries(); }
+      if (t.id === 'pn-save') return savePanel();
       if (t.id === 'pn-remove') {
-        const items = libItems(S.lib), it = items[S.libSel];
+        const items = libItems(S.lib), i = libIndex(items, S.libSel), it = items[i], shown = libShown(items), at = shown.indexOf(it);
         if (!it || !window.confirm('Remove "' + it.name + '" from the ' + libName(S.lib) + ' library? Stores keep their own copy.')) return;
-        if (await saveLibrary(S.lib, items.filter((x, i) => i !== S.libSel), 'Removed "' + it.name + '"')) { S.libSel = Math.max(0, S.libSel - 1); S.panel = null; renderLibraries(); }
-        return;
+        const next = shown[at + 1] || shown[at - 1];
+        return saveLibrary(S.lib, items.filter(x => x !== it), 'Removed "' + it.name + '"', null, () => openItem(next && at >= 0 ? keyOf(next) : null));
       }
+      if (t.id === 'lib-bulk-edit') { openItem(S.libSel); S.bulk = { vendor: '', add: '', drop: '', pack: '' }; renderLibList(); renderPanel(); return showPanel(); }
+      if (t.id === 'bk-cancel') { S.bulk = null; renderLibList(); return renderPanel(); }
+      if (t.id === 'bk-save') return saveBulk();
+      if (t.id === 'lib-order') { setMode('order'); S.order = libItems(S.lib).map(keyOf); return renderLibraries(); }
+      const move = t.getAttribute('data-libmove');
+      if (move) return moveTicked(move);
+      if (t.id === 'or-save') return saveOrder();
+      if (t.id === 'or-cancel' || t.id === 'csv-cancel' || t.id === 'lib-list-btn') { setMode(null); return renderLibraries(); }
+      if (t.id === 'lib-history') { setMode('history'); return loadHistory(false); }
+      if (t.id === 'hs-more') { t.disabled = true; return loadHistory(true); }
+      const back = t.getAttribute('data-histback');
+      if (back || t.id === 'hs-no') { S.hist.back = back ? Number(back) : null; return renderHistory(); }
+      if (t.id === 'hs-restore') return restoreList();
+      if (t.id === 'lib-csv-out') return csvOut();
+      if (t.id === 'lib-csv-in') return $('lib-csv-file').click();
+      if (t.id === 'csv-save') return saveCsv();
       if (t.id === 'lib-load') {
         const st = storeBy($('lib-from').value); if (!st) return;
         let seed;
@@ -1578,17 +1926,16 @@
         S.setupLib = S.lib; S.su = newSetup(S.lib);
         go('setup'); return;
       }
-      if (t.id === 'lib-untick') { S.libTick = {}; return renderLibTicks(); }
+      if (t.id === 'lib-untick') { S.libTick = {}; return ticksChanged(); }
       if (t.id === 'lib-rm-ticked') {
         const items = libItems(S.lib), gone = libTicked();
         if (!gone.length) return;
         const whole = gone.length === items.length;
         if (!window.confirm('Remove ' + (whole ? 'all ' + plural(gone.length, 'item') + ' from' : plural(gone.length, 'item') + ' from') + ' the ' + libName(S.lib) + ' library?\n\n' +
-          'Stores keep their own copies. There is no Undo here: a maintainer can put the list back from the library\'s log in the SQL Editor.' +
+          'Stores keep their own copies.' + (hasLog() ? ' History can put this list back.' : '') +
           (whole ? '\n\nThe library will be empty, so "Start from a store" comes back.' : ''))) return;
         const label = gone.length === 1 ? 'Removed "' + gone[0].name + '"' : 'Removed ' + gone.length + ' items' + (whole ? ' (emptied the library)' : '');
-        if (await saveLibrary(S.lib, items.filter(it => !S.libTick[lc(it.name)]), label)) { resetLibView(true); renderLibraries(); }
-        return;
+        return saveLibrary(S.lib, items.filter(it => !S.libTick[lc(it.name)]), label, null, () => resetLibView(true));
       }
       // Set up
       if (t.id === 'su-next' || t.id === 'su-back') { S.su.check = t.id === 'su-next'; renderSetup(); window.scrollTo(0, 0); return; }
@@ -1626,7 +1973,7 @@
         finally { S.busy = false; }
       }
     });
-    document.addEventListener('change', e => {
+    document.addEventListener('change', async e => {
       const t = e.target;
       if (!S.data) return;
       if (ST && ST.change(t)) return;
@@ -1644,10 +1991,19 @@
       const main = t.getAttribute('data-main');
       if (main != null) { const r = S.rows[Number(main)]; r.vendor = t.value; r.backups = r.backups.filter(b => lc(b) !== lc(t.value)); renderRolloutItems(); return renderRolloutWork(); }
       if (LT && LT.change(t)) return;
-      if (t.id === 'lib-concept') { S.lib = libKey(t.value, S.lib.split('|')[1]); resetLibView(); return renderLibraries(); }
+      if (t.id === 'lib-concept') {
+        const to = t.value, [was, side] = S.lib.split('|');
+        if (unsaved()) { t.value = was; if (!(await letGo())) return; }
+        S.lib = libKey(to, side); resetLibView(); return renderLibraries();
+      }
+      if (t.id === 'lib-csv-file') { const f = t.files[0]; t.value = ''; if (f && (!unsaved() || await letGo())) await csvIn(f); return; }
+      if (t.id === 'lib-from-all') { S.startAll = t.checked; return renderLibraries(); }
+      if (t.id === 'lib-sort' || t.id === 'lib-vendor') { S[t.id === 'lib-sort' ? 'libSort' : 'libVendor'] = t.value; renderLibList(); renderPanel(); return $(t.id).focus(); }
+      const bk = t.getAttribute('data-bulk');
+      if (bk) { S.bulk[bk] = t.value; return renderBulkWhat(); }
       const tick = t.getAttribute('data-libtick');
-      if (tick) { if (t.checked) S.libTick[tick] = true; else delete S.libTick[tick]; return renderLibTicks(); }
-      if (t.id === 'lib-all') { for (const k of S.libShown || []) { if (t.checked) S.libTick[k] = true; else delete S.libTick[k]; } return renderLibTicks(); }
+      if (tick) { if (t.checked) S.libTick[tick] = true; else delete S.libTick[tick]; return ticksChanged(); }
+      if (t.id === 'lib-all') { for (const k of S.libShown || []) { if (t.checked) S.libTick[k] = true; else delete S.libTick[k]; } return ticksChanged(); }
       if (t.id === 'pn-main') { S.panel.vendor = t.value; S.panel.backups = S.panel.backups.filter(b => lc(b) !== lc(t.value)); return renderPanel(); }
       const any = t.getAttribute('data-anyway');
       if (any) { S.vAddAnyway[any] = t.checked; return renderVendorWork(); }
@@ -1663,11 +2019,13 @@
       if (t.id === 'ro-label') return renderRolloutWork();
       const pk = t.getAttribute('data-pk');
       if (pk) { S.panel[pk] = t.value; return updatePanelSave(); }
-      if (t.id === 'lib-q') { S.libQ = t.value; return renderLibList(); }
+      if (t.getAttribute('data-bulk')) { S.bulk[t.getAttribute('data-bulk')] = t.value; return renderBulkWhat(); }
+      if (t.id === 'lib-q') { S.libQ = t.value; renderLibList(); return renderPanel(); }
       if (t.id === 'v-name' || t.id === 'v-cutoff' || t.getAttribute('data-contact')) return renderVendorWork();
     });
+    function ticksChanged() { renderLibTicks(); if (S.bulk) renderBulk(); }
     function toggleIn(list, v) { const i = list.findIndex(x => lc(x) === lc(v)); if (i >= 0) list.splice(i, 1); else list.push(v); }
-    function resetLibView(keepStatus) { S.libSel = 0; S.panel = null; S.libQ = ''; S.libFilter = 'all'; S.libTick = {}; if (!keepStatus) libStatus('', ''); }
+    function resetLibView(keepStatus) { openItem(null); S.libQ = ''; S.libFilter = 'all'; S.libVendor = ''; S.libTick = {}; if (!keepStatus) libStatus('', ''); }
     function renderStoresChanged(view) {
       if (view === 'rollout') { $('ro-stores').innerHTML = pickerHtml('rollout'); renderRolloutItems(); return renderRolloutWork(); }
       if (view === 'setup') return renderSetup();

@@ -49,7 +49,7 @@ const flush = () => new Promise(r => setImmediate(r));
 function open(html, sb, local, session, v17) {
   const els = {};
   const ctx = { S: { token: null, roles: null, remember: false, data: null }, localStorage: local, sessionStorage: session,
-                WH: null, ST: { clear() { ctx.cleared = true; } }, location: { reload() { ctx.reloaded = true; } }, screen: null, calls: [],
+                WH: null, ST: { clear() { ctx.cleared = true; } }, location: { reload() { ctx.reloaded = true; } }, dropUnsaved() {}, screen: null, calls: [],
                 lose: false, $: id => els[id] || (els[id] = { hidden: true }) };
   ctx.showSignin = msg => { ctx.screen = 'signin: ' + msg; };
   ctx.rpc = async (fn, params) => {
@@ -78,7 +78,7 @@ async function problems(html) {
   // ---- The form ----
   if (!/<input type="checkbox" id="si-remember">Remember this device for 30 days<\/label>/.test(html)) bad('the box is missing or ticked by default');
   if (html.indexOf("await signedIn(r.data, $('si-remember').checked);") < 0) bad('the form doesn\'t pass the box to signedIn');
-  if (html.indexOf("$('signout').onclick = signOut;") < 0) bad('Sign out doesn\'t call signOut');
+  if (html.indexOf("$('signout').onclick = async () => { if (await letGo()) signOut(); };") < 0) bad('Sign out doesn\'t call signOut');
   if (!/\n\s*resume\(\);\r?\n\s*\}\)\(\);/.test(html)) bad('the page doesn\'t start with resume()');
   if (html.indexOf("$('nl-signout').onclick = signOut;") < 0 || !/\$\('nl-again'\)\.onclick = \(\) => \{[^}]* resume\(\); \};/.test(html)) bad('#141 Try again or Sign out on the card does nothing');
 
@@ -274,7 +274,7 @@ async function problems(html) {
     { name: 'sign out leaves localStorage',
       find: '        localStorage.removeItem(key); sessionStorage.removeItem(key);', replace: '        sessionStorage.removeItem(key);' },
     { name: '#76 sign out keeps the typed PINs', find: 'if (ST) ST.clear(); ', replace: '' },
-    { name: '#76 the next person gets the last one\'s drafts', find: '      if (S.name && S.name !== d.name) { location.reload(); return true; }\n', replace: '' },
+    { name: '#76 the next person gets the last one\'s drafts', find: '      if (S.name && S.name !== d.name) { dropUnsaved(); location.reload(); return true; }\n', replace: '' },
     { name: '#77 an open reads the kept roles', find: "      } catch (e) { S.token = null; S.remember = false; }", replace: "        S.roles = ['hq'];\n      } catch (e) { S.token = null; S.remember = false; }" },
     { name: '#77 no answer read as a sign-in that ran out', find: '      if (!okHq && w && w.lost) throw new Error(w.lost);', replace: '' },
     { name: '#76 an answer after Sign out opens HQ', find: '      if (S.token !== token) return false;', replace: '' },

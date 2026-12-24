@@ -1064,7 +1064,8 @@
 
   // HQ's change at one store (hq/; schema v11 applies every store's together).
   // p = { label, vendors: [{ name, mults, cutoff, contact }]   vendors to add here
-  //       items:   [{ name, pack, notes, vendor, backups }]   this store's vendor names
+  //       items:   [{ name, pack, notes, vendor, backups, was }]   this store's vendor names; was: names it had before (schema v46)
+  //       wake,                                               true: an item it has but made inactive is made active again
   //       lto,                                                an LTO's id (schema v14), or none
   //       model }                                             the store a new one copies from (copyFromModel), or none
   // Each piece is the editor's own save: a vendor as the Vendors page adds
@@ -1072,23 +1073,26 @@
   // area, so it waits in the store's Needs setup and on no count list yet);
   // an item the store already has (same name) keeps its main vendor, par and
   // area, and any of the rollout's vendors it doesn't list yet is added the
-  // way the Items page's "Add to a vendor" does. With an LTO, each new item
+  // way the Items page's "Add to a vendor" does. An item under a name the
+  // library's item had before is that item: it keeps its own name. With an LTO, each new item
   // carries its id; an item the store already had never does, so ending the
   // LTO can't touch the store's own item.
 
   // A new store's setup from another store of its concept and side: all that
   // store's storage areas, in its order, and for each new item it has too
   // (same name, active) the same area and place on the count lists; with
-  // pars, its par and its multiplier tick as well. What it doesn't have stays
+  // pars, its par and its multiplier tick as well. An older name of the item
+  // counts there when nothing has its name now. What it doesn't have stays
   // as it came (Needs setup). model = { items, areas, pickRows,  the other store's tables
   //                   names: { this store's vendor, lower case: that store's name for it },
   //                   guessed: this store's vendors, lower case, whose name there is only a guess: never for a par
   //                   places, pars }           true to copy each
-  function copyFromModel(w, fresh, model) {
+  function copyFromModel(w, fresh, model, older) {
     const low = v => s_(v).toLowerCase();
     const out = { areasAdded: [], placed: 0, unplaced: [], pars: 0, parsLeft: [], noPar: [] };
     const theirs = v => low((model.names || {})[low(v)]);
-    const twins = new Map(fresh.map(it => [it, (model.items || []).filter(m => m.active === true && low(m.name) === low(it.name))]));
+    const named = names => (model.items || []).filter(m => m.active === true && names.indexOf(low(m.name)) >= 0);
+    const twins = new Map(fresh.map(it => { const same = named([low(it.name)]); return [it, same.length ? same : named(older.get(low(it.name)) || [])]; }));
     if (model.places) {
       const areas = new Map(w.areas.map(a => [low(a.name), a.name]));
       let ord = w.areas.reduce((m, a) => Math.max(m, Number(a.ord) || 0), 0);
@@ -1147,19 +1151,24 @@
       vendorsAdded.push(saveVendor(w, Object.assign({}, v, { mode: 'add' })).name);
     }
     const byName = new Map();
-    for (const it of w.items) if (s_(it.name)) byName.set(s_(it.name).toLowerCase(), it);
-    const fresh = [], backupsAdded = [], skipped = [];
+    // A name listed twice (once per vendor): the one that's active.
+    for (const it of w.items) { const k = s_(it.name).toLowerCase(); if (k && (it.active === true || !byName.has(k))) byName.set(k, it); }
+    const fresh = [], backupsAdded = [], skipped = [], older = [], awake = [], wasOf = new Map();
     for (const row of (Array.isArray(p.items) ? p.items : [])) {
       const name = s_(row && row.name);
       if (!name) throw new Error('Item Name is required.');
       const main = normalizeVendorOrThrow(w, row.vendor);
       const backups = (Array.isArray(row.backups) ? row.backups : []).map(v => normalizeVendorOrThrow(w, v))
         .filter((v, i, all) => v.toLowerCase() !== main.toLowerCase() && all.indexOf(v) === i);
-      const have = byName.get(name.toLowerCase());
+      const was = (Array.isArray(row.was) ? row.was : []).map(v => s_(v).toLowerCase()).reverse();
+      wasOf.set(name.toLowerCase(), was);
+      const have = byName.get(name.toLowerCase()) || byName.get(was.find(k => byName.has(k)));
+      if (have && s_(have.name).toLowerCase() !== name.toLowerCase()) older.push({ name: s_(have.name), now: name });
       if (!have) {
         fresh.push({ name: name, primaryVendor: main, eligible: backups, pack: row.pack, notes: row.notes });
         continue;
       }
+      if (have.active !== true && p.wake) { setItemsActive(w, [have.id], true); awake.push(s_(have.name)); }
       if (have.active !== true) { skipped.push({ name: s_(have.name), reason: 'inactive here' }); continue; }
       const listed = new Set([s_(have.primaryVendor)].concat(have.eligible || []).map(v => s_(v).toLowerCase()));
       const added = [];
@@ -1170,7 +1179,7 @@
         else if (res.skipped.length) { skipped.push({ name: s_(have.name), reason: res.skipped[0].reason }); break; }
       }
       if (added.length) backupsAdded.push({ id: s_(have.id), name: s_(have.name), vendors: added });
-      else if (!skipped.some(x => x.name === s_(have.name))) skipped.push({ name: s_(have.name), reason: 'already here' });
+      else if (awake.indexOf(s_(have.name)) < 0 && !skipped.some(x => x.name === s_(have.name))) skipped.push({ name: s_(have.name), reason: 'already here' });
     }
     const had = new Set(w.items.map(it => it));
     const imported = fresh.length ? importItems(w, { items: fresh }) : { itemsAdded: 0, skipped: [] };
@@ -1178,8 +1187,8 @@
     const lto = s_(p.lto);
     if (lto) for (const it of w.items) if (!had.has(it)) it.lto = lto;
     const out = { ok: true, label: s_(p.label), vendorsAdded: vendorsAdded, itemsAdded: itemsAdded, backupsAdded: backupsAdded,
-                  skipped: skipped.concat(imported.skipped) };
-    if (p.model) out.copied = copyFromModel(w, w.items.filter(it => !had.has(it)), p.model);
+                  skipped: skipped.concat(imported.skipped), older: older, awake: awake };
+    if (p.model) out.copied = copyFromModel(w, w.items.filter(it => !had.has(it)), p.model, wasOf);
     return out;
   }
 
@@ -1375,7 +1384,8 @@
 
   // A list as the database keeps it: trimmed, backups without the main vendor
   // or repeats (a comma list or an array), each name once ignoring case.
-  // Throws on the first row it can't keep, naming it.
+  // Throws on the first row it can't keep, naming it. A row's id and older
+  // names (was; schema v46) stay with it when it has them.
   function cleanLibrary(items) {
     const rows = Array.isArray(items) ? items : [];
     if (rows.length > 2000) throw new Error('A library holds at most 2000 items.');
@@ -1402,7 +1412,10 @@
       const pack = s_(row.pack), notes = s_(row.notes);
       if (pack.length > 300) throw new Error(what + '\'s pack is longer than 300 characters.');
       if (notes.length > 1000) throw new Error(what + '\'s notes are longer than 1000 characters.');
-      return { name: name, pack: pack, vendor: vendor, backups: backups, notes: notes };
+      const out = { name: name, pack: pack, vendor: vendor, backups: backups, notes: notes };
+      if (row.id) out.id = String(row.id);
+      if (Array.isArray(row.was) && row.was.length) out.was = row.was.map(s_);
+      return out;
     });
   }
 
@@ -1448,23 +1461,82 @@
     return { items: list, added: added, kept: kept };
   }
 
-  // A library save in words (mog.library_log's label). A renamed item is one
-  // removed and one added.
-  function libraryLabel(before, after) {
-    const was = new Map(cleanLibrary(before).map(r => [r.name.toLowerCase(), r]));
-    const now = cleanLibrary(after);
-    let added = 0, changed = 0;
-    for (const r of now) {
-      const old = was.get(r.name.toLowerCase());
-      if (!old) added++;
-      else if (JSON.stringify(old) !== JSON.stringify(r)) changed++;
-      was.delete(r.name.toLowerCase());
+  // What changed from one list to another. The same item: the same id (schema
+  // v46), else the same name, else a name one of the two had before.
+  //   { added: [name], removed: [name], moved: true when the kept items' order isn't the same,
+  //     changed: [{ name, was: its name before when that's another one, else '',
+  //                 fields: [[what, from, to]] }],
+  //     items: the second list, each item without an id given the one it has in the first }
+  const backupText = r => r.backups.join('; ');
+  const LIB_FIELDS = [['name', r => r.name], ['pack', r => r.pack], ['main vendor', r => r.vendor], ['backup vendors', backupText], ['notes', r => r.notes]];
+  function libraryDiff(before, after) {
+    const olds = cleanLibrary(before), now = cleanLibrary(after), low = v => v.toLowerCase();
+    const had = (r, name) => (r.was || []).some(v => low(v) === low(name));
+    const left = new Set(olds), pair = new Map();
+    for (const same of [(o, r) => !!o.id && o.id === r.id, (o, r) => low(o.name) === low(r.name), (o, r) => had(r, o.name) || had(o, r.name)]) {
+      for (const r of now) {
+        const o = pair.has(r) ? null : olds.find(x => left.has(x) && same(x, r));
+        if (o) { pair.set(r, o); left.delete(o); }
+      }
     }
-    const parts = [];
-    if (added) parts.push(added + ' added');
-    if (changed) parts.push(changed + ' changed');
-    if (was.size) parts.push(was.size + ' removed');
-    return 'Saved the library' + (parts.length ? ': ' + parts.join(', ') : ' (new order)');
+    const changed = [];
+    for (const [r, o] of pair) {
+      const fields = LIB_FIELDS.filter(f => f[1](o) !== f[1](r)).map(f => [f[0], f[1](o), f[1](r)]);
+      if (fields.length) changed.push({ name: r.name, was: low(o.name) === low(r.name) ? '' : o.name, fields: fields });
+    }
+    const order = now.filter(r => pair.has(r)).map(r => olds.indexOf(pair.get(r)));
+    return { added: now.filter(r => !pair.has(r)).map(r => r.name), removed: Array.from(left).map(r => r.name), changed: changed,
+             moved: order.some((n, i) => i && n < order[i - 1]),
+             items: now.map(r => (r.id || !pair.has(r) || !pair.get(r).id ? r : Object.assign({}, r, { id: pair.get(r).id }))) };
+  }
+
+  // A library save in words (mog.library_log's label).
+  function libraryLabel(before, after) {
+    const d = libraryDiff(before, after), renamed = d.changed.filter(c => c.was).length, parts = [];
+    if (d.added.length) parts.push(d.added.length + ' added');
+    if (renamed) parts.push(renamed + ' renamed');
+    if (d.changed.length > renamed) parts.push((d.changed.length - renamed) + ' changed');
+    if (d.removed.length) parts.push(d.removed.length + ' removed');
+    return 'Saved the library' + (parts.length ? ': ' + parts.join(', ') : d.moved ? ' (new order)' : '');
+  }
+
+  // A library as a CSV file, for Excel: a byte-order mark, so it reads the
+  // accents, and an apostrophe before a cell it would take for a formula.
+  const CSV_HEAD = ['Item', 'Pack', 'Main vendor', 'Backup vendors', 'Notes'];
+  function libraryCsv(items) {
+    const cell = v => { const x = /^'*[=+\-@]/.test(v) ? "'" + v : v; return /[",\r\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
+    return '\ufeff' + [CSV_HEAD].concat(cleanLibrary(items).map(r => [r.name, r.pack, r.vendor, backupText(r), r.notes]))
+      .map(r => r.map(cell).join(',')).join('\r\n') + '\r\n';
+  }
+  // Such a file read over a library: { items: the list with the file's changes
+  // in it, refused: [{ row, name, why }], rows: how many lines it had }. An item
+  // is matched by its name; one the file doesn't have stays, a new one goes at
+  // the end, and a column the file doesn't have changes nothing.
+  function libraryFromCsv(text, items) {
+    const list = cleanLibrary(items), rows = parseCsv(text), low = v => v.toLowerCase();
+    const head = (rows[0] || []).map(h => low(s_(h))), at = CSV_HEAD.map(h => head.indexOf(low(h)));
+    if (at[0] < 0) throw new Error('The first row of this file has no "Item" column. Download the library as CSV to see the columns it needs.');
+    const refused = [], seen = new Set();
+    rows.slice(1).forEach((row, i) => {
+      const cell = n => (at[n] < 0 ? null : s_(row[at[n]]).replace(/^'(?='*[=+\-@])/, ''));
+      const name = cell(0), no = why => { refused.push({ row: i + 2, name: name, why: why }); };
+      if (!name) return no('it has no item name');
+      if (seen.has(low(name))) return no('the file has this item twice; the first line counts');
+      seen.add(low(name));
+      const n = list.findIndex(r => low(r.name) === low(name)), have = list[n];
+      const now = !have && list.find(r => (r.was || []).some(v => low(v) === low(name)));
+      if (now) return no('the library calls it "' + now.name + '" now');
+      const next = Object.assign({ pack: '', vendor: '', backups: [], notes: '' }, have, { name: name });
+      if (cell(1) !== null) next.pack = cell(1);
+      if (cell(2) !== null) next.vendor = cell(2);
+      // As it was sent out: the same vendors, even one with a ; in its name.
+      if (cell(3) !== null && !(have && cell(3) === backupText(have))) next.backups = cell(3).split(';');
+      if (cell(4) !== null) next.notes = cell(4);
+      let clean;
+      try { clean = cleanLibrary([next])[0]; } catch (e) { return no(e.message.replace(/\.$/, '')); }
+      if (have) list[n] = clean; else list.push(clean);
+    });
+    return { items: list, refused: refused, rows: rows.length - 1 };
   }
 
   // ---- Storage Areas (PickPath.gs) ---------------------------------------------
@@ -2000,6 +2072,7 @@
       if (result.itemsAdded.length) parts.push('added ' + plural(result.itemsAdded.length, 'item') + few(result.itemsAdded));
       if (result.copied && result.copied.areasAdded.length) parts.push('added ' + plural(result.copied.areasAdded.length, 'storage area'));
       if (result.copied && result.copied.pars) parts.push('copied ' + plural(result.copied.pars, 'par'));
+      if (result.awake.length) parts.push('made ' + plural(result.awake.length, 'item') + ' active again (' + result.awake.join(', ') + ')');
       for (const b of result.backupsAdded) parts.push(b.name + ' also from ' + b.vendors.join(', '));
       return 'HQ' + (result.label ? ' "' + result.label + '"' : '') + (parts.length ? ': ' + parts.join('; ') : '');
     }
@@ -2099,6 +2172,7 @@
                 writes: Object.keys(WRITES), vendorList: vendorList, parseCsv: parseCsv,
                 multsFromDays: multsFromDays, daysFromMults: daysFromMults, matchVendor: matchVendor,
                 cleanLibrary: cleanLibrary, librarySeed: librarySeed, libraryAdd: libraryAdd, libraryLabel: libraryLabel,
+                libraryDiff: libraryDiff, libraryCsv: libraryCsv, libraryFromCsv: libraryFromCsv,
                 ltoStoreState: ltoStoreState, ltoWaiting: ltoWaiting, productCandidates: productCandidates,
                 healthRows: healthRows };
   root.CatalogEdit = api;
