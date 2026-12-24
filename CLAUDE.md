@@ -16,7 +16,7 @@ Project facts and gotchas live in `docs/MOG_ProjectNotes.md`. It is not auto-loa
 
 Replace the path here with the newest handoff at the end of each session that ships material changes. (The `mog-session-handoff` skill rewrites this line.)
 
-@docs/MOG_SessionHandoff_2026_12_23.md
+@docs/MOG_SessionHandoff_2026_12_24.md
 If `docs/` holds a newer `MOG_SessionHandoff_*.md` than the import above (sort by name), read the newest one first. The SessionStart context guard flags a lagging import.
 
 ## Quick orientation
@@ -79,7 +79,7 @@ Where this file or a repo skill says "Sebastian" about testing, approving, runni
 
 1. **Start every session with `git pull`.** ONBOARDING.md's session-start prompt does it.
 2. **The collaborator's changes go through a pull request, and the owner merges.**
-   - Branch protection on `main` requires a pull request and the `gates` check.
+   - GitHub doesn't enforce this yet: `main` has no branch protection (read 2026-12-24). Turning it on is the owner's setting: a pull request and the `gates` check required.
    - CI (`.github/workflows/gates.yml`) runs `node tests/run_all.js` on every push and pull request.
 3. **Generated store folders are never hand-merged.** After a merge or rebase that touches `template/` or `stores.json`, run `python build.py` and commit what it writes.
 4. **Deploys:**
