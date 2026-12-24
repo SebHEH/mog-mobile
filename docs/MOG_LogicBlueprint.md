@@ -363,7 +363,8 @@ naive rebuild silently loses.*
 - **R15e. A real store that closes is archived in HQ, and can be brought back** (since 2026-12-24, schema
   v47). HQ → Stores → Archive says what stops, takes the store's name typed, and from then on nobody signs
   in there (the manager PIN neither), no close, recap or Sunday email runs, and no HQ list has it. Nothing
-  it holds is deleted. What was counted since the last close isn't ordered. Its other side stays open, with
+  it holds is deleted. An LTO it has can still be edited, ended or rolled back there with the other stores.
+  What was counted since the last close isn't ordered. Its other side stays open, with
   its own PIN only. Refused while a Happy Supply order or delivery is open there, or a place is held at it.
   Bring it back makes it as it was, its PIN too, and goes on from that day: the days in between are never
   closed, and the page names a day whose counts were left. The hub's tile goes with the next app update.

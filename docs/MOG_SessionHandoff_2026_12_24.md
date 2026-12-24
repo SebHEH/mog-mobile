@@ -5,7 +5,7 @@
 **Outcome:** both are live at all 11 stores: app v0.48.2 / store cache v97 with HQ (12-23, evening), and the Manage pages' saves (12-24, morning: #144, with #154 to #157 found on the way). 63 gates, CI green.
 **Next session focus:** #158, #159 and #163, an older value saved over a newer one. The cases that fail today, and a fix for the first two, wait on a draft branch ("Where to start", below).
 
-**Later the same day: the HQ audit, P0 and P1, all 18 points, live.** It's the last block of this file. The next session starts with "Where to start" below.
+**Later the same day: the HQ audit, P0 and P1, all 18 points, live.** It's the last block of this file. The next session first publishes Roll Play Fairfax (that block, Outstanding 1), then goes on with "Where to start" below.
 
 **STILL OUTSTANDING (since 2026-12-21):** TnY Rockville's pick sheet (https://claude.ai/artifact/TeScSgERAirnivhYne6jEE) has no answers (read 12-24, 9:23 AM ET): 68 items on both sides, to settle before Rockville FOH's first count.
 
@@ -84,7 +84,7 @@ The places and the traps, one by one:
   - Dark text on Teas'n You's gold buttons, with the gold: white on either gold is 2.2:1, the norm is 4.5 (Sign in has dark text already). Ask for Roll Play on the same card: white on its `#53D3A5` is 1.87:1 in the same buttons, at six stores; dark text is 9.31.
 - **Still to do:** gate checks (for #158 `tests/editor_host.test.js`, scenarios `review` and `expired`; for the sheet, which nothing covers yet, `tests/audit_low_app.test.js` and `forGoodSuite` in `tests/pwa_direct.test.js`; for #163 `tests/editor_host.test.js` too, which runs `host.js`: open the import through `__MOG_EDITOR_HOST__.overview.importItems()` (`host.js`, 852) with a stand-in for `MeImport`, and count the reloads. `me_import.test.js` never loads `host.js`, and no gate runs the message itself, so the click beside it stays a browser case); the independent review; the canary.
 - **#159 is the next app release, so Teas'n You's gold goes with it** (#153, decided), all of it in one release: the app, the hub, `Concepts.gs` with `Setup.html`, the comment in `RecapEmail.gs`, two gates. The audit entry has the places and the shades.
-  - It was built and gated in a copy, canary and fan-out state, 63 gates each: branch **`drafts/gold-153`**, `git cherry-pick -n origin/drafts/gold-153~1` for the canary, `git cherry-pick -n origin/drafts/gold-153` (the hub's two files) with the fan-out. Not in it: the sign-in page's `--pin-link`, the app version, the order of the colours in `RecapEmail.gs`'s comment, dark text. Not tried together with the #158 and #159 draft.
+  - It was built and gated in a copy, canary and fan-out state, 63 gates each: branch **`drafts/gold-153`**, `git cherry-pick -n origin/drafts/gold-153~1` for the canary, `git cherry-pick -n origin/drafts/gold-153` (the hub's two files) with the fan-out. Not in it: the sign-in page's `--pin-link`, the app version, the order of the colours in `RecapEmail.gs`'s comment, dark text. Tried together with the three commits of `drafts/pars-158-159` on `e2c9bdc`: no conflict, and `build_output`, `pwa_direct`, `editor_host`, `night_close` and `concepts` pass in the canary and the fan-out state. Not run on the two together: all 67 gates, and the browser cases.
   - Canary `rprfo` **and** `tnytf`, built together: a gate refuses `tnytf` alone, and `rprfo` doesn't show the colour. The canary commit takes all of `tnytf/`, its 8 `editor/` pages included. Sebastian opens `tnytf` before the other stores get it.
   - The hub's two files (`index.html` and `sw.js` at the root: its gold, #149) stay out of the canary commit: the hub is live on push and no gate stops them. They go with the fan-out.
   - The recap email keeps the old gold until `close` is next deployed (Outstanding, 5).
@@ -225,11 +225,11 @@ Still waiting on me: the TnY Rockville pick sheet (https://claude.ai/artifact/Te
 
 ---
 
-## Later session: the HQ audit, P0 and P1 (12-24, 11:38 AM to 5:05 PM ET)
+## Later session: the HQ audit, P0 and P1 (12-24, 11:38 AM to 6:45 PM ET)
 
 **Asked for:** Sebastian's message with the "MOG HQ Logic & UI/UX Audit": P0 first, before Roll Play Fairfax is set up, then P1; P2 waits, to save usage. Never run "Set up stores from it" against a live store, never make up a par or a delivery day.
-**Outcome:** all 18 points are live at HQ, and every store has the shared code: P0 (1 to 5) and P1's 8 to 16 by 2:11 PM, then 6, 7, 17 and 18. P2 waits for his go.
-**Next session focus:** #158, #159 and #163 with the gold ("Where to start", above).
+**Outcome:** all 18 points are live at HQ, and every store has the shared code: P0 (1 to 5) and P1's 8 to 16 by 2:11 PM, then 6, 7, 17 and 18 by 4:49 PM. P2 waits for his go. At 5:38 PM Sebastian set up Roll Play Fairfax, BOH and FOH, from the two libraries: the first real use, and it came out right (read back row by row).
+**Next session focus:** publish Roll Play Fairfax, then #158, #159 and #163 with the gold ("Where to start", above).
 
 What was decided per point, and the facts for Fairfax (which store to copy from, what isn't copied): [docs/MOG_HQ_Audit_2026_12_24.md](MOG_HQ_Audit_2026_12_24.md).
 
@@ -252,15 +252,16 @@ What was decided per point, and the facts for Fairfax (which store to copy from,
 
 ### Outstanding (this block)
 
-1. **The first night on v47 is 12-24 to 12-25.** Read it in the morning: `mog.night_log` for the 2026-12-24 cycle, 11 closes ok, every owed recap sent. If a close failed, the night's functions as they were are in `schema_v42.sql` and `schema_v23.sql` (v47's header says which), and they work on v47's columns.
-2. **Does the scheduled backup start by itself again?** GitHub's billing stopped it on 12-24; Sebastian moved the account to Pro, and a run by hand is in (2:19 PM ET). Read `select max(at) from mog.backup_heartbeats;` on 12-25, and before the next schema file.
-3. **Offered, no answer yet:** copy a vendor's order cutoff along with its days at a new store. Today the last step only lists them.
-4. **Left as it is:** a setup doesn't check that the store it copies from stayed the same since HQ loaded. A phone that keeps typing an archived side's PIN at the other side still runs into "Too many attempts" (the archive step says that the other side opens only with its own PIN).
-5. **After an archive, by hand:** the hub's tile goes with a publish (`mog-add-store`, "A real store that closes").
-6. **Not checked:** Safari, a real phone, a real HQ sign-in, a CSV opened in Excel itself, two people saving at once on the real database. On real data none of these has been done: a setup, an archive, a vendor renamed from HQ, an LTO edited.
-7. **The browser checks of the three releases** are on the branch `drafts/hq-audit-checks` (`live_p0.js` 32 checks, `live_lib.js` 43, `live_vendors.js` 53, `live_sl.js` 85): run them again with P2, then delete the branch.
-8. **P2,** nine small ones at the end of the audit file, waits for his go.
-9. **These docs weren't read cold by a helper** (usage). If something here doesn't match the code, the code is right.
+1. **Publish Roll Play Fairfax** (`rpfairfax`, `rpfairfaxf`): made in HQ and set up by Sebastian, not on the web yet. What is Claude's part and what is his: [docs/MOG_CurrentState.md](MOG_CurrentState.md), In flight, the first point.
+2. **The first night on v47 is 12-24 to 12-25.** Read it in the morning: `mog.night_log` for the 2026-12-24 cycle, 13 closes ok (the two Fairfax stores close too), and a `recap` row `sent` wherever a close's `detail.recap` says `due`. If a close failed, the night's functions as they were are in `schema_v42.sql` and `schema_v23.sql` (v47's header says which), and they work on v47's columns: copy out only those five functions, never run the files whole (v23's also has an older `night_recap_done`, v42's an older `store_edit`).
+3. **Does the scheduled backup start by itself again?** GitHub's billing stopped it on 12-24; Sebastian moved the account to Pro, and a run by hand is in (2:19 PM ET). On 12-25, from about 3 PM ET: `gh run list -R SebHEH/mog-backup -L 3` (a `schedule` run with `success`). Look again before the next schema file.
+4. **Offered, no answer yet:** copy a vendor's order cutoff along with its days at a new store. Today the last step only lists them.
+5. **Left as it is:** a setup doesn't check that the store it copies from stayed the same since HQ loaded. New LTO, Send to more stores and Edit LTO still offer a store its own transfer as a new vendor (the audit file, P0, "Left as it is"). A phone that keeps typing an archived side's PIN at the other side still runs into "Too many attempts" (the archive step says that the other side opens only with its own PIN).
+6. **After an archive, by hand:** the hub's tile goes with a publish (`mog-add-store`, "A real store that closes").
+7. **Not checked:** Safari, a real phone, a CSV opened in Excel itself, two people saving at once on the real database. On real data two setups have been done (Fairfax). Not yet: an archive, a vendor renamed from HQ, an LTO edited, or a library saved since v46.
+8. **The browser checks of the three releases** are on the branch `drafts/hq-audit-checks` (`live_p0.js` 32 checks, `live_lib.js` 43, `live_vendors.js` 53, `live_sl.js` 85): run them again with P2, then delete the branch.
+9. **P2,** the small ones at the end of the audit file (10 and 11 are new, from the cold read), waits for his go.
+10. **These docs were read cold** by four helpers who hadn't written them: one against the helpers' reports, one against code and live data, one as the next session, one to refute the rest. 26 findings, 20 stood, all in.
 
 ### Rollback (newest first; commit each step before the next)
 
@@ -275,12 +276,15 @@ The line for step 1 (Git Bash):
 sed -i "s/if (changed.indexOf('name') >= 0 || changed.indexOf('code') >= 0) this.editorPublish(s);/if (changed.some(c => c === 'name' || c === 'code' || c === 'zone')) this.editorPublish(s);/" tests/hq_edit_store.test.js
 ```
 
+Step 1 also needs the older live check, or `live_hq.js` says FAILED on pages that are right: `git checkout 39b07ba~1 -- .claude/skills/mog-deploy-workflow/scripts/live_hq.js`.
+
 Tried in a clone on top of `8b19377`'s tree, all three steps: after each one HQ, every store's pages, the hub and the close function's files equal those of the release before it (`91fd697`, `e056a43`, `669a777`), and every gate passes. Schemas v45 to v47 can stay: the older pages work on them. Bring back an archived store first (`select slug from mog.stores where archived_at is not null;`): the older page has no button for it.
 
 ### Validation
 
 ```
 run_all: ALL PASS (67 gates)            (the final state and the canary's, on this computer)
+the same in a fresh copy with Windows line endings: 2 failed (hq_edit_store, hq_stores: the tests, not the page), ALL PASS since `6c3ae66`
 run_pglite: ALL PASS                    (smoke_v45 18/18, smoke_v46 17/17, smoke_v47 66/66, each run twice)
 test_backup_role, night_schedule: ALL PASS
 old against new, in PGlite: 1,106 calls the same; 4,800 random store saves (4 seeds) the same
@@ -295,10 +299,10 @@ CI gates: success                       (14d5736, e056a43, a21863f, 91fd697, b68
 
 - **Source:** `template/hq/index.html`, `template/hq/ltos.js`, `template/hq/stores.js`, `template/hq/vendors.js` (new), `template/editor/catalogEdit.js` (shared by HQ and Manage).
 - **Supabase:** `schema_v45.sql`, `schema_v46.sql` and `schema_v47.sql`, each with its smoke and plants file; `smoke_v11.sql`, `smoke_v12.sql`, `smoke_v14.sql`, `check_api.sh`, `run_pglite.mjs`.
-- **Tests:** `hq_setup.test.js`, `hq_library.test.js`, `hq_vendors.test.js` and `hq_ltos.test.js` are new (67 gates); `fake_supabase.js` and the older HQ gates follow.
+- **Tests:** `hq_setup.test.js`, `hq_library.test.js`, `hq_vendors.test.js` and `hq_ltos.test.js` are new (67 gates); `fake_supabase.js` and the older HQ gates follow; `build_output.test.js` leaves test stores out.
 - **Generated:** `hq/` and the 11 stores' `editor/catalogEdit.js`.
 - **Docs:** this file, the audit file (new), `docs/MOG_CurrentState.md` and two archive files, `docs/MOG_ProjectNotes.md`, `docs/MOG_LogicBlueprint.md` (R15c, R15e new, R28, R29, R31) with its HTML, `docs/MOG_SupabaseMigration.md`, `docs/MOG_FileInventory.md`.
-- **Skills:** `mog-deploy-workflow` (one rule, and a line of `live_hq.js`), `mog-supabase-schema` (one rule), `mog-add-store` (Archive).
+- **Skills:** `mog-deploy-workflow` (one rule, and a line of `live_hq.js`), `mog-supabase-schema` (one rule), `mog-add-store` (Archive; the setup as it is now, two sides, what a new store still needs).
 
 ### Process lessons
 
@@ -308,13 +312,20 @@ CI gates: success                       (14d5736, e056a43, a21863f, 91fd697, b68
 - **Auto mode stops a helper that sends a schema file to the live database.** The maintainer's yes comes on a card that names the file, what it replaces and the way back; then the main session sends it. [→ mog-supabase-schema]
 - **New words on a page break the live check that looks for the old ones:** `live_hq.js` still wanted "tell Claude". Look through the live checks for the words a release changes. [→ .claude/skills/mog-deploy-workflow/scripts/live_hq.js]
 - **A sentence that promises something is checked against the code when a new feature reuses it:** "End this LTO" promised a storage area that goes. [→ one-off]
+- **A rollback recipe needs the gates after each step as well as the pages, and a release on top makes the older recipes stale.** Step 1 left a gate red until a line was added; v0.48.2's recipe, right that morning, broke HQ's Libraries page by the evening. [→ docs/MOG_CurrentState.md]
+- **A page that changes makes the runbook that describes it stale:** step 3 of the new-store skill still had the setup from before P0, on the day Fairfax was made. [→ mog-add-store]
+- **Two gates failed in every new worktree on this computer:** a planted fault over two lines, looked for in a file with Windows line endings. The rule had been in the notes since 11-02. [→ tests/hq_stores.test.js]
+- **The owner uses a release while its handoff is being written:** Fairfax was made between the docs and the cold read, and a session card from the morning had gone stale too. [→ one-off]
 
-**Skill gate:** no cards for the skills. The two rules went in under his standing rule (fold a lesson in straight away and show him) and are in the report to him. Checked: this session's errors, the three rounds' reports, the one refused tool call (v47's file); no correction from him.
+**Skill gate:** two rules went in during the day under his standing rule (fold a lesson in straight away and show him). Four proposals from the close are on a card; his picks go here. Checked: this session's errors, the four rounds' reports, the one refused tool call (v47's file); no correction from him.
 
 ### Commits (this block; the last one, with these docs, isn't listed)
 
 ```
-8b19377 HQ audit P1, 6, 7, 17 and 18, at every store: the ten after the canary get the shared catalog code...
+968ea53 Skills: mog-add-store has "Set up stores from it" as it is since the HQ audit, two sides as two stores, fol...
+6c3ae66 Gates: two HQ gates read stores.js with one kind of line ending, so they pass in a new worktree on Windows...
+e2c9bdc docs: the HQ audit's P0 and P1 are live, all 18 points: schema v47 has run, the blueprint (R15e new, R15c...
+8b19377 HQ audit P1, 6, 7, 17 and 18, at every store: the ten after the canary get the shared catalog code (editor/...
 39b07ba Skills: a schema file goes to the live database from the main session, after the maintainer's yes on a card...
 b682efc HQ, Vendors, Stores and LTOs (HQ audit P1: 6, 7, 17 and 18) at HQ and the canary rprfo: the other ten store...
 11cb1ee HQ, LTOs and Stores, after the review: an edit finds each item by its name now before an older one, names c...
@@ -347,8 +358,9 @@ a859ebe HQ, LTOs: Roll back stands in its own area under the stores, away from E
 
 ```
 First run git pull origin main, then read docs/MOG_CurrentState.md and "Where to start" in docs/MOG_SessionHandoff_2026_12_24.md.
-Done 12-24: the HQ audit's P0 and P1, all 18 points, are live: schema v47, HQ, and the shared code at all 11 stores; 67 gates, CI green. Nothing waits to ship. P2 waits for my go. "Set up stores from it" is safe for Roll Play Fairfax; never run one yourself, and never make up a par or a delivery day.
-First: read how the first night on v47 went (mog.night_log, the 2026-12-24 cycle: 11 closes, every owed recap sent), and whether the scheduled backup ran by itself (select max(at) from mog.backup_heartbeats;).
+Done 12-24: the HQ audit's P0 and P1, all 18 points, are live at HQ and the 11 stores: schema v47, 67 gates, CI green. P2 waits for my go.
+First, publish Roll Play Fairfax: rpfairfax (BOH) and rpfairfaxf (FOH), both in one push. I made them in HQ and set them up from the libraries on 12-24; they aren't on the web yet. Open .claude/skills/mog-add-store/SKILL.md, step 2. What is mine to fill in there is in CurrentState, In flight: remind me of it. Never run a setup yourself, and never make up a par or a delivery day.
+After midnight ET: read how the first night on v47 went (mog.night_log, the 2026-12-24 cycle: 13 closes ok, the two Fairfax stores among them, and a recap sent wherever a close's detail says recap due). From about 3 PM ET on 12-25: did the backup run by itself (gh run list -R SebHEH/mog-backup -L 3: a schedule run with success)?
 Then #158, #159 and #163, an older value saved over a newer one, with Teas'n You's gold (#153). The places, the traps and the cards to ask me first are in the handoff. The cases that fail today are on drafts/pars-158-159, with a fix for #158, #159 and #165; #163 and #164 still need theirs. rprfo and tnytf are the canary, built together, and I open tnytf before the other stores get it.
 If Sunday 12-27, 8 AM ET has passed: read how Rosslyn FOH's email went (mog.unscanned_runs, and mog.night_log step unscanned), then ask me about the other nine linked stores and about #115; never turn a store on without my yes.
 Both scheduled tasks on this computer stay off. Still waiting on me: the TnY Rockville pick sheet (https://claude.ai/artifact/TeScSgERAirnivhYne6jEE), #111 tried once on a real phone, and whether a new store copies the order cutoffs too.

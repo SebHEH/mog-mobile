@@ -12,10 +12,11 @@ Status: `open`, `built` (in the repo, gated), `live`.
 
 Live 2026-12-24: schema v45 (smoke 18/18, public probe 218/218), HQ `14d5736`. An independent review in a browser found ten points, all fixed before the push, each with a check.
 
-- **For Fairfax, read from the live data that day:** for BOH, copy from Founders BOH (it has 113 of the library's 116 items, 106 of them on a count list, and days for all 12 vendors). For FOH, from Rosslyn FOH (60 of 64, 58 on a list, all 7 vendors); Founders FOH lacks 12 of the items and 3 of the vendors.
+- **For Fairfax** (done 12-24, 5:38 PM ET; what is left is in [docs/MOG_CurrentState.md](MOG_CurrentState.md), In flight), read from the live data that day: for BOH, copy from Founders BOH (it has 113 of the library's 116 items, 106 of them on a count list, and days for all 12 vendors). For FOH, from Rosslyn FOH (60 of 64, 58 on a list, all 7 vendors); Founders FOH lacks 12 of the items and 3 of the vendors.
+- **CHICKEN BREAST SKINLESS BONELESS is a standard item at Fairfax BOH.** It's the one item of the running LTO Fall Chicken Pho and came into the BOH library with Founders BOH's items. "End this LTO" won't touch it at Fairfax: make it inactive there by hand then, and take it out of the library. If it stays on the menu, use Make it standard.
 - **Order cutoffs aren't copied:** the last step lists them, and the store types them in on its Vendors page.
 - **"Dropped on purpose" was a guess in the audit** for 9 items at Rosslyn BOH, 8 at Tysons BOH and RP Small Bags at Tysons FOH: no delete of them is in the log, which began in October. The setup names them as new items. Deleted by a store, and in the library: PHO NOODLES at Founders BOH and four at Rosslyn FOH.
-- **Left as it is:** the save doesn't check that the store it copies from stayed the same since HQ loaded (its older areas, days or pars would be copied).
+- **Left as it is:** the save doesn't check that the store it copies from stayed the same since HQ loaded (its older areas, days or pars would be copied). New LTO, Send to more stores and Edit LTO don't have points 1 and 3: they offer a store its own transfer as a new vendor, with the days of the other side's "Transfer". Today that is "Transfer (Rosslyn)" at Rosslyn BOH and "Transfer (Tysons)" at Tysons BOH: pick another vendor there (P2, 11).
 
 1. **Which stores "Set up stores from it" offers** (`live`).
    - *New stores*: real stores of the library's concept and side with no items at all. Listed and ticked.
@@ -67,4 +68,6 @@ Live 2026-12-24: schema v45 (smoke 18/18, public probe 218/218), HQ `14d5736`. A
 6. "Lei'd Poke" is Lei'd Island Kitchen now (HQ's config, `stores.js`, `mog.concept_name`, the store's name): after Sebastian confirms the name.
 7. Teas'n You BOH's library is empty at version 6: say so, with "Start from a store".
 8. The docs said every library was empty: done, 2026-12-24.
-9. HQ opens on New LTO; Libraries or an overview may be better.
+9. HQ opens on New LTO; Libraries or an overview may be better. A reload or the browser's Back drops a setup or a New LTO being filled in, without a question.
+10. "Start from" takes a running LTO's items into the library as standard ones, against Blueprint R29 (found 2026-12-24, the chicken breast above).
+11. New LTO, Send to more stores and Edit LTO: P0's points 1 and 3 there too (`sure` in `daysFor`, `isItself` outside a setup).
