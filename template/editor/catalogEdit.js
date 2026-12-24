@@ -1082,10 +1082,11 @@
   // pars, its par and its multiplier tick as well. What it doesn't have stays
   // as it came (Needs setup). model = { items, areas, pickRows,  the other store's tables
   //                   names: { this store's vendor, lower case: that store's name for it },
+  //                   guessed: this store's vendors, lower case, whose name there is only a guess: never for a par
   //                   places, pars }           true to copy each
   function copyFromModel(w, fresh, model) {
     const low = v => s_(v).toLowerCase();
-    const out = { areasAdded: [], placed: 0, unplaced: [], pars: 0, parsLeft: [] };
+    const out = { areasAdded: [], placed: 0, unplaced: [], pars: 0, parsLeft: [], noPar: [] };
     const theirs = v => low((model.names || {})[low(v)]);
     const twins = new Map(fresh.map(it => [it, (model.items || []).filter(m => m.active === true && low(m.name) === low(it.name))]));
     if (model.places) {
@@ -1125,8 +1126,9 @@
     if (model.pars) {
       for (const it of fresh) {
         const all = twins.get(it);
-        const m = all.length === 1 ? all[0] : all.find(x => low(x.primaryVendor) === theirs(it.primaryVendor));
-        if (m ? m.par === null || m.par === undefined : !all.length) continue;
+        const sure = (model.guessed || []).indexOf(low(it.primaryVendor)) < 0;
+        const m = all.length === 1 ? all[0] : all.find(x => sure && low(x.primaryVendor) === theirs(it.primaryVendor));
+        if (m ? m.par === null || m.par === undefined : !all.length) { out.noPar.push(s_(it.name)); continue; }
         // A par counts packs: another pack there makes it another amount here.
         // Listed twice there, and neither under this vendor: which par isn't known.
         if (!m || low(m.pack) !== low(it.pack)) { out.parsLeft.push(s_(it.name)); continue; }

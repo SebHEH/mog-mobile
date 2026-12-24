@@ -10,10 +10,12 @@
 //     stores behind another, the other side never; nothing hidden is saved;
 //   - copy:     a new store has to say where it copies from; areas, places and
 //     days come from there, pars only when ticked, and one Undo takes it all;
+//   - guess:    a day never comes from a vendor whose name is only close; a
+//     guessed name, a next vendor, multipliers set by hand: in the last step;
 //   - look:     deleted items, a transfer vendor that is the store itself, an
 //     item with no vendor left, a vendor with no day: by name, before the save;
 //   - save:     a double press sends once; a refusal shows the plan again; the
-//     old plan is never sent; a database without v45 still works;
+//     old plan is never sent; the page says Saving until HQ has read again; a database without v45 still works;
 //   - bar:      the setup and the removal at opposite ends, the same words;
 //   - rollback: away from End this LTO, only with the LTO's name typed.
 //
@@ -67,11 +69,20 @@ function world() {
     Object.assign(s, { profile: { timeZone: 'America/New_York', location, abbr: slug.toUpperCase(), concept: 'roll-play' }, side, isTest,
       phoneDirect: true, editorDirect: true, closeDirect: true, version: 1, pins: { pin: '4321', master: '9999' }, recipients: [], tables });
   }
+  // Fairfax FOH calls Sysco "Sysco Foods", and HQ remembers it.
+  sb.hqState().links.push({ slug: 'rpnewf', hqName: 'Sysco', vendor: 'Sysco Foods' });
   // Rosslyn BOH deletes Yuzu, as its own Manage page does.
   const r = sb.stores.get('rpr'), CE = loadCE(F.source(null, CEF)), del = CE.call(r.tables, 'commitDeleteItem', ['ITEM-0005']);
   sb.handle('mog_editor_apply', { p_token: editor(sb, 'rpr'), p_label: del.label, p_by: 'KM', p_ops: del.ops });
   if (r.tables.items.length !== 4) throw new Error('world: Yuzu is still there');
   sb.hqState().libraries.set('roll-play|BOH', { concept: 'roll-play', side: 'BOH', version: 3, items: clone(LIB), updatedAt: new Date(sb.nowMs).toISOString(), updatedBy: 'HQ · Ana' });
+  return sb;
+}
+// Rosslyn BOH with a vendor whose name is only close to the library's, and multipliers set by hand.
+function world2() {
+  const sb = world(), v = sb.stores.get('rpr').tables.vendors;
+  v.push({ name: 'Zed Farm Supply', mults: day(4), cutoff: null });
+  v.find(x => x.name === 'B&T').mults = [1.5, 0, 0, 2.5, 0, 0, 0];
   return sb;
 }
 // An LTO running at Rosslyn BOH, sent as HQ sends one.
@@ -126,6 +137,7 @@ async function open(src, sb, opts) {
       const fn = url.split('/rpc/')[1], p = JSON.parse(q.body);
       if (fn === 'mog_hq_apply') { sent.push(p); await new Promise(r => setImmediate(r)); }
       if (o.down) throw new Error('Failed to fetch');
+      if (fn === 'mog_hq_data') await o.hold;
       const r = sb.handle(fn, p);
       if (opts.v44 && fn === 'mog_hq_data') for (const s of r.data.stores) delete s.dropped;
       if (o.lose && fn === 'mog_hq_apply') { o.lose = false; o.down = true; throw new Error('Failed to fetch'); }
@@ -206,6 +218,9 @@ const SCENARIOS = {
     await o.press('id', 'su-next');
     const L = looks(o);
     if (!/No delivery day: Transfer \(Rosslyn\), Zed Farms/.test(L) || !/stays off Today until someone sets its days/.test(L)) bad('vendors with no day aren\'t named', L);
+    const T = o.text('su-preview');
+    if (!/delivery days from Fairfax FOH: Sysco \(Wed\)\./.test(T) || !/delivery days from Rosslyn BOH: B&T \(Thu\)\./.test(T)) bad('the last step doesn\'t say whose days they are', T);
+    if (!/The new items Lime, Salt, Mint, Rice, Yuzu, Dough, House sauce, Zest/.test(T) || !/The new storage areas Walk-in, Dry Storage, Freezer/.test(T)) bad('new items and areas are only counted', T);
     if (!/No place at Rosslyn BOH, so they wait in Needs setup: Yuzu, Dough, House sauce, Zest/.test(L)) bad('items with no place aren\'t named', L);
     if (!o.find('id', 'su-save').disabled) bad('the save works before the tick');
     o.set('id', 'su-seen', true);
@@ -228,6 +243,8 @@ const SCENARIOS = {
     await o.press('id', 'su-next');
     const L = looks(o);
     if (!/Pars copied from Rosslyn BOH: 3 items get Rosslyn BOH's own numbers/.test(L) || !/Par left empty, Rosslyn BOH has another pack or lists it twice: Rice/.test(L)) bad('pars: whose, and which stay empty', L);
+    if (!/No par at Rosslyn BOH to copy, so 4 items without one until the store sets it: Yuzu, Dough, House sauce, Zest/.test(L)) bad('items left without a par aren\'t named', L);
+    if (!/delivery days set here: Zed Farms \(Mon\)/.test(o.text('su-preview'))) bad('a day set by hand isn\'t said to be', o.text('su-preview'));
     if (!/No delivery day: B&T, Transfer \(Rosslyn\)/.test(L) || /Zed Farms/.test(L.split('No place')[0])) bad('days: a day set by hand, or days not copied, isn\'t in the last step', L);
     o.set('id', 'su-seen', true);
     await o.press('id', 'su-save');
@@ -239,9 +256,48 @@ const SCENARIOS = {
     const sb = world(), o = await openSetup(src, sb);
     o.set('data-sufrom', 'rpnew', 'none');
     if (/Same days as Rosslyn/.test(o.text('su-vendors'))) bad('"Nothing" still copies days');
+    if (!/Nothing, except days this store's other side has/.test(o.text('su-copy-in'))) bad('"Nothing" doesn\'t say the other side\'s days still come', o.text('su-copy-in'));
     await o.press('id', 'su-next'); o.set('id', 'su-seen', true); await o.press('id', 'su-save');
     const t = sb.stores.get('rpnew').tables;
     if (t.items.length !== 8 || t.areas.length || t.pickRows.length) bad('"Nothing" copied something', JSON.stringify([t.items.length, t.areas, t.pickRows]));
+  },
+  async guess(src, bad) {
+    const sb = world(), r = sb.stores.get('rpr').tables, zero = v => v.mults.every(m => !m);
+    r.vendors.push({ name: 'Transfer', mults: day(2), cutoff: null }, { name: 'Zed Farm Supply', mults: day(4), cutoff: null });
+    Object.assign(r.vendors.find(v => v.name === 'B&T'), { mults: [1.5, 0, 0, 2.5, 0, 0, 0], cutoff: '15:00' });
+    // Zest twice there, and one of the two under a vendor that is only a guess for Zed Farms.
+    r.items.push(item(6, 'Zest', 'Zed Farm Supply', ['Zed Farm Supply'], 5, 'EA'), item(7, 'Zest', 'B&T', ['B&T'], 9, 'EA'));
+    r.pickRows.push(at('Zed Farm Supply', 6, 'Freezer', 10, 20));
+    const o = await openSetup(src, sb);
+    o.set('data-sufrom', 'rpnew', 'rpr'); o.set('data-sucopy', 'rpnew|pars', true);
+    if (!/Rosslyn BOH's “Transfer” \(Thu\) only has a close name: not copied/.test(o.text('su-vendors'))) bad('step 3 doesn\'t name the vendor with a close name', o.text('su-vendors'));
+    await o.press('id', 'su-next');
+    let L = looks(o);
+    if (!/No delivery day: Transfer \(Rosslyn\) \(Rosslyn BOH's “Transfer” \(Thu\) only has a close name: not copied\), Zed Farms/.test(L)) bad('a day from a guessed vendor isn\'t left empty, by name', L);
+    if (!/A guess by name, check it: the count order for Zed Farms comes from “Zed Farm Supply” at Rosslyn BOH/.test(L)) bad('places read from a guessed vendor aren\'t named', L);
+    if (!/copied as they are: B&T \(Rosslyn BOH: ordered Mon ×1\.5, Thu ×2\.5\)/.test(L) || !/Order cutoff not copied: B&T \(15:00 at Rosslyn BOH\)/.test(L)) bad('multipliers set by hand, or a cutoff left behind, aren\'t named', L);
+    if (!/lists it twice: Rice, Zest/.test(L)) bad('a par picked by a guessed vendor', L);
+    o.set('id', 'su-seen', true); await o.press('id', 'su-save');
+    const t = sb.stores.get('rpnew').tables, v = n => t.vendors.find(x => x.name === n);
+    if (!zero(v('Transfer (Rosslyn)')) || !zero(v('Zed Farms'))) bad('a day taken from another vendor', JSON.stringify(t.vendors));
+    if (v('B&T').mults.join() !== '1.5,0,0,2.5,0,0,0') bad('multipliers set by hand', JSON.stringify(v('B&T')));
+    // A day changed by hand: the usual multipliers for those days.
+    const p = await openSetup(src, world2());
+    p.set('data-sufrom', 'rpnew', 'rpr'); await p.press('data-suday', 'rpnew|b&t');
+    if (p.T.S.setupPlan[0].look.days.find(x => x.name === 'B&T').hand || !p.T.S.setupPlan[0].out.ops.some(x => x.t === 'vendors' && x.after.name === 'B&T' && x.after.mults.every(m => m === Math.round(m)))) bad('days changed by hand keep the copied multipliers');
+    // A store that has items: the name it's guessed to have, and a next vendor.
+    const q = await openSetup(src, world2());
+    await q.press('data-tile', 'rpnew'); q.set('id', 'su-have', true); await q.press('data-tile', 'rpr'); await q.press('id', 'su-next');
+    L = looks(q);
+    if (!/A guess by name, check it: Zed Farms is “Zed Farm Supply” here/.test(L)) bad('a guessed vendor isn\'t in the last step', L);
+    if (!/Main vendor left out here, so ordered from another one: Dough \(Sysco\)/.test(L)) bad('an item that takes its next vendor isn\'t named', L);
+    if (!/<details open><summary>The new items<\/summary>Dough, Zest</.test(q.html('su-preview'))) bad('what a store with items gets isn\'t shown by name', q.text('su-preview'));
+    // The store itself, under a name HQ remembers.
+    const w = world(); w.hqState().links.push({ slug: 'rpr', hqName: 'Transfer (Rosslyn)', vendor: 'Transfer (Rosslyn)' });
+    w.stores.get('rpr').tables.vendors.push({ name: 'Transfer (Rosslyn)', mults: day(), cutoff: null });
+    const z = await openSetup(src, w);
+    z.set('id', 'su-have', true); await z.press('data-tile', 'rpr'); z.set('data-sufrom', 'rpnew', 'none'); await z.press('id', 'su-next');
+    if (!/used as a vendor here because HQ remembers that name: Transfer \(Rosslyn\)/.test(looks(z)) || /you chose to use it/.test(looks(z))) bad('a remembered name is called the person\'s choice', looks(z));
   },
   async look(src, bad) {
     const sb = world(), was = clone(sb.stores.get('rpr').tables), o = await openSetup(src, sb);
@@ -280,6 +336,18 @@ const SCENARIOS = {
     if (o.sent.length !== 1) bad('a double press sent ' + o.sent.length + ' saves');
     if (JSON.stringify(o.sent[0].p_library) !== '{"concept":"roll-play","side":"BOH","version":3}') bad('the library it was made from isn\'t sent', JSON.stringify(o.sent[0].p_library));
     if (!/Saved at 1 store/.test(o.text('su-status')) || o.tiles() !== '') bad('after the save', o.text('su-status') + ' · ' + o.tiles());
+    // Until HQ has read the stores again, the page says Saving and nothing moves.
+    sb = world(); o = await ready(sb);
+    let release; const locked = (id, when) => { o.T.renderAll(); if (!/ Saving… /.test(o.text('su-bar')) || !o.find('id', id).disabled) bad('Back or Check works ' + when, o.text('su-bar')); };
+    o.hold = new Promise(r => { release = r; });
+    o.click('id', 'su-save');
+    if (!o.find('id', 'su-back').disabled) bad('Back isn\'t locked at the press');
+    locked('su-back', 'while the save is out');
+    await o.idle();
+    o.set('data-sufrom', 'rpnew', 'none');
+    locked('su-next', 'while HQ reads the stores again');
+    release(); await o.idle();
+    if (!/Saved at 1 store/.test(o.text('su-status')) || o.T.S.setupSaving) bad('after the read', o.text('su-status'));
     // Someone saves the library meanwhile.
     sb = world(); o = await ready(sb);
     const lib = sb.hqState().libraries.get('roll-play|BOH');
@@ -301,6 +369,7 @@ const SCENARIOS = {
     await o.press('id', 'su-save');
     if (!/may have saved/.test(o.text('su-status'))) bad('a lost answer', o.text('su-status'));
     o.down = false;
+    if (o.find('id', 'su-back').disabled) bad('Back stays locked after a lost answer');
     if (o.find('id', 'su-seen')) o.set('id', 'su-seen', true);
     if (o.find('id', 'su-save')) await o.press('id', 'su-save');
     if (o.sent.length !== 1) bad('a plan from before a lost answer was sent again');
@@ -342,6 +411,7 @@ const SCENARIOS = {
     if (type(' chef\'s  fall pho ').disabled) bad('the name in other capitals, or with a straight apostrophe, isn\'t taken');
     await o.on.click({ target: o.asked }); await o.idle();
     if (o.sent.length !== 1 || o.sent[0].p_lto.action !== 'rollback' || has()) bad('with the name typed it doesn\'t roll back', JSON.stringify(o.sent[0]));
+    if (sb.handle('mog_hq_data', { p_token: o.T.S.token }).data.stores.find(s => s.slug === 'rpr').dropped.map(x => x.name).join() !== 'Yuzu') bad('what HQ rolled back counts as deleted by the store');
   },
   // New LTO, Add a vendor and Send to more stores share the vendor rows.
   async shared(src, bad) {
@@ -361,10 +431,18 @@ const CONTROLS = [
   { name: 'the plan takes the other side', on: 'offered', find: "if (su && libKey(st.concept, st.side) !== su.key)", replace: "if (false)" },
   { name: 'a model preselected', on: 'copy', find: "return modelsFor(st).find(o => o.slug === su.from[st.slug]);", replace: "return modelsFor(st).find(o => o.slug === su.from[st.slug]) || modelsFor(st)[0];" },
   { name: 'pars ticked by themselves', on: 'copy', find: "days: true, pars: false }", replace: "days: true, pars: true }" },
-  { name: 'days not copied', on: 'copy', find: "(from && copyOf(su, st).days && daysAt(from, v))", replace: "null" },
+  { name: 'days not copied', on: 'copy', find: "(from && copyOf(su, st).days && daysAt(from, v, sure))", replace: "null" },
   { name: 'days with no day unnamed', on: 'copy', find: "if (dayless.length)", replace: "if (false)" },
   { name: 'the save without the look', on: 'copy', find: "(!su.looks || su.seen === su.sig)", replace: "true" },
   { name: 'a par across another pack', on: 'pars', file: CEF, find: "if (!m || low(m.pack) !== low(it.pack))", replace: "if (!m)" },
+  { name: 'a day from a guess', on: 'guess', find: "return at(true) || {", replace: "return at(false) || {" },
+  { name: 'a par by a guess', on: 'guess', file: CEF, find: "all.find(x => sure && ", replace: "all.find(x => " },
+  { name: 'the usual multipliers over those set by hand', on: 'guess', find: "mults: d.mults || usual", replace: "mults: usual" },
+  { name: 'a guessed vendor unnamed', on: 'guess', find: "if (c.how === 'close') guess", replace: "if (false) guess" },
+  { name: 'the next vendor unnamed', on: 'guess', find: "if (k.next.length)", replace: "if (false)" },
+  { name: 'items without a par unnamed', on: 'pars', find: "copied.pars && copied.noPar.length", replace: "false" },
+  { name: 'Back while the save is out', on: 'save', find: "(saving ? ' disabled' : '') + '>Back", replace: "'>Back" },
+  { name: 'Check while HQ reads again', on: 'save', find: "!stale && !saving, 'su-status'", replace: "!stale, 'su-status'" },
   { name: 'places in the library\'s order', on: 'copy', file: CEF, find: "for (const r of model.pickRows || []) {", replace: "for (const r of (model.pickRows || []).slice().reverse()) {" },
   { name: '"Nothing" not taken as an answer', on: 'nothing', find: "su.from[st.slug] === 'none') return null", replace: "false) return null" },
   { name: 'deleted items come back', on: 'look', find: "const gone = new Set((st.dropped || [])", replace: "const gone = new Set(([])" },
@@ -397,7 +475,7 @@ async function main() {
   for (const f of [PAGE, CEF, LTF]) src[f] = F.source(null, f).replace(/\r\n/g, '\n');
   const wrong = await run(src);
   if (wrong.length) { wrong.forEach(w => console.log('FAIL  ' + w)); console.log('hq_setup: FAILED'); process.exit(1); }
-  console.log('PASS  which stores are offered; what a new store copies, with one Undo; what needs a look; the save; the bar; New LTO as before');
+  console.log('PASS  which stores are offered; what a new store copies, with one Undo; names that are only close; what needs a look; the save; the bar; New LTO as before');
   let missed = 0;
   for (const c of CONTROLS) {
     const f = c.file || PAGE, hit = await run(Object.assign({}, src, { [f]: F.plant(src[f], c.find, c.replace) }), c.on);
