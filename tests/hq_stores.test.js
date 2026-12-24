@@ -464,7 +464,7 @@ async function checks(HQS, label) {
     W.orders.splice(W.orders.findIndex(o => o.id === 901), 1);
     await P.click({ 'data-st-del': 'rpr' }); await P.click({ 'data-st-del': 'rpr' });
     const step = html();
-    for (const say of [/no PIN opens it/, /what was counted there today isn't ordered/, /Nothing is deleted\. Bring it back makes it as it was/, /The hub shows its tile until the next app update/, /Type <b>Roll Play Rosslyn BOH<\/b> to confirm/])
+    for (const say of [/no PIN opens it/, /what was counted there since the last close isn't ordered/, /Nothing is deleted\. Bring it back makes it as it was/, /The hub shows its tile until the next app update/, /Type <b>Roll Play Rosslyn BOH<\/b> to confirm/])
       if (!say.test(step)) fail('archive', 'the step doesn\'t say ' + say);
     const box = P.$('st-del-confirm'), type = v => { box.value = v; box.hasAttribute = a => a === 'data-st-del-typed'; box.getAttribute = () => null; P.ST.input(box); };
     type('rpr'); await P.click({ 'data-st-del-go': '1' });
@@ -483,6 +483,25 @@ async function checks(HQS, label) {
     if (!/may be back: reload the page to check/.test((K.msg.list || {}).text)) fail('archive', 'a lost answer: ' + (K.msg.list || {}).text);
     await P.click({ 'data-st-back': 'rpr' });
     if (rpr.archivedAt || !/data-st-edit="rpr"/.test(html()) || /archived stores/.test(html()) || !phone('1111').ok || !manage().ok) fail('archive', 'back: ' + (K.msg.list || {}).text);
+
+    // ---- Its other side: the PIN of the archived one opens it no more; a day never closed is named ----
+    {
+      const w = world(), B = w.sb.stores.get('rpr');
+      w.sb.provision('rprfo');
+      Object.assign(w.sb.stores.get('rprfo'), { profile: Object.assign({}, B.profile, { location: 'Roll Play Rosslyn FOH' }), side: 'FOH', pins: { pin: '3333', master: '91111' },
+        phoneDirect: true, editorDirect: true, closeDirect: true, tables: { vendors: [], areas: [], items: [], pickRows: [] }, recipients: [], state: JSON.parse(JSON.stringify(B.state)) }); w.sb.editorPublish(w.sb.stores.get('rprfo'));
+      const Q = page(HQS, w.sb, w.tok), said = () => Q.ST.K.msg.list.text, foh = () => w.sb.handle('mog_login', { p_slug: 'rprfo', p_pin: '1111' }).ok;
+      if (!foh()) fail('pair', 'the setup: one PIN for both sides');
+      await Q.load(); await Q.click({ 'data-st-del': 'rpr' });
+      if (!/<b>Roll Play Rosslyn FOH<\/b> stays open, but this store's PIN no longer opens it: from now on only its own PIN and the manager PIN do/.test(Q.els['v-stores'].innerHTML)) fail('pair', 'the step leaves the other side out');
+      const b = Q.$('st-del-confirm'); b.value = 'Roll Play Rosslyn BOH'; b.hasAttribute = a => a === 'data-st-del-typed'; b.getAttribute = () => null; Q.ST.input(b);
+      B.state.cycleDate = '2026-11-14';
+      w.sb.countsFor(B, B.state.cycleDate).set('x', { vendor: 'x', id: 'x', onHand: 2 });
+      await Q.click({ 'data-st-del-go': '1' });
+      if (foh() || !/Roll Play Rosslyn FOH opens only with its own PIN and the manager PIN now\./.test(said())) fail('pair', 'archived: ' + said());
+      await Q.click({ 'data-st-archived': '1' }); await Q.click({ 'data-st-back': 'rpr' });
+      if (!foh() || !/It's paired with Roll Play Rosslyn FOH again: each PIN opens both sides\./.test(said()) || !/What was counted there on Nov 14 was never closed: that day has no order log and no recap\./.test(said())) fail('pair', 'back: ' + said());
+    }
 
     // ---- The search: rows hidden, an open panel kept ----
     const row = st => ({ hidden: false, classList: { contains: c => c === 'sel' && K.pinFor === st }, getAttribute: () => (html().match(new RegExp('<tr data-st-find="([^"]*/?' + st + ')"')) || [])[1] || '' });
@@ -583,7 +602,9 @@ const PLANTS = [
     old: "const confirmOk = (typed, want) => !!want && same(typed) === same(want);",
     neu: 'const confirmOk = (typed, want) => !!want;' },
   { name: 'Archive is offered before schema v47', where: 'page', bites: 'archive', old: "!st.isTest && !v47() ? ''", neu: "false ? ''" },
-  { name: 'Archive opens without what stops', where: 'page', bites: 'archive', old: "so <b>what was counted there today isn\\'t ordered</b>", neu: 'so nothing happens' },
+  { name: 'Archive opens without what stops', where: 'page', bites: 'archive', old: "so <b>what was counted there since the last close isn\\'t ordered</b>", neu: 'so nothing happens' },
+  { name: 'Archive leaves the other side out', where: 'page', bites: 'pair', old: "(p.pairWas ? li(", neu: "(false ? li(" },
+  { name: 'a day never closed isn\'t named', where: 'page', bites: 'pair', old: "(d.skipped ? ", neu: "(false ? " },
   { name: 'Archive asks a test store\'s question', where: 'page', bites: 'archive', old: "return !st ? '' : st.isTest ? st.slug : st.location || st.slug;", neu: "return st ? st.slug : '';" },
   { name: 'archived stores are nowhere on the page', where: 'page', bites: 'archive', old: " + archivedCard();\n", neu: ';\n' },
   { name: 'the manager PIN card leaves the archived out', where: 'page', bites: 'archive', old: 'every = data().stores.concat(data().archived)', neu: 'every = data().stores' },

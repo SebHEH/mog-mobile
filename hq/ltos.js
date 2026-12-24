@@ -54,7 +54,7 @@
       if (st.archivedAt) return row('Archived', '', 'On the Stores page. It keeps the items it has.');
       if (!hq.usable(st)) return row('Not reachable', '', 'Its editor isn\'t on the app, so HQ can\'t read it.');
       if (rec.status === 'standard') return row('Standard', 'blue', 'Now the store\'s own items.');
-      const s = CE.ltoStoreState(st.tables, rec.id);
+      const s = CE.ltoStoreState(st.tables, rec.id, rec.takenOut);
       if (!s.items.length) {
         return rec.status === 'rolledback' ? row('Removed', '', 'Rolled back by ' + who(rec.statusBy) + '. The store can undo it in its own Changes.')
           : row('Removed', '', x.changeId ? 'Deleted at the store.' : 'It already had these items, so nothing was added.');
@@ -64,7 +64,7 @@
         const need = s.items.filter(i => i.state === 'setup').map(i => i.name + ' (' + [i.par === '' ? 'no par' : '', i.area ? '' : 'no storage area'].filter(Boolean).join(', ') + ')');
         return row('Needs setup', 'warn', few(need) + '. Shown at the top of the store\'s Items page.');
       }
-      if (s.inactive === s.items.length) return row('Inactive', '', 'Off the count list. Par, storage area and order history kept.');
+      if (s.inactive === s.items.length) return row('Inactive', '', 'Off the count list. Par and order history kept. Active again, it needs a storage area.');
       const one = s.items.length === 1 && s.items[0];
       return row('Set up', 'ok', one && one.state === 'ready' ? 'Par ' + one.par + ', ' + one.area : plural(s.ready, 'item') + ' set up' + (s.inactive ? ', ' + s.inactive + ' inactive' : ''));
     }
@@ -81,10 +81,14 @@
         if (!st || !hq.usable(st)) return { st: st || { slug: x.slug, location: x.slug }, error: 'not reachable' };
         try {
           return { st, out: CE.call(st.tables, 'commitHqLto', [{ action, lto: rec.id, name: rec.name,
-            vendorsAdded: x.vendorsAdded, backupsAdded: x.backupsAdded }]) };
+            vendorsAdded: x.vendorsAdded, backupsAdded: x.backupsAdded, takenOut: rec.takenOut }]) };
         } catch (err) { return { st, error: err.message }; }
       });
     }
+    // What a step does to items that aren't in the LTO's list, by store: ones an
+    // edit took out still carry its id, and a store may have renamed one.
+    const perStore = (plan, namesOf) => plan.filter(p => p.out && namesOf(p.out.result).length).map(p => few(namesOf(p.out.result)) + ' at ' + hq.shortName(p.st)).join('; ');
+    const unlisted = (rec, plan) => perStore(plan, r => r.items.filter(n => !rec.items.some(it => lc(it.name) === lc(n))));
     // Make it standard: its items into the library of each side it reached.
     function standardLibraries(rec) {
       const sides = [];
@@ -143,8 +147,17 @@
           tidy(e.name) + '; ' + rowsIn(e).filter(r => !r.of || asText(r) !== asText(r.of)).map(r => [r.name, r.pack, r.vendor, r.notes].map(tidy).filter(Boolean).join(', ')).join('; ') + '.';
         return;
       }
-      const used = new Set(), hit = (it, x) => lc(x.name) === lc(it.name) || (x.was || []).some(n => lc(n) === lc(it.name));
-      const now = new Map(e.base.items.map(it => { const x = rec.items.find(y => lc(y.name) === lc(it.name)) || rec.items.find(y => hit(it, y)); used.add(x); return [it, x]; }));
+      // The same item there: the one whose names go on from its own (renamed there,
+      // it has more of them, and its old name may be another item's now), else the
+      // same name, else an older one.
+      const used = new Set(), now = new Map(), trail = x => (x.was || []).concat(x.name).map(lc);
+      const long = list => list.slice().sort((a, b) => trail(b).length - trail(a).length);
+      for (const same of [(it, x) => trail(it).every((n, i) => trail(x)[i] === n), (it, x) => lc(x.name) === lc(it.name), (it, x) => trail(x).indexOf(lc(it.name)) >= 0]) {
+        for (const it of long(e.base.items)) {
+          const x = !now.has(it) && long(rec.items).find(y => !used.has(y) && same(it, y));
+          if (x) { now.set(it, x); used.add(x); }
+        }
+      }
       e.rows = e.rows.map(r => {
         const was = r.of, x = was ? now.get(was) : rec.items.find(y => !used.has(y) && lc(y.name) === lc(tidy(r.name)));
         if (!x) return was && asText(r) === asText(was) ? null : Object.assign(r, { of: null });   // taken out there: only what I changed stays, as a new one
@@ -174,7 +187,7 @@
         const vendors = {};
         for (const v of names) vendors[lc(v)] = hq.vendorAt(st, v);
         try {
-          return { st, links: share ? share.links : [], out: CE.call(st.tables, 'commitHqLto', [{ action: 'edit', lto: rec.id, name: tidy(e.name), items: edits, vendors, add: share ? share.share : null }]) };
+          return { st, links: share ? share.links : [], out: CE.call(st.tables, 'commitHqLto', [{ action: 'edit', lto: rec.id, name: tidy(e.name), items: edits, vendors, add: share ? share.share : null, takenOut: e.base.takenOut }]) };
         } catch (err) { return { st, error: err.message }; }
       });
     }
@@ -187,7 +200,7 @@
         return card('Edit ' + rec.name, '<label class="field" style="max-width:420px">LTO name<input id="lt-ename" data-ename maxlength="80" value="' + esc(e.name) + '"></label>' +
           hq.itemRowsHtml(e.rows, rec.concept, 'e') +
           '<div><button type="button" class="btn small" data-lto-eadd>+ Add an item</button></div>' +
-          '<p class="help" style="margin:0">A new item goes to the stores this LTO is at, with no par and no storage area. One you remove becomes inactive there. Pars and storage areas are never touched.</p>' +
+          '<p class="help" style="margin:0">A new item goes to the stores this LTO is at, with no par and no storage area. One you remove becomes inactive there: its par stays, its storage area goes. Put back, it keeps its par and the store\'s own pack and vendors, and needs a storage area again. No other par or storage area is touched.</p>' +
           '<div class="row-between" style="margin-top:0"><button type="button" class="btn" data-lto-cancel>Cancel</button><span class="help" id="lt-ewhy" style="margin:0">' + esc(why) + '</span>' +
           hq.btn('lt-enext', 'See what changes', 'primary', !!why) + '</div>');
       }
@@ -201,18 +214,23 @@
             .filter(v => hq.vendorAt(p.st, v) && !hq.vendorAt(p.st, v, true) && r.did.some(t => t.indexOf(hq.vendorAt(p.st, v)) >= 0) && !(p.links || []).some(l => l.hqName === v));
           return '<div class="prow"><b>' + esc(hq.shortName(p.st)) + (p.st.archivedAt ? ' <span class="tag">Archived</span>' : '') + '</b>' + (p.error ? '<span class="bad">' + esc(p.error) + '</span>' : '<span>' +
             (r.did.length ? li(r.did) : 'Nothing changes here.') +
-            (r.missing.length ? '<span class="tag warn" style="margin-top:6px;height:auto;padding:3px 8px;white-space:normal">' + esc(r.missing.map(v => hq.shortName(p.st) + ' has no ' + v + ': add it on the Vendors page first').join('. ')) + '</span><span class="help"> Until then its item keeps the vendor it has.</span>' : '') +
+            (r.missing.length ? '<span class="tag warn" style="margin-top:6px;height:auto;padding:3px 8px;white-space:normal">' + esc(r.missing.map(v => hq.shortName(p.st) + ' has no ' + v + ': add it on the Vendors page first').join('. ')) + '</span><span class="help"> Saved without it, the item there stays with the vendors it has, and a later edit here won\'t move it: only the store\'s Manage will.</span>' : '') +
+            r.guessed.map(g => '<div class="help">“' + esc(g.here) + '” is taken for ' + esc(g.was) + ' there: it\'s the only item of this LTO left over, so check it.</div>').join('') +
             guess.map(v => '<div class="help">“' + esc(hq.vendorAt(p.st, v)) + '” is taken for ' + esc(v) + ' there: only the name is close, so check it.</div>').join('') +
             (r.kept.length ? '<div class="muted" style="margin-top:6px">Stays as the store has it:' + li(r.kept) + '</div>' : '') + '</span>') + '</div>';
         }).join('') + '</div>' +
         '<p class="help" style="margin:0">Every store or none. ' + (n ? 'Each store sees one change by HQ · ' + esc(hq.S.name) + ' that it can undo in its own Changes.' : 'No store has anything to change.') + '</p>' +
         '<div class="row-between" style="margin-top:0">' + hq.btn('lt-eback', 'Back') +
-        hq.btn('lt-esave', n ? 'Save it, at ' + plural(n, 'store') : 'Save it', 'primary', hq.S.busy || stale || plan.some(p => p.error)) + '</div>');
+        hq.btn('lt-esave', n ? 'Save it, at ' + plural(n, 'store') : 'Save it', 'primary', hq.S.busy || stale || plan.some(p => p.error)) + '</div>' + (stale ? hq.STALE : ''));
     }
     async function saveEdit() {
       const e = L.edit, rec = e && byId(e.base.id), had = hq.S.data;
       if (!rec || !e.check || hq.S.busy || L.stale === had || L.plan.some(p => p.error)) return false;
-      const lto = { action: 'edit', id: rec.id, version: e.base.version, name: tidy(e.name), items: editedItems(e).map(x => x.item),
+      const list = editedItems(e), items = list.map(x => x.item);
+      // Taken out, now or before, by every name it had: its row at a store keeps the LTO's id.
+      const takenOut = [].concat(e.base.takenOut || [], ...e.base.items.filter(it => !list.some(x => x.of === it)).map(it => (it.was || []).concat(it.name)))
+        .filter((n, i, a) => a.findIndex(m => lc(m) === lc(n)) === i && !items.some(it => lc(it.name) === lc(n)));
+      const lto = { action: 'edit', id: rec.id, version: e.base.version, name: tidy(e.name), items, takenOut,
         stores: L.plan.filter(p => p.out.result.vendorsAdded.length || p.out.result.backupsAdded.length)
           .map(p => ({ slug: p.st.slug, vendorsAdded: p.out.result.vendorsAdded, backupsAdded: p.out.result.backupsAdded })) };
       const ok = await hq.save(L.plan, 'lt-status', () => { L.edit = null; hq.S.map = {}; }, null, lto);
@@ -242,8 +260,11 @@
         const plan = planFor(rec, 'end');
         L.plan = plan; L.libs = null;
         title = 'End ' + rec.name + '?';
-        lines = [few(names) + (names.length === 1 ? ' becomes' : ' become') + ' inactive at ' + few(stores) + ': off the count list, with the par, storage area and order history kept.',
-                 'If it comes back, each store makes it active again from Items, Inactive, already set up.'];
+        lines = [few(names) + (names.length === 1 ? ' becomes' : ' become') + ' inactive at ' + few(stores) + ': off the count list and out of the storage area, with the par and order history kept.',
+                 'If it comes back, each store makes it active again from Items, Inactive, with its par, and gives it a storage area.'];
+        const also = unlisted(rec, plan), left = perStore(plan, r => r.left);
+        if (also) lines.push('Inactive too, under a name that isn\'t in the list above: ' + also + '.');
+        if (left) lines.push('An edit took these out and the store made them active again, so they stay: ' + left + '.');
         foot = everyOrNone; cta = 'End it at ' + plural(stores.length, 'store');
         ok = !plan.some(p => p.error);
       } else if (L.confirm === 'rollback') {
@@ -256,6 +277,8 @@
         title = 'Roll back ' + rec.name + ' at ' + plural(stores.length, 'store') + '?';
         lines = [few(names) + (names.length === 1 ? ' is' : ' are') + ' deleted at ' + few(stores) + ', as if never sent.',
                  vendors.length ? 'Vendors it added (' + few(vendors) + ') go too, where no other item uses them.' : 'This LTO added no vendors.'];
+        const also = unlisted(rec, plan);
+        if (also) lines.push('Deleted too, with their pars, under a name that isn\'t in the list above (taken out by an edit, or renamed at the store): ' + also + '.');
         if (rec.stores.some(x => (x.backupsAdded || []).length)) lines.push('Backup vendors it gave items a store already had come off again.');
         if (setUp.length) warn = few(setUp) + (setUp.length === 1 ? ' already set it up' : ' already set them up') + ' (a par or a storage area). Rolling back deletes that too; the store gets it back with Undo in its own Changes.';
         extra = '<label class="field"><span>Type <b>' + esc(rec.name) + '</b> to confirm</span><input id="lt-rb-confirm" data-lto-typed autocomplete="off" spellcheck="false" value="' + esc(L.typed) + '"></label>';
@@ -277,6 +300,8 @@
           lines.push(names.length === 1 ? 'At each store it stops being an LTO item: its chip goes, and ending this LTO can no longer touch it. Its par, vendors and storage area there stay.'
                      : 'At each store they stop being LTO items: their chips go, and ending this LTO can no longer touch them. Their pars, vendors and storage areas there stay.');
         }
+        const also = unlisted(rec, plan);
+        if (also) lines.push('The same goes for ' + also + ': taken out by an edit, or renamed at the store. ' + (libs.length ? 'Not added to a library.' : ''));
         const bad = libs.find(x => x.error);
         if (bad) warn = hq.libName(bad.key) + ': ' + bad.error;
         foot = 'The LTO stays in this list as Made standard.'; cta = 'Make it standard';
@@ -362,7 +387,7 @@
           '<button type="button" class="btn" data-lto-act="end">End this LTO</button></div>';
       // Away from the others: it deletes, and asks for the LTO's name.
       const danger = rec.status !== 'running' ? '' : '<div class="danger-zone"><h3 class="lt-h3">Roll back</h3>' +
-        '<p class="help" style="margin:0">Deletes this LTO\'s items at its stores, with the pars and storage areas set up there. To stop it and keep those, use End this LTO.</p>' +
+        '<p class="help" style="margin:0">Deletes this LTO\'s items at its stores, with the pars and storage areas set up there. To stop it and keep the pars, use End this LTO.</p>' +
         (L.confirm === 'rollback' ? confirmHtml(rec) : '<button type="button" class="btn danger-line" data-lto-act="rollback">Roll back this LTO</button>') + '</div>';
       const head = '<div><div class="actions" style="align-items:center"><h2 id="lt-name">' + esc(rec.name) + '</h2><span class="tag ' + st[1] + '">' + esc(st[0]) + '</span>' +
           (isTest(rec) ? '<span class="tag">TEST store only</span>' : '') + '</div>' +

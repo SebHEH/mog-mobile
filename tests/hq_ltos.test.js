@@ -107,7 +107,7 @@ const SCENARIOS = {
     const h = detail(o);
     if (o.sent.length) bad('saved before the step');
     if (!/The LTO is called Winter Pho/.test(h)) bad('its name', h);
-    if (!/Rosslyn BOH Pho broth is called "Pho stock"; pack "QT" becomes "GAL"; note "Hot" becomes "Keep hot"; main vendor Sysco becomes B&T; no longer from Sysco Thai basil becomes inactive: off the count list, par kept Star anise is added, with no par and no storage area/.test(h)) bad('what changes at a store', h);
+    if (!/Rosslyn BOH Pho broth is called "Pho stock"; pack "QT" becomes "GAL"; note "Hot" becomes "Keep hot"; main vendor Sysco becomes B&T; no longer from Sysco Thai basil becomes inactive: off the count list, par kept, storage area gone Star anise is added, with no par and no storage area/.test(h)) bad('what changes at a store', h);
     if (!/Rosslyn FOH /.test(h) || !/Save it, at 2 stores/.test(h)) bad('every store it is at', h);
     await o.press('id', 'lt-eback');
     if (!/Item name/.test(detail(o)) || !/value="Pho stock"/.test(o.html('lt-detail'))) bad('Back keeps what is typed');
@@ -136,13 +136,14 @@ const SCENARIOS = {
     const { sb, o } = await editing(src);
     await o.press('data-edrop', '1'); await next(o); await o.press('id', 'lt-esave');
     if (at(sb, 'rpr', 'Thai basil').active) bad('taken out');
-    await o.press('data-lto-edit'); await o.press('data-lto-eadd'); box(o, 1, 'name', 'thai Basil'); box(o, 1, 'pack', 'EA'); await main(o, 1, 'Sysco'); await next(o);
-    if (!/Thai basil is active again, as the store had it/.test(detail(o))) bad('said', detail(o));
+    await o.press('data-lto-edit'); await o.press('data-lto-eadd'); box(o, 1, 'name', 'thai Basil'); box(o, 1, 'pack', 'BUNCH'); await main(o, 1, 'Sysco'); await next(o);
+    if (!/Thai basil is active again, with its par, 2, and no storage area/.test(detail(o)) || !/Stays as the store has it: Thai basil keeps the store's own pack, "EA"/.test(detail(o))) bad('said', detail(o));
     await o.press('id', 'lt-esave');
     if (!at(sb, 'rpr', 'Thai basil').active || at(sb, 'rpr', 'Thai basil').par !== 2 || sb.stores.get('rpr').tables.items.filter(i => /basil/i.test(i.name)).length !== 1) bad('one item, its par kept', '');
+    if (at(sb, 'rpr', 'Thai basil').pack !== 'EA' || sb.stores.get('rpr').tables.pickRows.some(r => r.id === at(sb, 'rpr', 'Thai basil').id && r.area)) bad('its own pack, and no area: as the step said', JSON.stringify(at(sb, 'rpr', 'Thai basil')));
     // Taken off the form and typed again: the same item.
-    await o.press('data-lto-edit'); await o.press('data-edrop', '1'); await o.press('data-lto-eadd'); box(o, 1, 'name', 'Thai basil'); box(o, 1, 'pack', 'BUNCH'); await main(o, 1, 'Sysco'); await next(o);
-    if (/inactive/.test(detail(o)) || !/thai basil .*pack "EA" becomes "BUNCH"/i.test(detail(o))) bad('typed again', detail(o));
+    await o.press('data-lto-edit'); await o.press('data-edrop', '1'); await o.press('data-lto-eadd'); box(o, 1, 'name', 'Thai basil'); box(o, 1, 'pack', 'BAG'); await main(o, 1, 'Sysco'); await next(o);
+    if (/inactive/.test(detail(o)) || !/typed again|keeps the store's own pack, "EA"/i.test(detail(o))) bad('typed again', detail(o));
   },
 
   async own(src, bad) {
@@ -162,6 +163,8 @@ const SCENARIOS = {
     const h = detail(o);
     if (!/Rosslyn BOH Pho broth note "Hot" becomes "Cold"/.test(h) || !/Stays as the store has it: Pho broth keeps the store's own pack, "2 QT"/.test(h)) bad('the store\'s own pack stays, and it says so', h);
     if (!/Basil, Thai pack "EA" becomes "BAG"/.test(h) || !/Rosslyn BOH has no Blue Ribbon Meat: add it on the Vendors page first/.test(h)) bad('an item the store renamed; a vendor it hasn\'t got', h);
+    if (!/“Basil, Thai” is taken for Thai basil there: it's the only item of this LTO left over, so check it\./.test(h)) bad('a guess, without a word', h);
+    if (!/a later edit here won't move it: only the store's Manage will/.test(h)) bad('what a missing vendor means later', h);
     if (!/Rosslyn FOH has no B&T: add it on the Vendors page first/.test(h) || !/“Blue Ribbon Meat Co” is taken for Blue Ribbon Meat there: only the name is close, so check it/.test(h)) bad('a vendor another store hasn\'t got; a close name', h);
     await o.press('id', 'lt-esave');
     const it = at(sb, 'rpr', 'Pho broth'), basil = at(sb, 'rpr', 'Basil, Thai');
@@ -175,6 +178,51 @@ const SCENARIOS = {
     if (!/Pho broth: the store's own item, not the LTO's, so it stays as it is/.test(detail(o))) bad('an item that lost its link', detail(o));
     await o.press('id', 'lt-esave');
     if (!at(sb, 'rpr', 'Pho broth').active) bad('the store\'s own item went inactive');
+  },
+
+  // What an edit took out still carries the LTO's id at the stores.
+  async gone(src, bad) {
+    const { sb, o } = await editing(src);
+    await o.press('data-edrop', '1'); await next(o); await o.press('id', 'lt-esave');
+    if ((lto(sb).takenOut || []).join() !== 'Thai basil') bad('what was taken out isn\'t kept', JSON.stringify(lto(sb)));
+    const basil = at(sb, 'rpr', 'Thai basil'); basil.active = true;   // the store wants it
+    at(sb, 'rprfo', 'Pho broth').name = 'Broth';
+    await o.T.load(); await o.press('data-lto-act', 'end');
+    if (!/they stay: Thai basil at Rosslyn BOH\./.test(detail(o)) || !/isn't in the list above: Broth at Rosslyn FOH\./.test(detail(o))) bad('End: what stays, and what goes under another name', detail(o));
+    await o.press('data-lto-act', 'rollback');
+    if (!/Deleted too, with their pars, .*: Thai basil at Rosslyn BOH; Broth and Thai basil at Rosslyn FOH\./.test(detail(o)) && !/Deleted too, with their pars, .*: Thai basil at Rosslyn BOH; Thai basil and Broth at Rosslyn FOH\./.test(detail(o))) bad('Roll back: what is deleted that the list doesn\'t name', detail(o));
+    await o.press('data-lto-act', 'standard');
+    if (!/The same goes for Thai basil at Rosslyn BOH/.test(detail(o))) bad('Make it standard', detail(o));
+    // Pho broth is gone at Rosslyn BOH: what is left over there is no Pho broth.
+    const t = sb.stores.get('rpr').tables, broth = at(sb, 'rpr', 'Pho broth'), own = clone(t.items), rows = clone(t.pickRows);
+    t.items = t.items.filter(i => i !== broth); t.pickRows = t.pickRows.filter(r => r.id !== broth.id);
+    await o.T.load(); await o.press('data-lto-edit'); await main(o, 0, 'B&T'); await next(o);
+    if (/“Thai basil” is taken for/.test(detail(o))) bad('an item taken out is taken for another one', detail(o));
+    await o.press('id', 'lt-esave');
+    if (at(sb, 'rpr', 'Thai basil').primaryVendor !== 'Sysco') bad('another item\'s vendor at the store', JSON.stringify(at(sb, 'rpr', 'Thai basil')));
+    t.items = own; t.pickRows = rows;
+    await o.T.load(); await o.press('data-lto-act', 'end'); await o.press('data-lto-go');
+    if (lto(sb).status !== 'ended' || !at(sb, 'rpr', 'Thai basil').active || at(sb, 'rpr', 'Pho broth').active) bad('ended: the store\'s own choice stays', o.text('lt-status'));
+  },
+
+  // One item gets the name another one had.
+  async names(src, bad) {
+    const { sb, o } = await editing(src), id = n => at(sb, 'rpr', n).id, broth = id('Pho broth'), basil = id('Thai basil');
+    const named = i => sb.stores.get('rpr').tables.items.find(x => x.id === i);
+    box(o, 0, 'name', 'Thai basil'); box(o, 1, 'name', 'Lime leaf'); await next(o);
+    if (/keeps its name/.test(detail(o))) bad('a name that comes free in the same save', detail(o));
+    await o.press('id', 'lt-esave');
+    if (named(broth).name !== 'Thai basil' || named(basil).name !== 'Lime leaf') bad('A takes B\'s name, B another', named(broth).name + '/' + named(basil).name);
+    await o.press('data-lto-edit'); box(o, 1, 'pack', 'LEAF'); await next(o); await o.press('id', 'lt-esave');
+    if (named(basil).pack !== 'LEAF' || named(broth).pack !== 'QT') bad('the next edit goes to the item that had the name before', named(basil).pack + '/' + named(broth).pack);
+    // A store that gets it now, with a Thai basil of its own.
+    const n = sb.stores.get('rpnew').tables; n.vendors.push({ name: 'Sysco', mults: [0, 0, 0, 0, 0, 0, 0], cutoff: null });
+    n.items.push(Object.assign(clone(named(broth)), { id: 'ITEM-0077', name: 'Thai basil', lto: undefined, eligible: ['Sysco'], primaryVendor: 'Sysco' }));
+    await o.T.load(); await o.press('data-lto-act', 'more'); await o.press('data-lto-more', 'rpnew'); await o.press('data-lto-go');
+    if (!at(sb, 'rpnew', 'Lime leaf') || sb.stores.get('rpnew').tables.items.length !== 2) bad('sent to a store that has the old name for the other item', JSON.stringify(sb.stores.get('rpnew').tables.items.map(x => x.name)));
+    // Two that change names with each other.
+    await o.press('data-lto-edit'); box(o, 0, 'name', 'Lime leaf'); box(o, 1, 'name', 'Thai basil'); await next(o); await o.press('id', 'lt-esave');
+    if (named(broth).name !== 'Lime leaf' || named(basil).name !== 'Thai basil' || named(basil).pack !== 'LEAF') bad('a swap', named(broth).name + '/' + named(basil).name + '/' + named(basil).pack);
   },
 
   async unsaved(src, bad) {
@@ -214,11 +262,19 @@ const SCENARIOS = {
     await next(o); await o.press('id', 'lt-esave');
     if (lto(sb).name !== 'Their name' || lto(sb).items.map(i => i.name + '/' + i.pack + '/' + i.notes).join() !== 'Pho broth/GAL/Theirs,Basil/EA/,Anise//,Lime leaf//') bad('both changes', JSON.stringify(lto(sb).items));
 
+    // They renamed the item I changed, and gave its old name to a new one.
+    ({ sb, o } = await editing(src));
+    box(o, 1, 'pack', 'MINE'); await next(o);
+    await save(sb, items => { items[1].name = 'Basil'; items[1].was = ['Thai basil']; items.push({ name: 'Thai basil', pack: 'NEW', vendor: 'Sysco', backups: [], notes: '' }); });
+    await o.press('id', 'lt-esave'); await next(o); await o.press('id', 'lt-esave');
+    if (lto(sb).items.map(i => i.name + '/' + i.pack).join() !== 'Pho broth/QT,Basil/MINE,Thai basil/NEW') bad('mine went to the item with the old name', JSON.stringify(lto(sb).items));
+
     // An answer that is lost, the save taken: not offered again.
     ({ sb, o } = await editing(src));
     box(o, 0, 'name', 'Pho stock'); await o.press('data-lto-eadd'); box(o, 2, 'name', 'Anise'); await main(o, 2, 'Sysco'); await next(o);
     o.lose = true; await o.press('id', 'lt-esave');
     if (!/It may have saved/.test(o.text('lt-status')) || (o.find('id', 'lt-esave') && !o.find('id', 'lt-esave').disabled)) bad('sent again before HQ read it', o.text('lt-status'));
+    if (!/reload the page first/.test(detail(o))) bad('no word on why it can\'t be saved', detail(o).slice(-200));
     o.down = false; await o.T.load();
     if (o.find('data-erow') || o.sent.length !== 1 || lto(sb).items.length !== 3) bad('saved already: nothing left to save', detail(o));
     // Lost before the server had it: typed is still there.
@@ -302,10 +358,22 @@ const CONTROLS = [
   L('older names are forgotten', 'edit', "return { of, item: was.length ? Object.assign(it, { was }) : it };", "return { of, item: it };"),
   L('the vendor by HQ\'s name', 'own', "vendors[lc(v)] = hq.vendorAt(st, v);", "vendors[lc(v)] = v;"),
   L('typed again is another item', 'again', "rows[i].of || free.find(x => lc(x.name) === lc(it.name)) || null", "rows[i].of || null"),
-  C('what was taken out stays inactive', 'again', "if (it && w.items.indexOf(it) >= 0) {", "if (false) {"),
+  C('what was taken out stays inactive', 'again', "if (!it || w.items.indexOf(it) < 0) continue;", "continue;"),
+  C('a pack that isn\'t used, without a word', 'again', "if (own.length) out.kept.push(", "if (false) out.kept.push("),
+  C('a guess isn\'t told', 'own', "if (did.length && e === guess) out.guessed.push", "if (false) out.guessed.push"),
+  L('a guess isn\'t said', 'own', "r.guessed.map(g =>", "[].map(g =>"),
+  L('what an edit took out is forgotten', 'gone', "name: tidy(e.name), items, takenOut,", "name: tidy(e.name), items,"),
+  C('End takes what the store made active again', 'gone', "active.filter(it => !out.has(s_(it.name).toLowerCase()))", "active"),
+  C('what was taken out is taken for another item', 'gone', "x.active === true && !taken.has(low(x.name))", "x.active === true"),
+  L('End doesn\'t say what stays', 'gone', "if (left) lines.push(", "if (false) lines.push("),
+  L('a name that isn\'t in the list isn\'t said', 'gone', "const unlisted = (rec, plan) => ", "const unlisted = (rec, plan) => '' && "),
+  C('a name in use stops the rename, though it comes free', 'names', "x !== it && after(x) === after(it)", "x !== it && low(x.name) === after(it)"),
+  C('sent on, an older name takes another item', 'names', ".filter(v => !current.has(v)).reverse()", ".reverse()"),
+  L('theirs is found by its name alone', 'two', "trail(it).every((n, i) => trail(x)[i] === n)", "false"),
+  L('no word on why it can\'t be saved', 'two', "(stale ? hq.STALE : '')", "''"),
   C('the store\'s own pack is written over', 'own', "if (s_(it[k]) !== s_(was[k])) {", "if (false) {"),
   C('the store\'s own main vendor is written over', 'own', "if (low(it.primaryVendor) !== low(here(was.vendor))) kept.push", "if (false) kept.push"),
-  C('an item the store renamed is lost', 'own', "if (lost.length === 1 && rest.length === 1) at.set(lost[0], rest[0]);", ""),
+  C('an item the store renamed is lost', 'own', "if (guess) at.set(guess, rest[0]);", ""),
   C('the store\'s own item is the LTO\'s', 'own', "if (p.action === 'edit') return hqLtoEdit(w, p, mine);", "if (p.action === 'edit') return hqLtoEdit(w, p, w.items);"),
   C('the old main vendor stays a backup', 'edit', "if (all(now).indexOf(low(was.vendor)) < 0) drop.push(old);", ""),
   L('a missing vendor isn\'t said', 'own', "(r.missing.length ? ", "(false ? "),

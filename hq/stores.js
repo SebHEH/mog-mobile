@@ -215,7 +215,8 @@
         (!p ? status('del', m.text || 'Reading what is open there…', m.bad) + '<div class="actions" style="justify-content:flex-end"><button type="button" class="btn" data-st-del-cancel="1">Cancel</button></div>' :
         '<ul class="su-list" id="st-del-what" style="margin:0">' +
           li('Its phones and Manage stop: everyone signed in there is signed out, and no PIN opens it, the manager PIN included.') +
-          li('Tonight\'s close and recap don\'t run, so <b>what was counted there today isn\'t ordered</b>.') +
+          (p.pairWas ? li('<b>' + esc(p.pairWas) + '</b> stays open, but this store\'s PIN no longer opens it: from now on only its own PIN and the manager PIN do, and its BOH | FOH switch goes.') : '') +
+          li('No close or recap runs from now on, so <b>what was counted there since the last close isn\'t ordered</b>.') +
           li('HQ leaves it out of every list: LTOs, libraries, vendors and Happy Supply.') +
           li('Nothing is deleted. Bring it back makes it as it was, its PIN included, and the nightly close goes on from that day.') +
           li('The hub shows its tile until the next app update: ask whoever maintains the app.') + '</ul>' +
@@ -635,7 +636,8 @@
       const d = await send(test ? 'retire' : 'archive', { slug, confirm: K.delTyped }, 'del');
       if (!d) { delButton(); return; }
       K.deleted = test ? d : null; K.created = null; K.edited = null; K.delFor = null; K.delPreview = null; K.delTyped = '';
-      K.msg = test ? {} : { list: { text: d.location + ' is archived. It\'s behind Show archived stores, with Bring it back.', bad: false } };
+      K.msg = test ? {} : { list: { text: d.location + ' is archived. It\'s behind Show archived stores, with Bring it back.' +
+        (d.pairWas ? ' ' + d.pairWas + ' opens only with its own PIN and the manager PIN now.' : ''), bad: false } };
       await reloadAfterSave();
       if (hq.S.view === 'stores' && root.scrollTo) root.scrollTo(0, 0);
     }
@@ -645,7 +647,8 @@
       say('list', 'Bringing ' + st.location + ' back…', false); renderStores();
       const d = await send('unarchive', { slug }, 'list');
       if (!d) { renderStores(); return; }
-      K.msg = { list: { text: d.location + ' is back: its PIN opens it again, and tonight\'s close and recap run.', bad: false } };
+      K.msg = { list: { text: d.location + ' is back: its PIN opens it again, and tonight\'s close and recap run.' + (d.pair ? ' It\'s paired with ' + d.pair + ' again: each PIN opens both sides.' : '') +
+        (d.skipped ? ' What was counted there on ' + new Date(d.skipped + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' was never closed: that day has no order log and no recap.' : ''), bad: false } };
       await reloadAfterSave();
       if (hq.S.view === 'stores' && root.scrollTo) root.scrollTo(0, 0);
     }
