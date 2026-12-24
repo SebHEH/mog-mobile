@@ -1457,14 +1457,16 @@ FakeSupabase.prototype.hqStores = function (by, p) {
     const slug = str('slug').trim().toLowerCase(), s = this.stores.get(slug);
     if (!s) return rej('there\'s no store ' + (str('slug').trim() || '(none)'));
     const loc = s.profile.location, W = this.whState();
+    const mate = key => { const o = this.stores.get(this.siblingOf(slug)); return o ? { [key]: o.profile.location } : {}; };
     if (p.p_action === 'unarchive') {
-      const day = this.today();
+      const day = this.today(), skip = {};
       if (s.archivedAt && s.state && s.state.cycleDate < day) {
+        if (Array.from(this.countsIn(s, s.state.cycleDate).values()).some(c => c.onHand != null)) skip.skipped = s.state.cycleDate;
         Object.assign(s.state, { cycleDate: day, dayOfWeek: DAYS[(new Date(day + 'T00:00:00Z').getUTCDay() + 6) % 7], emergencyOverride: false, vendorPicks: {}, todaysLog: [] });
         Object.assign(s, { recapDue: null, recapTries: 0, recapNextAt: null });
       }
       delete s.archivedAt; delete s.archivedBy;
-      return ok({ slug, location: loc, archived: false, cycleDate: s.state ? s.state.cycleDate : null });
+      return ok({ slug, location: loc, archived: false, cycleDate: s.state ? s.state.cycleDate : null, ...mate('pair'), ...skip });
     }
     if (s.isTest) return rej(loc + ' is a test store: delete it instead');
     if (s.archivedAt) return rej(loc + ' is archived already (by ' + s.archivedBy + ')');
@@ -1475,12 +1477,13 @@ FakeSupabase.prototype.hqStores = function (by, p) {
     if (held) return rej(loc + ' has a delivery that isn\'t checked in (' + held + '): check it in first');
     const place = W.locations.filter(l => l.heldStore === slug).map(l => l.name).sort()[0];
     if (place) return rej('the Happy Supply place ' + place + ' is held at ' + loc + ': move it to another store first');
-    if (p.p_action === 'archivePreview') return ok({ slug, location: loc, archived: false });
+    const pairWas = mate('pairWas');
+    if (p.p_action === 'archivePreview') return ok({ slug, location: loc, archived: false, ...pairWas });
     const same = v => v.trim().replace(/[\u2018\u2019]/g, '\'').replace(/\s+/g, ' ').toLowerCase();
     if (same(str('confirm')) !== same(loc)) return rej('type ' + loc + ' to archive it');
     s.archivedAt = nowIso; s.archivedBy = by;
     s.sessions.clear();
-    return ok({ slug, location: loc, archived: true });
+    return ok({ slug, location: loc, archived: true, ...pairWas });
   }
   return rej('HQ can create or edit a store, set a PIN or the manager PIN, or archive a store or delete a test store');
 };
@@ -1575,6 +1578,7 @@ function ltoBefore(ltos, ltoStores, stores, by, lto, changes, nowIso) {
     if (!Array.isArray(lto.stores)) throw new Error('REJECTED: what the edit added at the stores is missing');
     const never = lto.stores.find(x => !ltoStores.some(r => r.ltoId === id && r.slug === x.slug));
     if (never) throw new Error('REJECTED: this LTO never went to ' + (never.slug || '(no store)'));
+    if (!Array.isArray(lto.takenOut || []) || (lto.takenOut || []).length > 2000) throw new Error('REJECTED: the names taken out of an LTO are a list of at most 2000');
   }
   if (act === 'send') {
     concept = lto.concept;
@@ -1643,7 +1647,8 @@ function ltoAfter(ltos, ltoStores, by, lto, out, nowIso) {
       at.vendorsAdded = at.vendorsAdded.concat(x.vendorsAdded || []);
       at.backupsAdded = at.backupsAdded.concat(clone(x.backupsAdded || []));
     }
-    Object.assign(row, { name: String(lto.name).trim(), items: clone(lto.items), editedAt: nowIso, editedBy: by });
+    Object.assign(row, { name: String(lto.name).trim(), items: clone(lto.items), editedAt: nowIso, editedBy: by,
+                         takenOut: clone(lto.takenOut || row.takenOut || []) });
     row.version++;
   } else if (lto.action === 'archive' || lto.action === 'unarchive') {
     if (lto.action === 'archive') Object.assign(row, { archivedAt: nowIso, archivedBy: by });
@@ -1763,7 +1768,10 @@ function hqRolesClean(roles) {
 // today" edits, the override's day picks, presence, and HQ's remembered
 // names (on update cascade). Called once the ops have applied.
 FakeSupabase.prototype.followVendorRenames = function (slug, s, ops) {
+  const H = this.hqState(), low = v => String(v).toLowerCase();
   for (const op of ops) {
+    // v47: a vendor added under exactly HQ's name
+    if (op && op.t === 'vendors' && !op.before && op.after) H.links = H.links.filter(l => !(l.slug === slug && l.givesWay && low(l.hqName) === low(op.after.name)));
     if (!op || op.rename !== 'vendors') continue;
     const from = op.from, to = op.to;
     for (const m of s.counts.values()) {
@@ -1780,14 +1788,19 @@ FakeSupabase.prototype.followVendorRenames = function (slug, s, ops) {
       delete s.state.vendorPicks[from];
     }
     for (const pr of s.presence.values()) if (pr.vendor === from) pr.vendor = to;
-    const H = this.hqState();
     for (const l of H.links) if (l.slug === slug && l.vendor === from) l.vendor = to;
     // mog.hq_links_follow (v47)
-    const low = v => String(v).toLowerCase();
-    H.links = H.links.filter(l => !(l.slug === slug && l.vendor === to && low(l.hqName) === low(to)));
-    if (low(from) !== low(to) && hqNameUsed(H.libraries, H.ltos, s.profile.concept, from) && !H.links.some(l => l.slug === slug && low(l.hqName) === low(from))) {
-      H.links.push({ slug, hqName: from, vendor: to });
+    const moved = v => (v === from ? to : v);
+    for (const r of H.ltoStores) {
+      if (r.slug !== slug) continue;
+      r.vendorsAdded = r.vendorsAdded.map(moved);
+      r.backupsAdded = r.backupsAdded.map(b => Object.assign({}, b, { vendors: (b.vendors || []).map(moved) }));
     }
+    const used = v => hqNameUsed(H.libraries, H.ltos, s.profile.concept, v);
+    H.links = H.links.filter(l => !(l.slug === slug && low(l.hqName) === low(to) && (l.givesWay || (l.vendor === to && used(to)))));
+    if (low(from) === low(to)) continue;
+    if (used(from) && !H.links.some(l => l.slug === slug && low(l.hqName) === low(from))) H.links.push({ slug, hqName: from, vendor: to });
+    for (const l of H.links) if (l.slug === slug && low(l.hqName) === low(from) && l.vendor === to) l.givesWay = true;
   }
 };
 // mog.lto_vendor_after's second half (v47): what HQ remembers under the name.
@@ -1801,7 +1814,7 @@ FakeSupabase.prototype.followHqVendor = function (lto) {
     H.links = H.links.filter(l => l !== k);
     if (lto.how === 'remove' || low(calls) === low(lto.to) || H.links.some(l => l.slug === slug && low(l.hqName) === low(lto.to))) continue;
     if (lto.how === 'merge' && names.some(n => low(n) === low(lto.to))) continue;
-    H.links.push({ slug, hqName: lto.to, vendor: calls });
+    H.links.push({ slug, hqName: lto.to, vendor: calls, givesWay: (!k || !!k.givesWay || low(calls) === low(lto.from)) && !names.some(n => low(n) === low(lto.to)) });
   }
 };
 FakeSupabase.prototype.hqLinks = function () {
@@ -1899,7 +1912,7 @@ FakeSupabase.prototype.handleHq = function (fn, p) {
                      vendorsAdded: clone(r.vendorsAdded), backupsAdded: clone(r.backupsAdded) })) }));
     const managerPin = mp ? { setAt: mp.setAt, setBy: mp.setBy,
                                everyStore: Array.from(this.stores.values()).every(s => s.pins.master === mp.pin) } : null;
-    return ok({ name, schema: 47, managerPin, stores, links: clone(this.hqLinks()).sort((a, b) => (a.hqName < b.hqName ? -1 : a.hqName > b.hqName ? 1 : 0) || (a.slug < b.slug ? -1 : 1)),
+    return ok({ name, schema: 47, managerPin, stores, links: this.hqLinks().map(l => ({ slug: l.slug, hqName: l.hqName, vendor: l.vendor })).sort((a, b) => (a.hqName < b.hqName ? -1 : a.hqName > b.hqName ? 1 : 0) || (a.slug < b.slug ? -1 : 1)),
                 libraries, ltos, recent: recent.slice(0, 50) });
   }
 

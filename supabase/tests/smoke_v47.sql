@@ -8,6 +8,8 @@
 --     no other); one that says what HQ says is dropped; Undo puts names,
 --     items, places and counts back; a save about something else, or a name
 --     that can't be remembered, changes nothing about that store's save;
+--     one remembered by itself goes when the store has a vendor of HQ's name
+--     again, one picked in HQ stays; what an LTO added there follows;
 --   * mog_hq_apply's action `vendor`: rename (libraries, LTO, a store's own
 --     rename, what the others call it), merge (no vendor twice on an item)
 --     and remove; refused, with nothing written, on an older LTO, a taken
@@ -198,6 +200,49 @@ begin
     perform mog.hq_links_follow('zztest47c', 'Sysco', 'Not there');
     perform pg_temp.chk('a name that can''t be remembered raises nothing', pg_temp.links47() = s0, to_jsonb(pg_temp.links47()));
 
+    -- ---- Remembered by itself, it gives way; what an LTO added there follows ----
+    delete from mog.hq_vendor_links where slug = 'zztest47a';
+    r := pg_temp.ren47(ed, 'Sysco', 'Sysco OLD');
+    v_out := pg_temp.links47();
+    r := public.mog_editor_apply(ed, 'Added', 'GM', jsonb_build_array(jsonb_set(vend, '{after,name}', '"Sysco"')));
+    v_out := v_out || ' / ' || pg_temp.links47();
+    r := public.mog_editor_apply(ed, 'Removed', 'GM', jsonb_build_array(jsonb_build_object('t', 'vendors', 'before', mog.editor_current('zztest47a', 'vendors', '{"name": "Sysco"}'), 'after', null)));
+    r := pg_temp.ren47(ed, 'Sysco OLD', 'Sysco');
+    v_ok := (r ->> 'ok')::boolean;
+    perform pg_temp.chk('a store renames its Sysco, then adds a Sysco: HQ no longer remembers the one put aside', v_ok and v_out = 'a:Sysco>Sysco OLD / ', to_jsonb(v_out));
+    insert into mog.hq_vendor_links (slug, hq_name, vendor) values ('zztest47a', 'Sysco', 'Sysco');
+    r := pg_temp.ren47(ed, 'Sysco', 'Sysco OLD');
+    v_out := pg_temp.links47();
+    r := pg_temp.ren47(ed, 'Our own', 'Sysco');
+    v_out := v_out || ' / ' || pg_temp.links47();
+    r := pg_temp.ren47(ed, 'Sysco', 'Our own');
+    delete from mog.hq_vendor_links where slug = 'zztest47a';
+    r := pg_temp.ren47(ed, 'Sysco OLD', 'Sysco');
+    perform pg_temp.chk('the same when HQ had it under its own name, and when another vendor gets that name', (r ->> 'ok')::boolean and v_out = 'a:Sysco>Sysco OLD / ', to_jsonb(v_out));
+    insert into mog.hq_vendor_links (slug, hq_name, vendor) values ('zztest47a', 'Sysco', 'Our own');
+    r := pg_temp.ren47(ed, 'Sysco', 'Sysco DC');
+    r := public.mog_editor_apply(ed, 'Added', 'GM', jsonb_build_array(jsonb_set(vend, '{after,name}', '"Sysco"')));
+    v_out := pg_temp.links47();
+    r := public.mog_editor_apply(ed, 'Removed', 'GM', jsonb_build_array(jsonb_build_object('t', 'vendors', 'before', mog.editor_current('zztest47a', 'vendors', '{"name": "Sysco"}'), 'after', null)));
+    r := pg_temp.ren47(ed, 'Sysco DC', 'Sysco');
+    perform pg_temp.chk('one picked in HQ stays when the store adds a vendor of HQ''s name', (r ->> 'ok')::boolean and v_out = 'a:Sysco>Our own' and pg_temp.links47() = v_out, to_jsonb(v_out));
+    delete from mog.hq_vendor_links where slug = 'zztest47a';
+    insert into mog.hq_vendor_links (slug, hq_name, vendor) values ('zztest47a', 'Nobody', 'Our own');
+    r := pg_temp.ren47(ed, 'Our own', 'Nobody');
+    r := public.mog_editor_undo(ed, (r -> 'data' ->> 'changeId')::bigint, 'GM');
+    perform pg_temp.chk('a remembered name no list uses is there again after a rename onto it and its Undo', (r ->> 'ok')::boolean and pg_temp.links47() = 'a:Nobody>Our own', to_jsonb(pg_temp.links47()));
+    insert into mog.lto_stores (lto_id, slug, sent_by, vendors_added, backups_added)
+      values ('lto_zzsmoke47', 'zztest47a', 'HQ · zz smoke 47', '{Zed,Own}', '[{"id": "ITEM-0001", "name": "Lime", "vendors": ["B&T", "Zed"]}, {"id": "ITEM-0002", "vendors": ["B&T"]}]');
+    r := pg_temp.ren47(ed, 'Zed', 'Zed Farms');
+    c1 := (r -> 'data' ->> 'changeId')::bigint;
+    v_ok := (select vendors_added = '{Zed Farms,Own}' and backups_added = '[{"id": "ITEM-0001", "name": "Lime", "vendors": ["B&T", "Zed Farms"]}, {"id": "ITEM-0002", "vendors": ["B&T"]}]'
+               from mog.lto_stores where lto_id = 'lto_zzsmoke47' and slug = 'zztest47a');
+    r := public.mog_editor_undo(ed, c1, 'GM');
+    perform pg_temp.chk('a vendor or a backup an LTO added is renamed: its roll back finds it under the new name, and after the Undo under the old one',
+      v_ok and (r ->> 'ok')::boolean and (select vendors_added = '{Zed,Own}' and backups_added -> 0 -> 'vendors' = '["B&T", "Zed"]' from mog.lto_stores where lto_id = 'lto_zzsmoke47' and slug = 'zztest47a'), r);
+    delete from mog.lto_stores where lto_id = 'lto_zzsmoke47';
+    delete from mog.hq_vendor_links where slug = 'zztest47a';
+
     -- ---- HQ renames a vendor: refused, nothing written ----
     r := public.mog_hq_apply(p_token => tok, p_changes => '[]', p_links => '[{"slug": "zztest47a", "hqName": "Sysco", "vendor": null}, {"slug": "zztest47a", "hqName": "US Foods", "vendor": null}, {"slug": "zztest47b", "hqName": "Sysco", "vendor": "Sysco Foods"}]');
     s0 := pg_temp.lib47('BOH') || pg_temp.lib47('FOH') || pg_temp.lto47() || pg_temp.links47() || mog.tables_json('zztest47a');
@@ -234,6 +279,8 @@ begin
     perform pg_temp.chk('the ticked store has the new name, in its own change; the others keep theirs, remembered under HQ''s new name',
       (select primary_vendor = 'Sysco Inc' from mog.items where slug = 'zztest47a') and (select by_name = 'HQ · zz smoke 47' from mog.change_log where id = c1)
         and pg_temp.links47() = 'b:Sysco Inc>Sysco Foods c:Sysco Inc>Sysco', to_jsonb(pg_temp.links47()));
+    perform pg_temp.chk('what HQ picked for a store stays picked; what a store simply had gives way to a vendor of the new name',
+      (select string_agg(right(k.slug, 1) || ' ' || k.gives_way, ', ' order by k.slug) = 'b false, c true' from mog.hq_vendor_links k where k.slug like 'zztest47%'), null);
     perform pg_temp.chk('a store of another concept isn''t touched', (select string_agg(name, ',') = 'Sysco' from mog.vendors where slug = 'zztest47x') and pg_temp.links47('zztest47x') = '', null);
     r := public.mog_editor_undo(ed, c1, 'GM');
     perform pg_temp.chk('the store undoes its rename: HQ remembers what it calls it', (r ->> 'ok')::boolean
@@ -318,7 +365,7 @@ begin
       v_ok and r ->> 'error' = 'REJECTED: ' || v_loc || ' has a delivery that isn''t checked in (ZZ47-3): check it in first', r);
     update mog.wh_orders set status = 'received' where number = 'ZZ47-3';
     r := public.mog_hq_stores(tok, 'archivePreview', '{"slug": "zztest47b"}');
-    v_ok := (r ->> 'ok')::boolean and r -> 'data' = jsonb_build_object('slug', 'zztest47b', 'location', v_loc, 'archived', false);
+    v_ok := (r ->> 'ok')::boolean and r -> 'data' = jsonb_build_object('slug', 'zztest47b', 'location', v_loc, 'archived', false, 'pairWas', 'ZZ Leid''s 47 FOH');
     r := public.mog_hq_stores(tok, 'archive', '{"slug": "zztest47b", "confirm": "zztest47b"}');
     perform pg_temp.chk('archive: the look before it, and another name typed, write nothing',
       v_ok and r ->> 'error' = 'REJECTED: type ' || v_loc || ' to archive it' and (select archived_at is null from mog.stores where slug = 'zztest47b')
@@ -327,7 +374,7 @@ begin
              from mog.stores s where s.slug = 'zztest47b');
     r := public.mog_hq_stores(tok, 'archive', jsonb_build_object('slug', 'zztest47b', 'confirm', ' zz  leid' || chr(8217) || 's 47 boh '));
     perform pg_temp.chk('archived with its name typed, other capitals, spaces and apostrophe; nothing else of it changed',
-      (r ->> 'ok')::boolean and (r -> 'data' ->> 'archived')::boolean and (select archived_at is not null and archived_by = 'zz smoke 47' from mog.stores where slug = 'zztest47b')
+      (r ->> 'ok')::boolean and (r -> 'data' ->> 'archived')::boolean and r -> 'data' ->> 'pairWas' = 'ZZ Leid''s 47 FOH' and (select archived_at is not null and archived_by = 'zz smoke 47' from mog.stores where slug = 'zztest47b')
         and s0 = (select to_jsonb(s) || '{"archived_at": null, "archived_by": null}' || '{}' from mog.stores s where s.slug = 'zztest47b')::text || mog.tables_json('zztest47b')::text
           || (select to_jsonb(t)::text from mog.store_state t where t.slug = 'zztest47b') || (select count(*) from mog.counts c where c.slug = 'zztest47b'), r);
     r := public.mog_hq_stores(tok, 'archive', jsonb_build_object('slug', 'zztest47b', 'confirm', v_loc));
@@ -398,6 +445,7 @@ begin
     v_ok := v_ok and r ->> 'error' = 'CONFLICT' and r ->> 'detail' = 'LTO "ZZ Two" was changed since HQ loaded it (by HQ · zz smoke 47)';
     v_ok := v_ok and pg_temp.do47(tok, 'edit', t0 || '{"items": []}') ->> 'error' like 'REJECTED: an LTO''s items are a list of 1 to 200'
       and pg_temp.do47(tok, 'edit', t0 || '{"name": " "}') ->> 'error' like 'REJECTED: an LTO needs a name%' and pg_temp.do47(tok, 'edit', t0 || jsonb_build_object('name', repeat('x', 81))) ->> 'error' like 'REJECTED: an LTO needs a name%'
+      and pg_temp.do47(tok, 'edit', t0 || '{"takenOut": "Mango"}') ->> 'error' like 'REJECTED: the names taken out of an LTO are a list%'
       and pg_temp.do47(tok, 'edit', t0 || '{"stores": [{"slug": "zztest47c"}]}') ->> 'error' = 'REJECTED: this LTO never went to zztest47c'
       and pg_temp.do47(tok, 'edit', t0, '[{"slug": "zztest47c", "label": "x", "ops": [{"t": "x"}]}]') ->> 'error' = 'REJECTED: LTO "ZZ Two" never went to zztest47c'
       and pg_temp.do47(tok, 'archive') ->> 'error' = 'REJECTED: LTO "ZZ Two" is running: end it first';
@@ -408,7 +456,7 @@ begin
       from (values ('zztest47a', 'ITEM-0047', '{"pack": "EA"}'::jsonb)) x(slug, id, to_);
     va := va || (select jsonb_build_array(jsonb_build_object('slug', 'zztest47b', 'label', 'x', 'ops', jsonb_build_array(jsonb_build_object('t', 'items', 'key', 'ITEM-0009',
              'before', mog.editor_current('zztest47b', 'items', '{"id": "ITEM-0009"}'), 'after', mog.editor_current('zztest47b', 'items', '{"id": "ITEM-0009"}') || '{"pack": "BX"}')))));
-    r := pg_temp.do47(tok, 'edit', t0, va);
+    r := pg_temp.do47(tok, 'edit', t0 || '{"takenOut": ["Old one", "Older"]}', va);
     perform pg_temp.chk('LTO edit: its name, items and version, and the change at its stores, an archived one too',
       (r ->> 'ok')::boolean and r -> 'data' -> 'lto' = '{"id": "lto_zzsmoke47b", "status": "running", "version": 2}'
         and (select l.name = 'ZZ Two B' and l.items = t0 -> 'items' and l.edited_by = 'HQ · zz smoke 47' and l.status_by is null from mog.ltos l where l.id = 'lto_zzsmoke47b')
@@ -429,11 +477,14 @@ begin
     select l into va from jsonb_array_elements(public.mog_hq_data(tok) -> 'data' -> 'ltos') l where l ->> 'id' = 'lto_zzsmoke47b';
     perform pg_temp.chk('a finished LTO is archived and brought back, at its version, still ended; an ended one isn''t edited',
       v_ok and (r ->> 'ok')::boolean and not va ? 'archivedAt' and va ->> 'status' = 'ended', r);
+    perform pg_temp.chk('HQ reads the names an edit took out, and not on an LTO nobody edited', va -> 'takenOut' = '["Old one", "Older"]'
+      and exists (select 1 from jsonb_array_elements(public.mog_hq_data(tok) -> 'data' -> 'ltos') l where l ->> 'id' = 'lto_zzsmoke47' and not l ? 'takenOut'), va);
 
     -- ---- The store brought back after some days (17) ----
     r := public.mog_hq_stores(tok, 'unarchive', '{"slug": "zztest47b"}');
-    perform pg_temp.chk('brought back after some days: it goes on from today, with no close or recap of the days before',
-      (r ->> 'ok')::boolean and r -> 'data' ->> 'cycleDate' = to_char(today, 'YYYY-MM-DD') and pg_temp.due47(now()) = '' and pg_temp.prob47(now()) = ''
+    perform pg_temp.chk('brought back after some days: it goes on from today, with no close or recap of the days before; the day with counts, and its pair, are named',
+      (r ->> 'ok')::boolean and r -> 'data' ->> 'cycleDate' = to_char(today, 'YYYY-MM-DD') and r -> 'data' ->> 'skipped' = to_char(today - 3, 'YYYY-MM-DD')
+        and r -> 'data' ->> 'pair' = 'ZZ Leid''s 47 FOH' and pg_temp.due47(now()) = '' and pg_temp.prob47(now()) = ''
         and (select cycle_date = today and day_of_week = to_char(today, 'Dy') and not emergency_override and todays_log = '[]' and recap_due is null from mog.store_state where slug = 'zztest47b')
         and not exists (select 1 from mog.order_log where slug = 'zztest47b'), r);
     perform pg_temp.chk('and the next midnight closes it', pg_temp.due47(now() + interval '24 hours') = 'close', to_jsonb(pg_temp.due47(now() + interval '24 hours')));
@@ -443,7 +494,7 @@ begin
     update mog.store_state set recap_due = today - 1, emergency_override = true, todays_log = '[1]' where slug = 'zztest47b';
     t0 := (select to_jsonb(t) from mog.store_state t where t.slug = 'zztest47b');
     r := public.mog_hq_stores(tok, 'unarchive', '{"slug": "zztest47b"}');
-    v_ok := (r ->> 'ok')::boolean and t0 = (select to_jsonb(t) from mog.store_state t where t.slug = 'zztest47b');
+    v_ok := (r ->> 'ok')::boolean and not r -> 'data' ? 'skipped' and t0 = (select to_jsonb(t) from mog.store_state t where t.slug = 'zztest47b');
     r := public.mog_hq_stores(tok, 'archive', jsonb_build_object('slug', 'zztest47b', 'confirm', v_loc));
     v_ok := v_ok and (r ->> 'ok')::boolean;
     r := public.mog_hq_stores(tok, 'unarchive', '{"slug": "zztest47b"}');

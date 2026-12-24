@@ -31,11 +31,15 @@
 --         afterwards (an item HQ hadn't loaded).
 --   * A store renames a vendor (Manage, HQ, an Undo: all in
 --     mog.editor_apply_ops): a remembered name of it follows, as before (on
---     update cascade). New: one that now says what HQ says too is dropped, and
---     when nothing was remembered for the old name and it is an HQ name of the
---     store's concept (a library or a running LTO has it), it is remembered
---     under the new one. The store's answer, its change log and Undo are as
---     before, and nothing in here can make its save fail.
+--     update cascade). New: one of a name HQ uses that now says what HQ says too is
+--     dropped, and when nothing was remembered for the old name and it is an HQ
+--     name of the store's concept (a library or a running LTO has it), it is
+--     remembered under the new one. A name remembered by itself like that
+--     (`gives_way`; one picked in HQ isn't) goes again when the store gets a
+--     vendor of exactly HQ's name. What an LTO added at the store
+--     (mog.lto_stores) follows the rename, so a roll back still finds it. The
+--     store's answer, its change log and Undo are as before, and nothing in
+--     here can make its save fail.
 --   * mog_hq_apply locks the stores of p_links and, for this action, every
 --     store of the concept too, so that it and a store's rename wait for each
 --     other in one order.
@@ -61,7 +65,10 @@
 --       - nothing it has is changed: PIN, flags, items, counts, orders.
 --     Brought back it is as it was. When its day is over by then, it goes on
 --     from today: the days in between, and a recap still owed, are left.
---     The manager PIN is still set at an archived store.
+--     The manager PIN is still set at an archived store. Its other side opens
+--     only with its own PIN from then on (`pairWas` in the answer, `pair` once
+--     it's back), and a day it had counts for that is never closed is named
+--     (`skipped`).
 --
 -- ---- 18: an LTO edited, and archived ----
 --
@@ -70,7 +77,9 @@
 --       `edit`       a running one: its name and items as they become, and in
 --                    `stores` the vendors and backups this added there, on top
 --                    of what sending it added. The stores' own changes are in
---                    p_changes, only at stores it went to;
+--                    p_changes, only at stores it went to. `takenOut`: the
+--                    names of the items edits took out, kept in
+--                    mog.ltos.taken_out (a store's item keeps the LTO's id);
 --       `archive`, `unarchive`  a finished one: mog.ltos.archived_at and
 --                    archived_by. Nothing at a store changes.
 --
@@ -88,7 +97,8 @@
 -- Adds: mog.lto_swap_vendor, mog.hq_name_used, mog.hq_links_follow,
 -- mog.lto_vendor_before, mog.lto_vendor_after, mog.store_archive,
 -- mog.store_unarchive; mog.stores.archived_at and archived_by; mog.ltos
--- .archived_at, archived_by, edited_at and edited_by.
+-- .archived_at, archived_by, edited_at, edited_by and taken_out;
+-- mog.hq_vendor_links.gives_way.
 --
 -- Rollback: bring back every archived store first (select slug from mog.stores
 -- where archived_at is not null), then the replaced functions from the files
@@ -110,6 +120,8 @@ alter table mog.ltos   add column if not exists archived_at timestamptz;   -- nu
 alter table mog.ltos   add column if not exists archived_by text;
 alter table mog.ltos   add column if not exists edited_at   timestamptz;   -- the last edit while it ran
 alter table mog.ltos   add column if not exists edited_by   text;
+alter table mog.ltos   add column if not exists taken_out   text[] not null default '{}';   -- names of items edits took out
+alter table mog.hq_vendor_links add column if not exists gives_way boolean not null default false;   -- remembered by itself
 
 
 -- ---------------------------------------------------------------------
@@ -153,20 +165,37 @@ as $$
 $$;
 
 -- A store renamed a vendor, and its remembered names followed (on update
--- cascade). One that now says what HQ says is dropped; an HQ name the store no
--- longer has is remembered under the new one. The store's save never fails
--- for what HQ remembers.
+-- cascade). One that HQ uses and that now says what HQ says is dropped (one it
+-- doesn't use stays, so an Undo finds it); an HQ name the store no longer has
+-- is remembered under the new one, until the store has a vendor of that name
+-- again (gives_way). What an LTO added there follows. The store's save never
+-- fails for what HQ remembers.
 create or replace function mog.hq_links_follow(p_slug text, p_from text, p_to text)
 returns void
 language plpgsql volatile
 set search_path = ''
 as $$
 begin
-  delete from mog.hq_vendor_links k where k.slug = p_slug and k.vendor = p_to and lower(k.hq_name) = lower(p_to);
-  insert into mog.hq_vendor_links (slug, hq_name, vendor)
-  select s.slug, p_from, p_to from mog.stores s
-   where s.slug = p_slug and lower(p_from) <> lower(p_to) and mog.hq_name_used(s.concept, p_from)
-  on conflict do nothing;
+  update mog.lto_stores t
+     set vendors_added = array_replace(t.vendors_added, p_from, p_to),
+         backups_added = (select coalesce(jsonb_agg(case when (e.x -> 'vendors') ? p_from
+                                   then e.x || jsonb_build_object('vendors', to_jsonb(array_replace(mog.json_text_array(e.x -> 'vendors'), p_from, p_to)))
+                                   else e.x end order by e.n), '[]'::jsonb)
+                            from jsonb_array_elements(t.backups_added) with ordinality e(x, n))
+   where t.slug = p_slug
+     and (p_from = any (t.vendors_added) or exists (select 1 from jsonb_array_elements(t.backups_added) b where (b -> 'vendors') ? p_from));
+  delete from mog.hq_vendor_links k
+   where k.slug = p_slug and lower(k.hq_name) = lower(p_to)
+     and (k.gives_way or (k.vendor = p_to and (select mog.hq_name_used(s.concept, p_to) from mog.stores s where s.slug = p_slug)));
+  if lower(p_from) <> lower(p_to) then
+    insert into mog.hq_vendor_links (slug, hq_name, vendor)
+    select s.slug, p_from, p_to from mog.stores s
+     where s.slug = p_slug and mog.hq_name_used(s.concept, p_from)
+    on conflict do nothing;
+    -- The one just made, or one that said the same as HQ until now.
+    update mog.hq_vendor_links k set gives_way = true
+     where k.slug = p_slug and lower(k.hq_name) = lower(p_from) and k.vendor = p_to;
+  end if;
 exception when others then
   raise warning 'hq_links_follow % % to %: %', p_slug, p_from, p_to, sqlerrm;
 end;
@@ -178,7 +207,8 @@ $$;
 -- its main vendor does; a vendor removed empties it (on delete set null).
 -- v44: no change leaves a count-list row its item shouldn't have (audit
 -- #130), or deletes a vendor or an area that still has items (#129).
--- v47: what HQ remembers of a renamed vendor (mog.hq_links_follow).
+-- v47: what HQ remembers of a renamed vendor (mog.hq_links_follow), and a
+-- vendor added under exactly HQ's name.
 create or replace function mog.editor_apply_ops(p_slug text, p_ops jsonb)
 returns void
 language plpgsql volatile security definer
@@ -345,6 +375,7 @@ begin
                 array(select m.x::numeric from jsonb_array_elements_text(coalesce(v_a -> 'mults', '[0,0,0,0,0,0,0]')) with ordinality m(x, o) order by m.o),
                 nullif(v_a ->> 'cutoff', ''), mog.vendor_contact_clean(v_a -> 'contact'),
                 mog.vendor_me_name_clean(v_a ->> 'meName'));
+        delete from mog.hq_vendor_links k where k.slug = p_slug and k.gives_way and lower(k.hq_name) = lower(v_a ->> 'name');
       else
         update mog.vendors
            set mults = array(select m.x::numeric from jsonb_array_elements_text(coalesce(v_a -> 'mults', '[0,0,0,0,0,0,0]')) with ordinality m(x, o) order by m.o),
@@ -462,7 +493,7 @@ begin
   if lower(v_to) is distinct from lower(v_from) and mog.hq_name_used(v_concept, v_from) then
     raise exception 'CONFLICT: a library has "%" on an item HQ hadn''t loaded', v_from;
   end if;
-  for r in select s.slug, coalesce(k.vendor, v.name) as calls
+  for r in select s.slug, coalesce(k.vendor, v.name) as calls, k.gives_way as by_itself
              from mog.stores s
              left join mog.hq_vendor_links k on k.slug = s.slug and lower(k.hq_name) = lower(v_from)
              left join mog.vendors v on v.slug = s.slug and lower(v.name) = lower(v_from)
@@ -471,7 +502,11 @@ begin
     delete from mog.hq_vendor_links k where k.slug = r.slug and lower(k.hq_name) = lower(v_from);
     if v_how <> 'remove' and lower(r.calls) <> lower(v_to)
        and (v_how = 'rename' or not exists (select 1 from mog.vendors v where v.slug = r.slug and lower(v.name) = lower(v_to))) then
-      insert into mog.hq_vendor_links (slug, hq_name, vendor) values (r.slug, v_to, r.calls) on conflict do nothing;
+      -- A name picked in HQ stays picked; one the store simply had gives way.
+      insert into mog.hq_vendor_links (slug, hq_name, vendor, gives_way)
+      values (r.slug, v_to, r.calls, (coalesce(r.by_itself, true) or lower(r.calls) = lower(v_from))
+              and not exists (select 1 from mog.vendors v where v.slug = r.slug and lower(v.name) = lower(v_to)))
+      on conflict do nothing;
     end if;
   end loop;
 end;
@@ -541,6 +576,9 @@ begin
     end if;
     if jsonb_typeof(p_lto -> 'stores') is distinct from 'array' then
       raise exception 'REJECTED: what the edit added at the stores is missing';
+    end if;
+    if jsonb_typeof(coalesce(p_lto -> 'takenOut', '[]'::jsonb)) <> 'array' or jsonb_array_length(coalesce(p_lto -> 'takenOut', '[]'::jsonb)) > 2000 then
+      raise exception 'REJECTED: the names taken out of an LTO are a list of at most 2000';
     end if;
     select s ->> 'slug' into v_bad from jsonb_array_elements(p_lto -> 'stores') s
      where not exists (select 1 from mog.lto_stores x where x.lto_id = v_id and x.slug = s ->> 'slug') limit 1;
@@ -622,7 +660,7 @@ $$;
 -- standard: the new status. Returns { id, status, version }, or null.
 -- Schema v47: vendor: mog.lto_vendor_after; edit: the name, the items, and what
 -- the edit added at a store on top of what sending it added (a roll back takes
--- both off); archive and unarchive.
+-- both off), and the names it took out; archive and unarchive.
 create or replace function mog.lto_after(p_by text, p_lto jsonb, p_out jsonb)
 returns jsonb
 language plpgsql volatile security definer
@@ -666,6 +704,7 @@ begin
     end loop;
     update mog.ltos l
        set name = mog.js_trim(p_lto ->> 'name'), items = p_lto -> 'items',
+           taken_out = case when p_lto ? 'takenOut' then mog.json_text_array(p_lto -> 'takenOut') else l.taken_out end,
            edited_at = now(), edited_by = p_by, version = l.version + 1
      where l.id = v_id;
   elsif v_act in ('archive', 'unarchive') then
@@ -836,7 +875,7 @@ $$;
 -- v12's read, plus every LTO with the stores it went to; v26 HQ → Stores'
 -- fields; v40 who last edited each store; v46 each library item's id and older names;
 -- v47 `schema`, this file's number, and on an archived store or LTO, and an edited
--- LTO, when and by whom (not there otherwise).
+-- LTO, when and by whom, and what edits took out of it (not there otherwise).
 create or replace function public.mog_hq_data(p_token text)
 returns jsonb
 language plpgsql stable security definer
@@ -899,7 +938,7 @@ begin
              || case when l.archived_at is null then '{}'::jsonb
                      else jsonb_build_object('archivedAt', l.archived_at, 'archivedBy', l.archived_by) end
              || case when l.edited_at is null then '{}'::jsonb
-                     else jsonb_build_object('editedAt', l.edited_at, 'editedBy', l.edited_by) end
+                     else jsonb_build_object('editedAt', l.edited_at, 'editedBy', l.edited_by, 'takenOut', to_jsonb(l.taken_out)) end
              order by l.created_at desc, l.id)
         from mog.ltos l), '[]'::jsonb),
     'recent', coalesce((
@@ -1037,7 +1076,8 @@ $$;
 -- HQ archives a real store that closed (HQ audit P1, 17). p_confirm null: only
 -- the checks, for the step before it. Everything the store has stays, its PIN
 -- and its switches too; its sessions end here. A second press after a lost
--- answer finds it archived and says so.
+-- answer finds it archived and says so. pairWas: its other side, which only its
+-- own PIN opens from then on.
 create or replace function mog.store_archive(p_by text, p_slug text, p_confirm text)
 returns jsonb
 language plpgsql volatile
@@ -1046,6 +1086,7 @@ as $$
 declare
   s      mog.stores%rowtype;
   v_what text;
+  v_pair jsonb;
 begin
   select * into s from mog.stores where slug = lower(btrim(coalesce(p_slug, ''))) for update;
   if not found then
@@ -1071,8 +1112,9 @@ begin
   if v_what is not null then
     raise exception 'REJECTED: the Happy Supply place % is held at %: move it to another store first', v_what, s.location;
   end if;
+  v_pair := coalesce((select jsonb_build_object('pairWas', o.location) from mog.stores o where o.slug = mog.store_sibling(s.slug)), '{}'::jsonb);
   if p_confirm is null then
-    return jsonb_build_object('slug', s.slug, 'location', s.location, 'archived', false);
+    return jsonb_build_object('slug', s.slug, 'location', s.location, 'archived', false) || v_pair;
   end if;
   -- A curly or a straight apostrophe is the same to the person typing.
   if lower(regexp_replace(translate(btrim(p_confirm), chr(8216) || chr(8217), ''''''), '\s+', ' ', 'g'))
@@ -1081,22 +1123,25 @@ begin
   end if;
   update mog.stores set archived_at = now(), archived_by = p_by where slug = s.slug;
   delete from mog.sessions where slug = s.slug;
-  return jsonb_build_object('slug', s.slug, 'location', s.location, 'archived', true);
+  return jsonb_build_object('slug', s.slug, 'location', s.location, 'archived', true) || v_pair;
 end;
 $$;
 
 -- Back as it was. Archived and brought back on one day, nothing else changes.
 -- Else the store's day is over and its phones were off: it goes on from today,
 -- as a new cycle starts (mog.close_cycle), and no close or recap of the days
--- before runs. Pressed again after a lost answer it changes nothing.
+-- before runs: `skipped` is the day it was in, when it has counts of it.
+-- `pair` is its other side again. Pressed again after a lost answer it changes
+-- nothing.
 create or replace function mog.store_unarchive(p_by text, p_slug text)
 returns jsonb
 language plpgsql volatile
 set search_path = ''
 as $$
 declare
-  s     mog.stores%rowtype;
-  v_day date;
+  s      mog.stores%rowtype;
+  v_day  date;
+  v_skip date;
 begin
   select * into s from mog.stores where slug = lower(btrim(coalesce(p_slug, ''))) for update;
   if not found then
@@ -1104,6 +1149,9 @@ begin
   end if;
   if s.archived_at is not null then
     v_day := mog.night_local(s.slug, now())::date;
+    select t.cycle_date into v_skip from mog.store_state t
+     where t.slug = s.slug and t.cycle_date < v_day
+       and exists (select 1 from mog.counts c where c.slug = t.slug and c.cycle_date = t.cycle_date and c.on_hand is not null);
     update mog.store_state
        set cycle_date = v_day, day_of_week = to_char(v_day, 'Dy'), emergency_override = false,
            vendor_picks = '{}'::jsonb, todays_log = '[]'::jsonb, updated_at = now(),
@@ -1112,7 +1160,9 @@ begin
     update mog.stores set archived_at = null, archived_by = null where slug = s.slug;
   end if;
   return jsonb_build_object('slug', s.slug, 'location', s.location, 'archived', false,
-    'cycleDate', (select to_char(t.cycle_date, 'YYYY-MM-DD') from mog.store_state t where t.slug = s.slug));
+    'cycleDate', (select to_char(t.cycle_date, 'YYYY-MM-DD') from mog.store_state t where t.slug = s.slug))
+    || coalesce((select jsonb_build_object('pair', o.location) from mog.stores o where o.slug = mog.store_sibling(s.slug)), '{}'::jsonb)
+    || case when v_skip is null then '{}'::jsonb else jsonb_build_object('skipped', to_char(v_skip, 'YYYY-MM-DD')) end;
 end;
 $$;
 

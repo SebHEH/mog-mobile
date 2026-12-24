@@ -4,8 +4,8 @@
   {
    "name": "no name is remembered",
    "file": "schema_v47.sql",
-   "old": "  insert into mog.hq_vendor_links (slug, hq_name, vendor)\n  select s.slug, p_from, p_to from mog.stores s\n   where s.slug = p_slug and",
-   "new": "  insert into mog.hq_vendor_links (slug, hq_name, vendor)\n  select s.slug, p_from, p_to from mog.stores s\n   where false and",
+   "old": "    select s.slug, p_from, p_to from mog.stores s\n     where s.slug = p_slug and mog.hq_name_used(s.concept, p_from)",
+   "new": "    select s.slug, p_from, p_to from mog.stores s\n     where false and mog.hq_name_used(s.concept, p_from)",
    "count": 1,
    "row": "nothing remembered: HQ"
   },
@@ -20,24 +20,24 @@
   {
    "name": "a name HQ and the store share is kept",
    "file": "schema_v47.sql",
-   "old": "delete from mog.hq_vendor_links k where k.slug = p_slug and k.vendor = p_to",
-   "new": "delete from mog.hq_vendor_links k where false and k.vendor = p_to",
+   "old": "and (k.gives_way or (k.vendor = p_to and (select",
+   "new": "and (false or (false and (select",
    "count": 1,
    "row": "the first one's Undo"
   },
   {
    "name": "every name is remembered, HQ's or not",
    "file": "schema_v47.sql",
-   "old": "and lower(p_from) <> lower(p_to) and mog.hq_name_used(s.concept, p_from)",
-   "new": "and lower(p_from) <> lower(p_to)",
+   "old": "    select s.slug, p_from, p_to from mog.stores s\n     where s.slug = p_slug and mog.hq_name_used(s.concept, p_from)",
+   "new": "    select s.slug, p_from, p_to from mog.stores s\n     where s.slug = p_slug",
    "count": 1,
    "row": "a vendor HQ has no name for"
   },
   {
    "name": "other capitals are remembered",
    "file": "schema_v47.sql",
-   "old": "and lower(p_from) <> lower(p_to) and mog.hq_name_used(s.concept, p_from)",
-   "new": "and mog.hq_name_used(s.concept, p_from)",
+   "old": "  if lower(p_from) <> lower(p_to) then\n    insert into mog.hq_vendor_links",
+   "new": "  if true then\n    insert into mog.hq_vendor_links",
    "count": 1,
    "row": "a vendor HQ has no name for"
   },
@@ -55,7 +55,7 @@
    "old": "or exists (select 1 from unnest(i.backups) b where lower(b) = lower(p_name))",
    "new": "",
    "count": 1,
-   "row": "and its Undo puts both back"
+   "row": "a rename onto the name HQ remembers it by"
   },
   {
    "name": "any store of any concept",
@@ -252,8 +252,8 @@
   {
    "name": "its sessions stay",
    "file": "schema_v47.sql",
-   "old": "  delete from mog.sessions where slug = s.slug;\n  return jsonb_build_object('slug', s.slug, 'location', s.location, 'archived', true);",
-   "new": "  return jsonb_build_object('slug', s.slug, 'location', s.location, 'archived', true);",
+   "old": "  delete from mog.sessions where slug = s.slug;\n  return jsonb_build_object('slug', s.slug, 'location', s.location, 'archived', true) || v_pair;",
+   "new": "  return jsonb_build_object('slug', s.slug, 'location', s.location, 'archived', true) || v_pair;",
    "count": 1,
    "row": "the sessions on its phones"
   },
@@ -520,6 +520,94 @@
    "new": "     where slug = s.slug;",
    "count": 1,
    "row": "brought back on the day"
+  },
+  {
+   "name": "a name put aside stays remembered",
+   "file": "schema_v47.sql",
+   "old": "        delete from mog.hq_vendor_links k where k.slug = p_slug and k.gives_way and lower(k.hq_name) = lower(v_a ->> 'name');\n",
+   "new": "",
+   "count": 1,
+   "row": "a store renames its Sysco, then adds"
+  },
+  {
+   "name": "one that said what HQ says doesn't give way",
+   "file": "schema_v47.sql",
+   "old": "    update mog.hq_vendor_links k set gives_way = true\n     where k.slug",
+   "new": "    update mog.hq_vendor_links k set gives_way = true\n     where false and k.slug",
+   "count": 1,
+   "row": "the same when HQ had it under its own name"
+  },
+  {
+   "name": "a rename onto HQ's name leaves the one put aside",
+   "file": "schema_v47.sql",
+   "old": "and (k.gives_way or (k.vendor = p_to",
+   "new": "and (false or (k.vendor = p_to",
+   "count": 1,
+   "row": "the same when HQ had it under its own name"
+  },
+  {
+   "name": "one picked in HQ gives way",
+   "file": "schema_v47.sql",
+   "old": "where k.slug = p_slug and k.gives_way and lower(k.hq_name) = lower(v_a",
+   "new": "where k.slug = p_slug and lower(k.hq_name) = lower(v_a",
+   "count": 1,
+   "row": "one picked in HQ stays"
+  },
+  {
+   "name": "a name no list uses is dropped",
+   "file": "schema_v47.sql",
+   "old": "k.vendor = p_to and (select mog.hq_name_used(s.concept, p_to) from mog.stores s where s.slug = p_slug)",
+   "new": "k.vendor = p_to",
+   "count": 1,
+   "row": "a remembered name no list uses"
+  },
+  {
+   "name": "what an LTO added keeps the old name",
+   "file": "schema_v47.sql",
+   "old": "   where t.slug = p_slug\n     and (p_from = any",
+   "new": "   where false\n     and (p_from = any",
+   "count": 1,
+   "row": "a vendor or a backup an LTO added"
+  },
+  {
+   "name": "the backups an LTO added keep the old name",
+   "file": "schema_v47.sql",
+   "old": "case when (e.x -> 'vendors') ? p_from\n",
+   "new": "case when false\n",
+   "count": 1,
+   "row": "a vendor or a backup an LTO added"
+  },
+  {
+   "name": "HQ's rename makes a picked name give way",
+   "file": "schema_v47.sql",
+   "old": "(coalesce(r.by_itself, true) or lower(r.calls)",
+   "new": "(true or lower(r.calls)",
+   "count": 1,
+   "row": "what HQ picked for a store stays picked"
+  },
+  {
+   "name": "the other side isn't named",
+   "file": "schema_v47.sql",
+   "old": "from mog.stores o where o.slug = mog.store_sibling(s.slug)), '{}'::jsonb);\n  if p_confirm",
+   "new": "from mog.stores o where false), '{}'::jsonb);\n  if p_confirm",
+   "count": 1,
+   "row": "archive: the look before it"
+  },
+  {
+   "name": "a day never closed isn't named",
+   "file": "schema_v47.sql",
+   "old": "case when v_skip is null then",
+   "new": "case when true then",
+   "count": 1,
+   "row": "brought back after some days"
+  },
+  {
+   "name": "what an edit took out isn't kept",
+   "file": "schema_v47.sql",
+   "old": "case when p_lto ? 'takenOut' then",
+   "new": "case when false then",
+   "count": 1,
+   "row": "HQ reads the names an edit took out"
   }
  ]
 }
