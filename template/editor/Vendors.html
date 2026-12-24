@@ -108,7 +108,7 @@
     .pn-spacer { margin-right: auto; }
     .pn-btn { height: 40px; padding: 0 16px; border: 1px solid rgba(0,0,0,0.18); border-radius: 10px; background: #fff; font-weight: 600; cursor: pointer; }
     .pn-btn.primary { border: 0; background: var(--web-accent, #2d8c6b); color: var(--web-accent-text, #fff); font-weight: 700; }
-    .pn-btn:disabled { opacity: 0.5; cursor: default; }
+    .pn-btn:disabled, .pn-danger:disabled { opacity: 0.5; cursor: default; }
 
     /* A narrow window: the panel covers the list. align-self, or the panel
        is as tall as its fields and Save sits below the window (audit #143). */
@@ -217,7 +217,7 @@
     }
 
     // ---- State ----
-    var S = { vendors: [], loaded: false, panel: null, draft: null, base: '', dirty: false, busy: false,
+    var S = { vendors: [], loaded: false, panel: null, draft: null, base: '', dirty: false, busy: false, saving: null,
               adv: false };   // adv: the panel's Advanced section is open (not part of the draft)
 
     function byName(n) { for (var i = 0; i < S.vendors.length; i++) if (S.vendors[i].name === n) return S.vendors[i]; return null; }
@@ -311,9 +311,14 @@
       mgeSetLeaveGuard_(S.dirty ? function (proceed) { guard(proceed); } : null);
       var save = document.getElementById('pn-save');
       if (save) save.disabled = S.busy || (S.panel.mode === 'edit' && !S.dirty);
+      var body = document.getElementById('pn-body');
+      if (body) body.inert = S.busy;   // typed while a save is out, it was gone once it answered (audit #156)
+      ['pn-cancel', 'pn-remove'].forEach(function (id) { var b = document.getElementById(id); if (b) b.disabled = S.busy; });
     }
-    // Unsaved edits ask first: Save, Don't save, or Cancel.
+    // Unsaved edits ask first: Save, Don't save, or Cancel. While a save is out,
+    // its answer comes first, as on Items (audit #155).
     function guard(proceed) {
+      if (S.busy) { S.saving.then(function (ok) { if (ok !== false || S.dirty) guard(proceed); }); return; }
       if (!S.dirty) { proceed(); return; }
       mgeGuard3_({
         title: { en: 'Save your changes?', es: '¿Guardar los cambios?' },
@@ -322,7 +327,7 @@
           : { en: 'You changed this vendor and haven’t saved it.', es: 'Cambiaste este proveedor y no lo guardaste.' },
         saveLabel: S.panel && S.panel.mode === 'add' ? { en: 'Add vendor', es: 'Agregar proveedor' } : undefined,
         onSave: function () { save().then(function (ok) { if (ok) proceed(); }); },
-        onDiscard: function () { S.dirty = false; mgeSetLeaveGuard_(null); proceed(); }
+        onDiscard: function () { setDraft(JSON.parse(S.base)); renderPanel(); proceed(); }
       });
     }
     function setDraft(d) { S.draft = d; S.base = JSON.stringify(d); S.dirty = false; mgeSetLeaveGuard_(null); }
@@ -388,7 +393,7 @@
         '<button type="button" class="pn-icon" id="pn-close" aria-label="' + esc(T('Close', 'Cerrar')) + '">' + icon('close') + '</button></div>' +
         '<h2 class="pn-title">' + esc(edit ? v.name : T('Add a vendor', 'Agregar un proveedor')) + '</h2></div>';
 
-      h += '<div class="pn-body">';
+      h += '<div class="pn-body" id="pn-body">';
       h += '<label class="pn-field">' + esc(T('Name', 'Nombre')) +
         '<input type="text" id="pn-name" maxlength="100" value="' + esc(d.name) + '" placeholder="' + esc(T('e.g. Happy Supply', 'ej. Happy Supply')) + '"></label>';
       // A rename (schema v15) carries the vendor's items, count lists and
@@ -483,7 +488,7 @@
                       meName: String(d.meName || '').trim(), contact: contact };
       if (edit && newName !== name) payload.newName = newName;
       S.busy = true; markDirty(); setStatus(T('Saving…', 'Guardando…'));
-      return call('commitSaveVendor', payload).then(function (res) {
+      return S.saving = call('commitSaveVendor', payload).then(function (res) {
         return reload().then(function () {
           S.busy = false;
           S.panel = { mode: 'edit', name: res.name };
@@ -513,15 +518,26 @@
         confirmLabel: { en: 'Remove', es: 'Quitar' }, danger: true,
         onConfirm: function () {
           S.busy = true; markDirty();
-          call('commitRemoveVendor', v.name).then(function () {
+          S.saving = call('commitRemoveVendor', v.name).then(function () {
             S.panel = null; S.draft = null; S.dirty = false; S.busy = false; mgeSetLeaveGuard_(null);
             return reload().then(function () { renderPanel(); toast(T('Removed ' + v.name + '.', 'Se quitó ' + v.name + '.')); });
-          }, function (err) { S.busy = false; markDirty(); setStatus(errText(err), 'err'); });
+          }, function (err) { S.busy = false; markDirty(); setStatus(errText(err), 'err'); return false; });
         }
       });
     }
     function reload() {
-      return call('getVendorsPage').then(function (list) { S.vendors = list || []; renderAlert(); renderTable(); });
+      return call('getVendorsPage').then(function (list) {
+        S.vendors = list || [];
+        // The open vendor follows a fresh list while nothing is typed: a save sends
+        // the whole vendor, so what was drawn before would go back over what
+        // someone else saved meanwhile (audit #144).
+        if (S.panel && S.panel.mode === 'edit' && !S.dirty) {
+          var v = byName(S.panel.name);
+          if (v) setDraft(draftFrom(v));
+          renderPanelKeep();
+        }
+        renderAlert(); renderTable();
+      });
     }
 
     // ---- Small things ----

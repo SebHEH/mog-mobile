@@ -29,6 +29,11 @@
 //     edits with Save drawn on, and load fresh with none; a half-typed rename
 //     counts as unsaved; Escape over the import sheet leaves the item under it
 //     open, and the sheet unsaved (audit #138)
+//   - open: the open item or vendor follows a fresh list, unless something is
+//     typed in it; a bulk change asks about the open item's typing first, and
+//     goes to what was ticked when it was pressed; while a save is out the panel
+//     is locked and another item waits for the answer; a delete that failed
+//     stays open, saying so (audit #144, #154 to #156)
 // Each has a planted-defect control.
 //
 // Run bare: node tests/manage_pages.test.js
@@ -317,6 +322,101 @@ function problems(srcOf) {
     if (closed !== (sheet ? 0 : 1)) fail('kept', ITEMS + ': Escape ' + (sheet ? 'over the import sheet closes the item under it' : 'no longer closes the open item'));
   }
 
+  // ---- open (#144, #154 to #156) ----
+  // The page's own functions. A call answers when the check says so, at once.
+  const openPage = (file, fns, stubs) => {
+    const c = pageFns(srcOf(file), fns, 'var did = [], sent, asked, el = { "pn-save": {}, "pn-body": {}, "pn-cancel": {} };\n' +
+      'var document = { getElementById: function (id) { return el[id] || null; } };\n' +
+      'function later() { var fs = [], out = null, end = function (ok, v) { out = { ok: ok, v: v }; fs.splice(0).forEach(function (go) { go(); }); }, p = {\n' +
+      '  then: function (f, g) { var n = later(), go = function () { var h = out.ok ? f : g; if (!h) return n[out.ok ? "answer" : "fail"](out.v);\n' +
+      '    var r = h(out.v); if (r && r.then) r.then(n.answer, n.fail); else n.answer(r); }; if (out) go(); else fs.push(go); return n; },\n' +
+      '  answer: function (v) { end(true, v); }, fail: function (v) { end(false, v); } }; return p; }\n' +
+      'function call(fn) { did.push(fn); return sent = later(); } function errText(e) { return e; }\n' +
+      'function toast(t) { did.push("toast " + t); } function setStatus(t) { did.push("says " + t); }\n' +
+      'function mgeGuard3_(o) { did.push("ask"); asked = o; } function mgeConfirm_(o) { asked = o; } function mgeSetLeaveGuard_() {}\n' +
+      'function renderPanel() {} function renderPanelKeep() {} function renderTable() {}\n' + stubs);
+    return code => vm.runInContext(code, c);
+  };
+  try {
+    const row = (id, name, par) => "{ id: '" + id + "', name: '" + name + "', pack: 'CS', par: " + par + ", vendor: 'Sysco', eligibleVendors: ['Sysco'] }";
+    const list = par => '[' + row('A', 'Lime', par) + ', ' + row('B', 'Tape', 4) + ']';
+    const page = () => {
+      const I = openPage(ITEMS, ['lc', 'byId', 'selectedIds', 'setCatalog', 'afterBulk', 'backupsOf', 'draftFrom', 'markDirty', 'setBusy', 'guard', 'openItem', 'save', 'del'],
+        "var S = { items: [], selected: { B: true }, panel: null, busy: false, dirty: false }, bar;\n" +
+        'function computeBadges() {} function refreshMissing() {} function markAdjusted() {} function renderBulk() { bar = S.busy; }\n' +
+        'function reload() { setCatalog(' + list(9) + '); var p = later(); p.answer(); return p; }');
+      I('setCatalog(' + list(2) + "); openItem('A')");
+      return I;
+    };
+    const bulk = "afterBulk(function (ids) { return call('bulk ' + ids); }, function () { return ''; })";
+    let I = page();
+    I('setCatalog(' + list(7) + ')');
+    if (I('S.draft.par + JSON.stringify(S.draft)') !== '7' + I('S.base')) fail('open', 'the open item under a fresh list: ' + I('S.base'));
+    I("S.draft.pack = 'BOX'; markDirty(); setCatalog(" + list(8) + ')');
+    if (I('S.draft.pack') !== 'BOX') fail('open', 'a fresh list went over what was typed');
+    I(bulk);
+    if (I('did.join()') !== 'ask') fail('open', 'a bulk change over unsaved typing: ' + I('did.join()'));
+    else {
+      I('asked.onDiscard()');
+      if (I('did.join() + S.draft.pack') !== 'ask,bulk BCS') fail('open', 'Don\'t save, then the bulk change: ' + I('did.join() + S.draft.pack'));
+    }
+    I = page();
+    I(bulk + "; openItem('B')");
+    if (I('S.panel.id') !== 'A') fail('open', 'another item opened while a save was out');
+    if (!I("el['pn-body'].inert")) fail('open', 'Items: the fields stay open while a save is out');
+    I('sent.answer({})');
+    if (I('S.panel.id + S.draft.name') !== 'BTape') fail('open', 'the item clicked during a save: ' + I('S.panel.id + S.draft.name'));
+    if (I("el['pn-body'].inert")) fail('open', 'Items: the fields stay locked after a save');
+    // Ticked when it was pressed, not when the open item's save ends; a tick made meanwhile stays.
+    I = page();
+    I("S.draft.pack = 'BOX'; markDirty(); " + bulk + '; asked.onSave()');
+    const held = I("[S.busy, bar, el['pn-body'].inert, el['pn-cancel'].disabled].join()");
+    if (held !== 'true,true,true,true') fail('open', 'Items while a save is out (busy, bulk bar, fields, Cancel): ' + held);
+    I("S.selected = { A: true }; sent.answer({ id: 'A', areaError: 'gone' })");
+    if (!/toast Saved Lime\. The storage area/.test(I('did.join("|")'))) fail('open', 'the area that did not save is told in the panel only: ' + I('did.join("|")'));
+    I('sent.answer({})');
+    if (I('did.indexOf("bulk B") < 0 || Object.keys(S.selected).join() !== "A"')) fail('open', 'a bulk change after the save: ' + I('did.join("|") + " ticked " + Object.keys(S.selected)'));
+    // A save or a delete that failed: open again, and the delete says so on its own item.
+    I = page();
+    I("S.draft.pack = 'BOX'; markDirty(); save(); sent.fail('down')");
+    if (I("[S.busy, bar, el['pn-body'].inert, el['pn-cancel'].disabled].join()") !== 'false,false,false,false') fail('open', 'Items stays locked after a save that failed');
+    I = page();
+    I("del(); asked.onConfirm(); openItem('B'); sent.fail('down')");
+    if (I('S.panel.id + did[did.length - 1]') !== 'Asays down') fail('open', 'a delete that failed, another item clicked: ' + I('S.panel.id + did.join("|")'));
+
+    const again = pageFns(srcOf(ITEMS), ['startItems_'], "var S = { loaded: true }, BASE_URL = '', did = [];\n" +
+      'var document = { documentElement: { classList: { add: function () {} } } };\nfunction mgeMountWebChrome_() {} function setBreadcrumb_() {}\n' +
+      "function reload() { did.push('list'); } function call(fn) { did.push(fn); return { then: function () {} }; }");
+    vm.runInContext('startItems_.wired = true; startItems_()', again);
+    if (vm.runInContext('did.join()', again) !== 'list,getManageItemsBootstrap') fail('open', 'Items signed in again: ' + vm.runInContext('did.join()', again));
+
+    const vend = cutoff => "[{ name: 'Sysco', mults: [1], cutoffTime: '" + cutoff + "' }, { name: 'Amazon', mults: [1] }]";
+    const V = openPage(VENDORS, ['byName', 'draftFrom', 'markDirty', 'guard', 'setDraft', 'openVendor', 'reload', 'removeVendor'],
+      'var S = { vendors: ' + vend('09:00') + ', busy: false, dirty: false }, CONTACT = [];\n' +
+      'function daysFromMults() {} function byHand() {} function renderAlert() {}');
+    V("openVendor('Sysco'); reload(); sent.answer(" + vend('10:00') + ')');
+    if (V('S.draft.cutoff + S.dirty') !== '10:00false') fail('open', 'the open vendor under a fresh list: ' + V('S.draft.cutoff'));
+    V("S.draft.meName = 'Sysco DC'; markDirty(); reload(); sent.answer(" + vend('11:00') + ')');
+    if (V('S.draft.meName') !== 'Sysco DC') fail('open', 'a fresh list went over what was typed in a vendor');
+    V('guard(function () {}); asked.onDiscard()');
+    if (V('S.draft.meName') !== '') fail('open', 'Don\'t save left the typing in the vendor');
+    V("setDraft(draftFrom(byName('Sysco'))); S.busy = true; S.saving = later(); markDirty(); openVendor('Amazon')");
+    if (V('S.panel.name') !== 'Sysco') fail('open', 'another vendor opened while a save was out');
+    if (!V("el['pn-body'].inert")) fail('open', 'Vendors: the fields stay open while a save is out');
+    V('S.busy = false; S.saving.answer()');
+    if (V('S.panel.name') !== 'Amazon') fail('open', 'the vendor clicked during a save did not open');
+    V("removeVendor(); asked.onConfirm(); openVendor('Sysco')");
+    if (!V("el['pn-cancel'].disabled")) fail('open', 'Vendors: Cancel works while a save is out');
+    V("sent.fail('down')");
+    if (V('S.panel.name + did[did.length - 1]') !== 'Amazonsays down') fail('open', 'a removal that failed, another vendor clicked: ' + V('S.panel.name + did.join("|")'));
+
+    // What waits needs the answer: every save says which one is out.
+    for (const file of [ITEMS, VENDORS]) {
+      const n = re => (srcOf(file).match(re) || []).length;
+      if (n(/S\.busy = true;|setBusy\(true\)/g) !== n(/S\.saving = \w/g)) fail('open', file + ': a save doesn\'t set S.saving');
+    }
+  } catch (e) { fail('open', 'threw: ' + (e.stack || e)); }
+
   // ---- wiring ----
   {
     const build = srcOf(BUILD);
@@ -472,6 +572,48 @@ const CONTROLS = [
     find: "if (e.target.id === 'ar-rename-input') markDirty();", replace: "if (e.target.id === 'ar-rename-input') renderBar();" },
   { name: 'Escape over the import sheet closes the item under it (#138)', scenario: 'kept', file: ITEMS,
     find: ', #mei-ov', replace: '' },
+  { name: 'the open item keeps its old values under a fresh list (#144, #154)', scenario: 'open', file: ITEMS,
+    find: '      if (it) { S.draft = draftFrom(it); S.base = JSON.stringify(S.draft); }\n', replace: '' },
+  { name: 'a fresh list goes over what was typed in the item', scenario: 'open', file: ITEMS,
+    find: "S.panel.mode === 'edit' && !S.dirty ? byId", replace: "S.panel.mode === 'edit' ? byId" },
+  { name: 'a bulk change doesn\'t ask about the open item (#154)', scenario: 'open', file: ITEMS,
+    find: "if (S.panel && S.panel.mode === 'edit') guard(go); else go();", replace: 'go();' },
+  { name: 'Don\'t save leaves the typing in the item (#154)', scenario: 'open', file: ITEMS,
+    find: 'onDiscard: function () { S.draft = JSON.parse(S.base); ', replace: 'onDiscard: function () { ' },
+  { name: 'another item opens while a save is out (#155)', scenario: 'open', file: ITEMS,
+    find: '      if (S.busy) { S.saving.then(function (ok) { if (ok !== false || S.dirty) guard(proceed); }); return; }\n', replace: '' },
+  { name: 'another vendor opens while a save is out (#155)', scenario: 'open', file: VENDORS,
+    find: '      if (S.busy) { S.saving.then(function (ok) { if (ok !== false || S.dirty) guard(proceed); }); return; }\n', replace: '' },
+  { name: 'a delete doesn\'t say it is out (#155)', scenario: 'open', file: ITEMS,
+    find: "S.saving = call('commitDeleteItem'", replace: "call('commitDeleteItem'" },
+  { name: 'a delete that failed is not told over the next item', scenario: 'open', file: ITEMS,
+    find: 'if (ok !== false || S.dirty) guard(proceed);', replace: 'guard(proceed);' },
+  { name: 'a removal that failed is not told over the next vendor', scenario: 'open', file: VENDORS,
+    find: 'if (ok !== false || S.dirty) guard(proceed);', replace: 'guard(proceed);' },
+  { name: 'a bulk change goes to what is ticked when a save ends', scenario: 'open', file: ITEMS,
+    find: 'start(ids.filter(byId))', replace: 'start(selectedIds())' },
+  { name: 'a tick made while a bulk change is out is cleared', scenario: 'open', file: ITEMS,
+    find: 'ids.forEach(function (id) { delete S.selected[id]; });', replace: 'S.selected = {};' },
+  { name: 'the bulk bar is not redrawn for a save', scenario: 'open', file: ITEMS,
+    find: 'S.busy = on; renderBulk();', replace: 'S.busy = on;' },
+  { name: 'Cancel works while an item\'s save is out', scenario: 'open', file: ITEMS,
+    find: 'if (b) b.disabled = S.busy;', replace: '' },
+  { name: 'Cancel works while a vendor\'s save is out', scenario: 'open', file: VENDORS,
+    find: 'if (b) b.disabled = S.busy;', replace: '' },
+  { name: 'the area that did not save is told only in a panel that\'s gone', scenario: 'open', file: ITEMS,
+    find: "            if (warn) toast(T('Saved '", replace: "            if (false) toast(T('Saved '" },
+  { name: 'Don\'t save leaves the typing in the vendor', scenario: 'open', file: VENDORS,
+    find: 'setDraft(JSON.parse(S.base)); renderPanel(); proceed();', replace: 'S.dirty = false; proceed();' },
+  { name: 'an item is typed in while its save is out (#156)', scenario: 'open', file: ITEMS,
+    find: 'if (body) body.inert = S.busy;', replace: '' },
+  { name: 'a vendor is typed in while its save is out (#156)', scenario: 'open', file: VENDORS,
+    find: 'if (body) body.inert = S.busy;', replace: '' },
+  { name: 'signed in again, the list waits for the par flags (#144)', scenario: 'open', file: ITEMS,
+    find: '      if (S.loaded) reload();', replace: '' },
+  { name: 'the open vendor keeps its old values under a fresh list (#144)', scenario: 'open', file: VENDORS,
+    find: '          if (v) setDraft(draftFrom(v));\n          renderPanelKeep();', replace: '          renderPanelKeep();' },
+  { name: 'a fresh list goes over what was typed in the vendor', scenario: 'open', file: VENDORS,
+    find: "S.panel.mode === 'edit' && !S.dirty) {", replace: "S.panel.mode === 'edit') {" },
   { name: 'the vendor panel outgrows a narrow window (#143)', scenario: 'wiring', file: VENDORS,
     find: 'inset: 0; align-self: stretch; z-index: 40;', replace: 'inset: 0; z-index: 40;' },
   { name: 'Items takes any view', scenario: 'wiring', file: ITEMS,

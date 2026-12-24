@@ -234,6 +234,39 @@ async function runSuite(srcOf) {
     try { await f.t.tool(f.tok, 'commitStorageAreasDraft', names.slice().reverse().map(n => ({ name: n, origName: n }))); } catch (x) { err = x.message; }
     if (!/Someone else changed this/.test(err)) fail('merge', 'an older area list after their add: ' + (err || 'saved'));
     if (!s.tables.areas.some(x => x.name === 'Bar')) fail('merge', 'the area the other editor added was deleted');
+    // D: a rename keys its rows by the new name (#157). They set the vendor's days
+    // and cutoff, this page renames it with a contact: all of it lands.
+    const g = await signedTab(), h = await signedTab();
+    const v0 = clone(s.tables.vendors[0]), vendor = over => Object.assign({ mode: 'edit', name: v0.name, mults: v0.mults, cutoff: v0.cutoff || '',
+      meName: v0.meName || '', contact: v0.contact || {} }, over);
+    await g.t.tool(g.tok, 'commitSaveVendor', vendor({ mults: [2, 0, 2, 0, 3, 0, 0], cutoff: '08:15' }));
+    await h.t.tool(h.tok, 'commitSaveVendor', vendor({ newName: 'Renamed Foods', contact: { phone: '555-0100' } }));
+    const v1 = s.tables.vendors.find(v => v.name === 'Renamed Foods') || {};
+    if (v1.cutoff !== '08:15' || (v1.mults || []).join('') !== '2020300' || (v1.contact || {}).phone !== '555-0100') fail('merge', 'a vendor renamed over their days and cutoff: ' + JSON.stringify(v1));
+    // E: they changed the areas' order, this page renames one and moves it: refused.
+    const m = await signedTab(), n = await signedTab();
+    const list = s.tables.areas.slice().sort((x, y) => x.ord - y.ord).map(x => ({ name: x.name, origName: x.name }));
+    await m.t.tool(m.tok, 'commitStorageAreasDraft', list.slice().reverse());
+    const order = () => s.tables.areas.slice().sort((x, y) => x.ord - y.ord).map(x => x.name + ' ' + x.ord).join();
+    const theirs = order();
+    err = '';
+    try { await n.t.tool(n.tok, 'commitStorageAreasDraft', list.slice(1).concat([{ name: 'Renamed area', origName: list[0].name }])); } catch (x) { err = x.message; }
+    if (!/Someone else changed this/.test(err) || order() !== theirs) fail('merge', 'an area renamed and moved over their order: ' + (err || 'saved') + ', ' + order());
+    // F: they renamed an area in letter case only, this page moves the areas: theirs stays.
+    const p = await signedTab(), q = await signedTab();
+    const now = s.tables.areas.slice().sort((x, y) => x.ord - y.ord).map(x => ({ name: x.name, origName: x.name })), up = now[0].name.toUpperCase();
+    await p.t.tool(p.tok, 'commitStorageAreasDraft', [{ name: up, origName: now[0].name }].concat(now.slice(1)));
+    err = '';
+    try { await q.t.tool(q.tok, 'commitStorageAreasDraft', now.slice().reverse()); } catch (x) { err = x.message; }
+    if (!/Someone else changed this/.test(err) || !s.tables.areas.some(x => x.name === up)) fail('merge', 'an area they renamed in letter case only: ' + (err || 'saved') + ', ' + order());
+    await p.t.tool(p.tok, 'commitStorageAreasDraft', [{ name: now[0].name, origName: up }].concat(now.slice(1)));
+    // G: both set the same pack (theirs may be this page's own first try, its answer lost), this page a par too: it lands.
+    const u = await signedTab(), w = await signedTab(), t5 = clone(s.tables.items.find(i => i.id === 'ITEM-0003'));
+    await u.t.tool(u.tok, 'commitUpsertItem', pagePayload(t5, { pack: 'TUB' }));
+    err = '';
+    try { await w.t.tool(w.tok, 'commitUpsertItem', pagePayload(t5, { pack: 'TUB', par: 21 })); } catch (x) { err = x.message; }
+    const t6 = s.tables.items.find(i => i.id === 'ITEM-0003');
+    if (err || t6.pack !== 'TUB' || t6.par !== 21) fail('merge', 'the same pack from both, with a par: ' + (err || JSON.stringify(t6)));
   } catch (e) { fail('merge', 'threw: ' + (e.stack || e)); }
 
   // ---- #105: the same when the page's session ran out before the save ----
@@ -769,9 +802,15 @@ const CONTROLS = [
   { name: 'the retry puts back the other editor\'s change (#66)', scenario: 'merge', file: CE_FILE,
     find: '      for (const f of theirs) after[f] = clone(now[f]);\n', replace: '' },
   { name: 'a field both changed is sent anyway (#66)', scenario: 'merge', file: CE_FILE,
-    find: '      if (mineHere.some(f => theirs.indexOf(f) >= 0)) return null;   // both changed one field\n', replace: '' },
+    find: '      if (mineHere.some(f => theirs.indexOf(f) >= 0 && v(f, op.after[f]) !== v(f, now[f]))) return null;\n', replace: '' },
+  { name: 'the same value from both is refused', scenario: 'merge', file: CE_FILE,
+    find: ' && v(f, op.after[f]) !== v(f, now[f])', replace: '' },
+  { name: 'their rename in letter case only is put back', scenario: 'merge', file: CE_FILE,
+    find: '    if (JSON.stringify(renames) !== JSON.stringify((first || []).filter(op => op.rename))) return null;\n', replace: '' },
   { name: 'a row the other editor added is deleted (#66)', scenario: 'merge', file: CE_FILE,
     find: '      if (!was || !now) return null;                     // a row they added or removed\n', replace: '' },
+  { name: 'a renamed row passes for a new one, over the other editor\'s change (#157)', scenario: 'merge', file: CE_FILE,
+    find: '    for (const t of [oldT, freshT]) for (const r of renames) (r.rename === \'vendors\' ? renameVendor : renameArea)(t, r.from, r.to);\n', replace: '' },
   { name: 'the same draft saved again overwrites theirs (#66)', scenario: 'merge',
     find: '      H.tables = drawn.tables; H.version = drawn.version;\n', replace: '' },
   { name: 'a renewed session loads fresh tables under the page\'s draft (#105)', scenario: 'expired',
