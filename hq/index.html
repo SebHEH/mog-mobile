@@ -661,9 +661,11 @@
       signedOut: msg => { keepToken(null); S.data = null; showSignin(msg); },
       hq: () => (S.data && has('hq') ? S.data : null), CE, conceptKeys, conceptName, storesOf, storeBy, shortName, usable, linkFor,
       save: (plan, statusId, reset) => save(plan, statusId, reset) }) : null;
+    // Under a save button that is off because HQ couldn't be read again.
+    const STALE = '<p class="note-box warn" role="status">HQ couldn\'t be read again after the last save, so nothing is saved here until it is: reload the page first.</p>';
     // The LTOs page (schema v14), given the helpers it shares with this page;
     // functions declared further down are hoisted.
-    const LT = window.HQLtos ? window.HQLtos.create({ S, CE, $, esc, plural, few, lc, CHEV, TICK, SEARCH, btn, storeBy, storesOf, conceptKeys, conceptName,
+    const LT = window.HQLtos ? window.HQLtos.create({ S, CE, $, esc, plural, few, lc, CHEV, TICK, SEARCH, btn, storeBy, storesOf, conceptKeys, conceptName, STALE,
       markHtml, shortName, usable, vendorAt, vendorRowsHtml, itemRowsHtml, previewHtml, libraryOf, libName, libPayload, letGo, toggleIn,
       libKey: (c, s) => libKey(c, s), rolloutPlan: (items, label, stores, lto) => rolloutPlan(items, label, stores, lto),
       save: (plan, statusId, reset, libraries, lto) => saveHeld(['lt-concept', 'lt-cols'], plan, statusId, reset, libraries, lto) }) : null;
@@ -672,7 +674,7 @@
       load: () => load(), go: v => go(v), signedOut: msg => { keepToken(null); S.data = null; showSignin(msg); } }) : null;
     // HQ's vendor names (schema v47).
     const VN = window.HQVendors ? window.HQVendors.create({ S, CE, $, esc, plural, lc, CHEV, SEARCH, btn, namesHtml: names => namesHtml(names), storesOf, conceptKeys, conceptName, markHtml,
-      shortName, usable, libName, vendorNames, vendorAt, showPanel, letGo, libPayload,
+      shortName, usable, libName, vendorNames, vendorAt, showPanel, letGo, libPayload, storeBy, STALE,
       save: (plan, statusId, reset, libraries, lto) => saveHeld(['vn-bar', 'vn-body'], plan, statusId, reset, libraries, lto) }) : null;
 
     // ---- Sign in ----
@@ -1246,7 +1248,8 @@
         (shown.length ? '' : ' disabled') + '>Tick all ' + (shown.length === items.length ? plural(items.length, 'item') : plural(shown.length, 'item') + ' shown') + '</label>' +
         (ticked.length ? '<span>' + ticked.length + ' ticked' + notShown() + '</span>' : '');
       const all = $('lib-all'); if (all) all.indeterminate = onShown > 0 && onShown < shown.length;
-      document.querySelectorAll('.lwrap').forEach(w => { const c = w.querySelector('[data-libtick]'); w.classList.toggle('ticked', !!S.libTick[c.getAttribute('data-libtick')]); c.checked = !!S.libTick[c.getAttribute('data-libtick')]; });
+      // Its own rows only: the Vendors list's look the same and have no box.
+      $('lib-list').querySelectorAll('.lwrap').forEach(w => { const c = w.querySelector('[data-libtick]'); w.classList.toggle('ticked', !!S.libTick[c.getAttribute('data-libtick')]); c.checked = !!S.libTick[c.getAttribute('data-libtick')]; });
       const bar = $('lib-bulk');
       if (S.libMode === 'order') {
         bar.hidden = false;
@@ -1386,6 +1389,8 @@
 
     // ---- Unsaved on this page: one question before anything leaves it ----
     function unsaved() {
+      // A save that's out holds the page, whatever it is: its answer is told here.
+      if (libOut) return { what: 'A save is still out.', save: () => libOut };
       const part = S.data && { vendors: VN, ltos: LT, editstore: ST }[S.view];
       if (part) return part.unsaved();
       if (S.view !== 'libraries' || !S.data || !S.lib) return null;
@@ -1830,6 +1835,7 @@
     async function save(plan, statusId, reset, libraries, lto, library) {
       if (!plan || S.busy) return false;
       const had = S.data;
+      S.lost = false;   // true: the last save's answer never came
       const changes = plan.filter(p => p.out && p.out.ops.length).map(p => ({ slug: p.st.slug, label: p.out.label, ops: p.out.ops }));
       const links = [].concat.apply([], plan.map(p => p.links || []));
       const params = { p_token: S.token, p_changes: changes, p_links: links };
@@ -1867,7 +1873,7 @@
         say('good', done);
         return true;
       } catch (err) {
-        S.busy = false;
+        S.busy = false; S.lost = true;
         const fresh = await load().catch(() => false);
         say('bad', err.message.replace(/\.?$/, '. ') + 'It may have saved: ' + (fresh ? 'check before you save it again.' : 'reload the page and check before you save it again.'));
         return false;

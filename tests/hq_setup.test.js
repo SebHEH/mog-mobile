@@ -119,12 +119,18 @@ async function open(src, sb, opts) {
   opts = opts || {};
   const html = src[PAGE], hosts = {}, on = {}, sent = [], o = { sent, sb, on, lose: false, down: false, asks: [] };
   const cut = html.lastIndexOf('<script>'), body = html.slice(0, cut), script = html.slice(cut + 8, html.lastIndexOf('</script>'));
+  // The rows of a list, as renderLibTicks looks for them: Libraries' have a tick box, Vendors' don't.
+  const rowsOf = (sel, html) => (sel !== '.lwrap' ? [] : html.split('<div class="lwrap"').slice(1).map(row => {
+    const box = row.match(/<input[^>]*\sdata-libtick="[^>]*>/), el = box && parse(box[0]);
+    return { classList: { toggle() {} }, querySelector: () => el };
+  }));
   // An element with an id, in the page or in what the page wrote into one.
   const host = tag => {
     const el = parse(tag);
     let inner = '', kids = [];
     Object.defineProperty(el, 'innerHTML', { get: () => inner, set: v => { inner = String(v); kids.forEach(k => { if (hosts[k]) hosts[k].innerHTML = ''; delete hosts[k]; }); kids = add(inner); } });
     el.hidden = el.hasAttribute('hidden'); el.classList = { toggle() {}, add() {}, remove() {} }; el.style = {};
+    el.querySelectorAll = sel => rowsOf(sel, inner);
     return el;
   };
   const add = text => Array.from(text.matchAll(/<\w+[^>]*\sid="([\w-]+)"[^>]*>/g)).map(m => { hosts[m[1]] = host(m[0]); return m[1]; });
@@ -139,7 +145,7 @@ async function open(src, sb, opts) {
   const concepts = { 'roll-play': 'Roll Play', teasnyou: 'Teas\'n You' };
   const ctx = { console, setTimeout, clearTimeout, AbortController, TextDecoder, location: { reload() { o.reloaded = true; } }, sessionStorage: storage, localStorage: none, scrollTo() {},
     confirm: text => { o.asks.push(text); return true; }, Blob: class { constructor(parts) { o.file = parts.join(''); } }, URL: { createObjectURL: () => 'blob:x', revokeObjectURL() {} },
-    document: { getElementById: byId, querySelectorAll: () => [], querySelector: s => (o.asked = findTag(new RegExp('\\s' + s.slice(1, -1)))), addEventListener: (k, f) => { on[k] = f; }, body: { appendChild() {} },
+    document: { getElementById: byId, querySelectorAll: sel => [].concat(...Object.values(hosts).map(h => rowsOf(sel, h.innerHTML))), querySelector: s => (o.asked = findTag(new RegExp('\\s' + s.slice(1, -1)))), addEventListener: (k, f) => { on[k] = f; }, body: { appendChild() {} },
       createElement: () => ({ click() { o.download = this.download; }, remove() {} }) },
     fetch: async (url, q) => {
       const fn = url.split('/rpc/')[1], p = JSON.parse(q.body);

@@ -17,6 +17,9 @@
 //   - two:     someone else saved, or an answer is lost: what was typed stays,
 //     nothing is sent twice, nothing older is saved over something newer;
 //   - store:   a store's own rename (Manage) is remembered, and dropped again;
+//   - theirs:  someone else took the name away: never "saved already", and a
+//     store that was ticked and isn't renamed is named;
+//   - nav:     Libraries still opens an item after a visit here;
 //   - v46:     a database without schema v47: the list, and no way to change it.
 //
 // Run from the repo root:   node tests/hq_vendors.test.js
@@ -127,6 +130,7 @@ const SCENARIOS = {
     if (log.label !== 'Renamed vendor "Sysco" to "Sysco Inc"' || JSON.stringify(log.ops) !== '[{"rename":"vendors","from":"Sysco","to":"Sysco Inc"}]' || !/^HQ · Ana/.test(log.by)) bad('the store\'s own entry, as Manage makes it', JSON.stringify(log));
     if (sb.hqState().libraryLog.slice(-1)[0].label !== 'Renamed vendor "Sysco" to "Sysco Inc" (6 items)') bad('History\'s label', sb.hqState().libraryLog.slice(-1)[0].label);
     if (title(o) !== 'Sysco Inc' || !/Saved at 1 store/.test(o.text('vn-status'))) bad('the vendor stays open under its new name', title(o) + ' ' + o.text('vn-status'));
+    if (!/Changed in LTO “Chef’s Fall Pho” too\. HQ remembers what Fairfax FOH and Rosslyn FOH call it\.$/.test(o.text('vn-status'))) bad('what was saved leaves the LTO and the stores out', o.text('vn-status'));
     const un = sb.handle('mog_editor_undo', { p_token: editor(sb, 'rpr'), p_change_id: log.id, p_by: 'GM' });
     if (!un.ok || JSON.stringify(s.tables) !== JSON.stringify(before) || !/rpr:Sysco Inc>Sysco/.test(links(sb))) bad('the store\'s Undo: its name is back, and HQ knows it', links(sb));
     // Other capitals alone are a rename too.
@@ -139,6 +143,13 @@ const SCENARIOS = {
     o.T.S.rows = [{ name: 'New thing', pack: '', vendor: 'Sysco', backups: ['B&T'], notes: '' }];
     await o.press('data-nav', 'vendors'); await toStep(o, 'Sysco', 'Sysco Inc'); await o.press('id', 'vn-save');
     if (o.T.S.rows[0].vendor !== 'Sysco Inc' || o.T.S.rows[0].backups.join() !== 'B&T') bad('an LTO being written keeps the old name', JSON.stringify(o.T.S.rows));
+    // What was picked by hand at a store, there and in a setup, goes along; at a ticked store the new name.
+    const S = o.T.S, pick2 = { 'rpr|sysco inc': 'B&T', 'rpnewf|sysco inc': 'Sysco Foods', 'rpnewf|b&t': '__new__' };
+    S.map = clone(pick2); S.newDays = { 'sysco inc': [1, 0, 0, 0, 0, 0, 0] }; S.daysFrom = { 'sysco inc': 'X' };
+    S.su = Object.assign({}, S.su, { key: 'roll-play|FOH', map: clone(pick2), days: { 'rprfo|sysco inc': [0, 1, 0, 0, 0, 0, 0] } });
+    await toStep(o, 'Sysco Inc', 'Sysco Two'); await o.set('data-vntick', 'rpnewf', true); await o.press('id', 'vn-save');
+    const want = '{"rpnewf|b&t":"__new__","rpnewf|sysco two":"Sysco Two","rpr|sysco two":"B&T"}', got = m => JSON.stringify(Object.fromEntries(Object.entries(m).sort()));
+    if (got(S.map) !== want || got(S.su.map) !== want || !S.su.days['rprfo|sysco two'] || !S.newDays['sysco two'] || S.daysFrom['sysco two'] !== 'X') bad('the choices made by hand are lost', got(S.map) + got(S.su.map) + JSON.stringify(S.su.days));
   },
 
   async merge(src, bad) {
@@ -231,6 +242,10 @@ const SCENARIOS = {
     libOf(sb, 'FOH').items = []; sb.hqState().ltos.get(LTO).items[0].vendor = 'Other'; sb.hqState().links = [];
     await o.press('id', 'vn-save');
     if (!/“Sysco Inc” isn't one of HQ's vendor names any more\. The name you had for it was “Sysco Two”/.test(panel(o))) bad('its vendor is gone: said, with what was typed', panel(o));
+    // Another vendor can't be saved either until HQ is read, and the step says why.
+    sb = full(); o = await page(src, sb); await toStep(o, 'Sysco', 'Sysco Inc'); o.lose = true; await o.press('id', 'vn-save');
+    await o.press('id', 'vn-back'); await o.press('id', 'vn-cancel'); await toStep(o, 'B&T', 'BT Fish');
+    if (!o.find('id', 'vn-save').disabled || !/reload the page first/.test(panel(o))) bad('off for another vendor too, without a word on why', panel(o).slice(-200));
     // A capitals-only rename whose answer was lost.
     sb = full(); o = await page(src, sb); await toStep(o, 'Sysco', 'SYSCO'); o.lose = true; await o.press('id', 'vn-save'); o.down = false; await o.T.load();
     if (o.find('id', 'vn-save') || title(o) !== 'SYSCO') bad('other capitals, saved already', title(o));
@@ -245,6 +260,41 @@ const SCENARIOS = {
     if (o.sent.length !== 1) bad('two presses, two saves', o.sent.length);
     if (o.T.S.view !== 'libraries' || o.dialog()) bad('leaving while the save is out goes on once it was taken', o.T.S.view + o.dialog());
     if (o.window.document.getElementById('vn-body').inert) bad('it stays off after the save');
+    // A Remove too: refused, it's told here, not on a page nobody looks at.
+    await o.press('data-nav', 'vendors'); other(sb, l => { l[1].backups = ['Old Co']; }); await o.T.load();
+    await pick(o, 'Old Co'); await o.press('id', 'vn-remove'); other(sb, l => { l[0].pack = 'THEIRS'; });
+    o.click('id', 'vn-save');
+    if (o.window.onbeforeunload({ preventDefault() {} }) !== '') bad('a Remove is out: the browser isn\'t asked to keep the page');
+    await o.press('data-nav', 'stores'); await o.idle();
+    if (o.T.S.view !== 'vendors' || o.dialog() || !/Nothing was saved anywhere/.test(o.text('vn-status'))) bad('a Remove that was refused, and the page left', o.T.S.view + ' ' + o.text('vn-status'));
+  },
+
+  async theirs(src, bad) {
+    // The name merged away was renamed by someone else: refused, and nothing of mine is saved.
+    const zed = to => l => { l.find(i => i.name === 'Zest').vendor = to; };
+    let sb = full(), o = await page(src, sb);
+    await pick(o, 'Zed Farms'); await o.press('id', 'vn-merge'); await o.set('id', 'vn-into', 'B&T'); await o.press('id', 'vn-next');
+    other(sb, zed('Zed Foods')); await o.press('id', 'vn-save');
+    if (/saved already/.test(panel(o)) || !/“Zed Farms” isn't one of HQ's vendor names any more\. The name you had for it was “B&T”, which is in the list now\. Nothing of yours was saved\./.test(panel(o))) bad('a merge refused reads as saved', panel(o));
+    // The same rename by someone else, without my ticked store.
+    await toStep(o, 'Sysco', 'Sysco Metro'); await o.set('data-vntick', 'rpr', true);
+    const H = sb.hqState(), put = side => ({ concept: 'roll-play', side, version: libOf(sb, side).version, label: 'x', items: JSON.parse(JSON.stringify(libOf(sb, side).items).replace(/"Sysco"/g, '"Sysco Metro"')) });
+    const r = sb.handle('mog_hq_apply', { p_token: signIn(sb), p_changes: [], p_links: [], p_libraries: [put('BOH'), put('FOH')],
+      p_lto: { action: 'vendor', how: 'rename', concept: 'roll-play', from: 'Sysco', to: 'Sysco Metro', ltos: [{ id: LTO, version: H.ltos.get(LTO).version }] } });
+    if (!r.ok) throw new Error('theirs: ' + JSON.stringify(r));
+    await o.press('id', 'vn-save');
+    if (/saved already/.test(panel(o)) || !/Nothing of yours was saved\. Not renamed at Rosslyn BOH\./.test(panel(o)) || vendorsAt(sb, 'rpr') !== 'Sysco,B&T') bad('their rename reads as mine, my ticked store left out', panel(o));
+    // Lost on the way there, and the name is gone for another reason: not saved.
+    sb = full(); o = await page(src, sb);
+    await pick(o, 'Zed Farms'); await o.press('id', 'vn-merge'); await o.set('id', 'vn-into', 'B&T'); await o.press('id', 'vn-next');
+    o.down = true; await o.press('id', 'vn-save'); other(sb, zed('Zed Foods')); o.down = false; await o.T.load();
+    if (/saved already/.test(panel(o)) || !/isn't one of HQ's vendor names any more/.test(panel(o))) bad('lost, and the name gone for another reason: reads as saved', panel(o));
+  },
+
+  async nav(src, bad) {
+    const o = await page(src, full());
+    await o.press('data-nav', 'libraries'); await o.press('data-libsel', o.html('lib-list').match(/data-libsel="([^"]*)"/)[1]);
+    if (!/data-pk="name"/.test(o.html('lib-panel'))) bad('no item opens in Libraries after a visit to Vendors', o.html('lib-panel').slice(0, 100));
   },
 
   async store(src, bad) {
@@ -299,6 +349,15 @@ const CONTROLS = [
   V('what was typed isn\'t named', 'two', "(to ? ' The name you had for it was '", "(false ? ' The name you had for it was '"),
   { name: 'typed over a save that\'s out', on: 'out', find: "      for (const id of parts) $(id).inert = true;\n", replace: "" },
   { name: 'the press is lost while the save is out', on: 'out', find: "if (libOut) return libOut;", replace: "if (libOut) return false;" },
+  { name: 'a Remove that is out lets the page go', on: 'out', find: "      if (libOut) return { what: 'A save is still out.', save: () => libOut };\n", replace: "" },
+  { name: 'Libraries looks at every list on the page', on: 'nav', find: "$('lib-list').querySelectorAll('.lwrap')", replace: "document.querySelectorAll('.lwrap')" },
+  V('any name gone reads as saved', 'theirs', "const took = now && S.lost && V.sent && !not.length && isStored(V.sent);", "const took = now;"),
+  V('a lost answer reads as saved', 'theirs', "&& isStored(V.sent);", ";"),
+  V('a store left out isn\'t named', 'theirs', "(not.length ? ' Not renamed at '", "(false ? ' Not renamed at '"),
+  V('the line that says it\'s saved leaves the LTO out', 'rename', "if (ok && also && !V.note)", "if (false)"),
+  V('choices made by hand are lost', 'draft', "if (how === 'rename') carry(", "if (false) carry("),
+  V('a ticked store keeps its old name in them', 'draft', "&& m[k] === x.calls) m[k] = to;", "&& false) m[k] = to;"),
+  V('no word on why it can\'t be saved', 'two', "(V.stale === S.data ? hq.STALE : '')", "''"),
   V('changes on an older database', 'v46', "S.data.schema >= 47", "true")
 ];
 

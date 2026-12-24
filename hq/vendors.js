@@ -99,14 +99,26 @@
       const all = names(), r = all.find(x => x.key === V.sel), to = V.to.trim();
       if (V.mode && (!r || (V.mode === 'rename' && V.check && r.name === to))) {
         const now = V.mode !== 'remove' && all.find(x => x.key === lc(to)), was = V.was;
+        const not = Object.keys(V.ticks).filter(k => V.ticks[k]).map(hq.storeBy).filter(st => st && !hq.vendorNames(st).some(n => lc(n) === lc(to))).map(hq.shortName);
+        const took = now && S.lost && V.sent && !not.length && isStored(V.sent);
         drop();
         V.sel = now ? now.key : null;
-        V.note = now ? quote(was) + ' is ' + quote(now.name) + ' now: saved already.' : quote(was) + ' isn\'t one of HQ\'s vendor names any more.' + (to ? ' The name you had for it was ' + quote(to) + '.' : '');
+        V.note = took ? quote(was) + ' is ' + quote(now.name) + ' now: saved already.' : quote(was) + ' isn\'t one of HQ\'s vendor names any more.' +
+          (to ? ' The name you had for it was ' + quote(to) + (now ? ', which is in the list now' : '') + '.' : '') + (S.lost ? '' : ' Nothing of yours was saved.') +
+          (not.length ? ' Not renamed at ' + not.join(', ') + '.' : '');
       }
       if (!rowOf(V.sel)) V.sel = all.length ? all[0].key : null;
       if (V.check && !(V.mode === 'remove' ? !mains(rowOf(V.sel)).length : ready(rowOf(V.sel)))) V.check = false;
     }
-    function drop() { V.mode = null; V.to = ''; V.ticks = {}; V.check = false; V.note = ''; }
+    // A save whose answer was lost: does every item it was for have the new name?
+    // Someone else's save can have taken the old one away too.
+    function isStored(sent) {
+      return sent.at.every(x => {
+        const src = libs().concat(running()).find(y => (x.id ? y.id === x.id : y.concept === x.concept && y.side === x.side));
+        return !!src && x.items.every(n => { const it = src.items.find(y => lc(y.name) === lc(n)); return !it || [it.vendor].concat(it.backups || []).some(v => lc(v) === lc(sent.to)); });
+      });
+    }
+    function drop() { V.mode = null; V.to = ''; V.ticks = {}; V.check = false; V.note = ''; V.sent = null; }
     function open(key) { drop(); V.sel = key; }
     // The items of a library or an LTO, in one line per kind.
     function itemsHtml(x) {
@@ -193,7 +205,7 @@
       return '<h2>' + head + '</h2><div><h3 class="lt-h3">' + (out ? 'What goes' : 'What gets the ' + (V.mode === 'merge' ? 'vendor ' : 'new name ') + S1(to)) + '</h3>' + items +
         (twice ? '<p class="help">' + plural(twice, 'item') + ' had both: ' + S1(to) + ' is there once.</p>' : '') + '</div><div><h3 class="lt-h3">At its stores</h3>' + where + '</div>' +
         '<div class="row-between" style="margin-top:4px">' + btn('vn-back', out ? 'Cancel' : 'Back') + btn('vn-save', out ? 'Remove it from HQ' : V.mode === 'merge' ? 'Merge them' : 'Rename it' + (ticked ? ', at ' + plural(ticked, 'store') + ' too' : ''),
-          out ? 'danger' : 'primary', S.busy || V.stale === S.data) + '</div>';
+          out ? 'danger' : 'primary', S.busy || V.stale === S.data) + '</div>' + (V.stale === S.data ? hq.STALE : '');
     }
     async function saveIt() {
       const r = rowOf(V.sel);
@@ -202,23 +214,42 @@
       const total = r.libs.reduce((t, x) => t + x.main.length + x.back.length, 0), what = ' (' + plural(total, 'item') + ')';
       const label = how === 'rename' ? 'Renamed vendor "' + r.name + '" to "' + to + '"' + what : how === 'merge' ? 'Merged vendor "' + r.name + '" into "' + to + '"' + what
         : 'Removed vendor "' + r.name + '" from the backups' + what;
+      const at = atStores(r), ticked = at.filter(x => x.tick), used = r.libs.concat(r.ltos);
       let plan, sent;
       try {
-        plan = atStores(r).filter(x => x.tick).map(x => {
+        plan = ticked.map(x => {
           const v = x.st.tables.vendors.find(y => y.name === x.calls);
           return { st: x.st, out: CE.call(x.st.tables, 'commitSaveVendor', [Object.assign({}, v, { mode: 'edit', newName: to })]) };
         });
         sent = r.libs.map(x => hq.libPayload(x.src, swapped(x.src.items, r, to), label));
       } catch (err) { status('bad', err.message); return false; }
       const lto = { action: 'vendor', how, concept: V.concept, from: r.name, to, ltos: r.ltos.map(x => ({ id: x.src.id, version: x.src.version })) };
+      // The rest of what the step named, for the line that says it's saved.
+      const kept = how === 'remove' ? [] : at.filter(x => !x.tick && lc(x.calls) !== lc(to) && (how === 'rename' || !calls(x.st, to))).map(x => x.name);
+      const also = (r.ltos.length ? ' Changed in ' + r.ltos.map(srcName).join(' and ') + ' too.' : '') + (kept.length ? ' HQ remembers what ' + kept.join(' and ') + (kept.length === 1 ? ' calls it.' : ' call it.') : '') +
+        (how === 'remove' && at.length ? ' HQ forgot what its stores call it.' : '');
+      V.sent = { to, at: used.map(x => ({ id: x.src.id, concept: x.src.concept, side: x.src.side, items: x.main.concat(x.back) })) };
       const ok = await hq.save(plan, 'vn-status', () => {
-        // An LTO being written on the New LTO page keeps the vendor it had picked.
+        // An LTO being written on the New LTO page keeps the vendor it had picked,
+        // and what was picked for that vendor at each store; so does a setup.
         if (to && S.concept.rollout === V.concept) S.rows = swapped(S.rows, r, to);
+        if (how === 'rename') carry(r.key, lc(to), ticked, to);
         open(to && lc(to));
       }, sent, lto);
+      if (ok && also && !V.note) $('vn-status').textContent += also;
       if (S.data === had) V.stale = had;   // not read again: what's on screen can't be sent once more
       if (S.data && S.view === 'vendors') render();
       return ok;
+    }
+
+    // The choices made by hand on New LTO and in a setup, filed by HQ's name in
+    // lower case: under the new one, and the name a ticked store has now.
+    function carry(from, key, ticked, to) {
+      const move = (m, k, k2) => { if (k !== k2 && m[k] !== undefined) { m[k2] = m[k]; delete m[k]; } };
+      const su = S.su || {}, own = stores();
+      for (const m of [S.map, su.map, su.days]) if (m) for (const st of own) move(m, st.slug + '|' + from, st.slug + '|' + key);
+      if (S.concept.rollout === V.concept) for (const m of [S.newDays, S.daysFrom]) move(m, from, key);
+      for (const x of ticked) for (const m of [S.map, su.map]) if (m) for (const k of Object.keys(m)) if (k.indexOf(x.st.slug + '|') === 0 && m[k] === x.calls) m[k] = to;
     }
 
     // ---- What isn't saved, and the presses ----
