@@ -50,7 +50,9 @@ function playwright() {
     const errors = [], failed = [], supabase = [];
     page.on('pageerror', e => errors.push(String(e.message).slice(0, 200)));
     page.on('console', m => { if (m.type() === 'error') errors.push('console: ' + m.text().slice(0, 200)); });
-    page.on('requestfailed', r => failed.push('failed ' + r.url()));
+    // One the page itself dropped isn't a failure: a Manage page opened by itself
+    // moves on into the app before its font arrives (2026-12-24).
+    page.on('requestfailed', r => { const why = (r.failure() || {}).errorText || ''; if (why !== 'net::ERR_ABORTED') failed.push('failed ' + r.url() + ' ' + why); });
     page.on('response', r => { if (r.status() >= 400) failed.push(r.status() + ' ' + r.url()); });
     page.on('request', r => { if (/supabase\.co/.test(r.url())) supabase.push(r.method() + ' ' + r.url().replace(/\?.*/, '')); });
     await page.goto(url + (url.indexOf('?') >= 0 ? '&' : '?') + 'cb=' + Date.now(), { waitUntil: 'networkidle' });
