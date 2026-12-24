@@ -1155,15 +1155,13 @@
     // A name listed twice (once per vendor): the one that's active.
     for (const it of w.items) { const k = s_(it.name).toLowerCase(); if (k && (it.active === true || !byName.has(k))) byName.set(k, it); }
     const fresh = [], backupsAdded = [], skipped = [], older = [], awake = [], wasOf = new Map();
-    const current = new Set((Array.isArray(p.items) ? p.items : []).map(r => s_(r && r.name).toLowerCase()));
     for (const row of (Array.isArray(p.items) ? p.items : [])) {
       const name = s_(row && row.name);
       if (!name) throw new Error('Item Name is required.');
       const main = normalizeVendorOrThrow(w, row.vendor);
       const backups = (Array.isArray(row.backups) ? row.backups : []).map(v => normalizeVendorOrThrow(w, v))
         .filter((v, i, all) => v.toLowerCase() !== main.toLowerCase() && all.indexOf(v) === i);
-      // An older name that another of these items has now is that one's.
-      const was = (Array.isArray(row.was) ? row.was : []).map(v => s_(v).toLowerCase()).filter(v => !current.has(v)).reverse();
+      const was = (Array.isArray(row.was) ? row.was : []).map(v => s_(v).toLowerCase()).reverse();
       wasOf.set(name.toLowerCase(), was);
       const here = [name.toLowerCase()].concat(was).map(k => byName.get(k)).filter(Boolean);
       const have = here.find(it => it.active === true) || here[0];
@@ -1298,17 +1296,14 @@
 
   // ---- An LTO at one store (hq/, schema v14) --------------------------------
   // p = { action: 'end' | 'rollback' | 'standard', lto: id,
-  //       vendorsAdded, backupsAdded,    what sending it added here (mog.lto_stores)
-  //       takenOut }                     names of items an edit took out of it
-  // Its items are the ones that carry its id, one an edit took out included.
+  //       vendorsAdded, backupsAdded }   what sending it added here (mog.lto_stores)
+  // Its items are the ones that carry its id.
   //   end       each active one made inactive, as the Items page's bulk bar
-  //             does (off every count list, par kept, storage area dropped).
-  //             One taken out that is active is the store's choice: left (`left`);
+  //             does (off every count list, par kept, storage area dropped);
   //   rollback  each one deleted, the backups it added to the store's own
   //             items taken off again (when still there), and each vendor it
   //             added removed when no item names it any more: as if never sent;
   //   standard  each one keeps everything but the link, so it's the store's own.
-  //   edit      hqLtoEdit, below.
   function hqLto(w, p) {
     p = p || {};
     const id = s_(p.lto);
@@ -1316,17 +1311,15 @@
     const mine = w.items.filter(it => s_(it.lto) === id);
     const names = mine.map(it => s_(it.name));
     if (p.action === 'end') {
-      const out = new Set((Array.isArray(p.takenOut) ? p.takenOut : []).map(v => s_(v).toLowerCase())), active = mine.filter(it => it.active === true);
-      const live = active.filter(it => !out.has(s_(it.name).toLowerCase())), called = list => list.map(it => s_(it.name));
-      if (live.length) setItemsActive(w, live.map(it => s_(it.id)), false);
-      return { ok: true, action: 'end', items: called(live), left: called(active.filter(it => live.indexOf(it) < 0)), changed: live.length };
+      const live = mine.filter(it => it.active === true).map(it => s_(it.id));
+      if (live.length) setItemsActive(w, live, false);
+      return { ok: true, action: 'end', items: names, changed: live.length };
     }
     if (p.action === 'standard') {
       for (const it of mine) delete it.lto;
       return { ok: true, action: 'standard', items: names, changed: mine.length };
     }
-    if (p.action === 'edit') return hqLtoEdit(w, p, mine);
-    if (p.action !== 'rollback') throw new Error('An LTO is edited, ended, rolled back or made standard.');
+    if (p.action !== 'rollback') throw new Error('An LTO is ended, rolled back or made standard.');
     for (const it of mine) deleteItem(w, s_(it.id));
     const backupsRemoved = [];
     for (const b of (Array.isArray(p.backupsAdded) ? p.backupsAdded : [])) {
@@ -1351,126 +1344,14 @@
     return { ok: true, action: 'rollback', items: names, changed: mine.length, backupsRemoved: backupsRemoved, vendorsRemoved: vendorsRemoved };
   }
 
-  // A running LTO edited (HQ audit 18), at one store:
-  //   items   [{ was, now }]  an item as the LTO has it and as it becomes, each
-  //           { name, pack, notes, vendor, backups, was: [older names] }; now null = taken out
-  //   vendors { HQ's name in lower case: the store's vendor, '' when it has none }
-  //   add     commitHqRollout's share for the new items, or null
-  //   takenOut  names of items an edit took out before
-  // Only an item that carries the LTO's id is touched, and only where it still
-  // is as the LTO sent it. Its par stays, and its storage area unless it's taken
-  // out. What it did and what it left goes back in words, for the step before
-  // the save; `guessed`: the items found only because one was left over.
-  function hqLtoEdit(w, p, mine) {
-    const low = v => s_(v).toLowerCase(), q = v => (s_(v) ? '"' + s_(v) + '"' : 'none');
-    const out = { ok: true, action: 'edit', did: [], kept: [], missing: [], guessed: [], vendorsAdded: [], backupsAdded: [], changed: 0 };
-    const here = v => s_((p.vendors || {})[low(v)]);
-    const edits = Array.isArray(p.items) ? p.items : [], left = new Set(mine), at = new Map();
-    const names = e => [e.was.name].concat((e.was.was || []).slice().reverse()).map(low);
-    // Each by its name now; then by an older one, which isn't another item's of
-    // the LTO now, nor one's that was taken out.
-    const find = (e, n) => { const it = mine.find(x => left.has(x) && low(x.name) === n); if (it && !at.has(e)) { at.set(e, it); left.delete(it); } };
-    const taken = new Set((Array.isArray(p.takenOut) ? p.takenOut : []).map(low)), others = new Set(edits.map(e => low(e.was.name)));
-    for (const e of edits) find(e, low(e.was.name));
-    for (const e of edits) for (const n of names(e).slice(1)) if (!others.has(n) && !taken.has(n)) find(e, n);
-    // One item of the LTO and one of the store's left over: that's the one the store renamed.
-    const lost = edits.filter(e => !at.has(e) && !w.items.some(x => low(x.name) === low(e.was.name))), rest = Array.from(left).filter(x => x.active === true && !taken.has(low(x.name)));
-    const guess = lost.length === 1 && rest.length === 1 ? lost[0] : null;
-    if (guess) at.set(guess, rest[0]);
-    // The new names, against what the store has after all of them: one that
-    // can't go may stand in another's way.
-    const calls = new Map(), after = x => low(calls.has(x) ? calls.get(x) : x.name);
-    for (const e of edits) {
-      const it = at.get(e);
-      if (it && e.now && s_(e.was.name) !== s_(e.now.name) && s_(it.name) !== s_(e.now.name) && names(e).indexOf(low(it.name)) >= 0) calls.set(it, s_(e.now.name));
-    }
-    for (let no; (no = Array.from(calls.keys()).find(it => w.items.some(x => x !== it && after(x) === after(it))));) calls.delete(no);
-    for (const e of edits) {
-      const was = e.was, now = e.now, it = at.get(e);
-      const backs = r => (Array.isArray(r.backups) ? r.backups : []);
-      const fields = now && [['pack', 'pack'], ['notes', 'note']].filter(f => s_(was[f[0]]) !== s_(now[f[0]]));
-      const vendorNow = now && low(was.vendor) !== low(now.vendor), all = r => [r.vendor].concat(backs(r)).map(low);
-      const more = now ? backs(now).filter(v => all(was).indexOf(low(v)) < 0) : [];
-      const less = now ? backs(was).filter(v => all(now).indexOf(low(v)) < 0) : [];
-      if (now && s_(was.name) === s_(now.name) && !fields.length && !vendorNow && !more.length && !less.length) continue;
-      if (!it) {
-        out.kept.push(s_(was.name) + (w.items.some(x => low(x.name) === low(was.name)) ? ': the store\'s own item, not the LTO\'s, so it stays as it is' : ' isn\'t there any more: deleted or renamed at the store'));
-        continue;
-      }
-      const nm = s_(it.name), id = s_(it.id), did = [], kept = [];
-      if (!now) {
-        if (it.active === true) { setItemsActive(w, [id], false); out.did.push(nm + ' becomes inactive: off the count list, par kept, storage area gone'); if (e === guess) out.guessed.push({ here: nm, was: s_(was.name) }); }
-        else out.kept.push(nm + ' is inactive there already');
-        continue;
-      }
-      if (s_(was.name) !== s_(now.name) && nm !== s_(now.name)) {
-        if (names(e).indexOf(low(nm)) < 0) kept.push('keeps the name the store gave it');
-        else if (!calls.has(it)) kept.push('keeps its name: the store has another item called ' + q(now.name));
-        else { it.name = calls.get(it); did.push('is called ' + q(now.name)); }
-      }
-      for (const [k, what] of fields) {
-        if (s_(it[k]) === s_(now[k])) continue;
-        if (s_(it[k]) !== s_(was[k])) { kept.push('keeps the store\'s own ' + what + ', ' + q(it[k])); continue; }
-        did.push(what + ' ' + q(it[k]) + ' becomes ' + q(now[k]));
-        it[k] = s_(now[k]);
-      }
-      const drop = less.map(here).filter(Boolean);
-      if (vendorNow) {
-        const to = here(now.vendor);
-        if (!to) out.missing.push(s_(now.vendor));
-        else if (low(it.primaryVendor) !== low(to)) {
-          if (low(it.primaryVendor) !== low(here(was.vendor))) kept.push('keeps the store\'s own main vendor, ' + q(it.primaryVendor));
-          else {
-            const old = s_(it.primaryVendor);
-            setItemsVendor(w, [id], to, true);
-            switchActiveVendor(w, id, to);
-            did.push('main vendor ' + old + ' becomes ' + to);
-            if (all(now).indexOf(low(was.vendor)) < 0) drop.push(old);
-          }
-        }
-      }
-      const stay = all(now).map(v => low(here(v)));
-      for (const v of more) {
-        const to = here(v);
-        if (!to) out.missing.push(s_(v));
-        else if (setItemsVendor(w, [id], to, true).changed) did.push('also from ' + to);
-      }
-      for (const v of drop) if (stay.indexOf(low(v)) < 0 && (it.eligible || []).some(x => low(x) === low(v)) && setItemsVendor(w, [id], v, false).changed) did.push('no longer from ' + v);
-      if (did.length) out.did.push(nm + ' ' + did.join('; '));
-      if (did.length && e === guess) out.guessed.push({ here: nm, was: s_(was.name) });
-      if (kept.length) out.kept.push(nm + ' ' + kept.join('; '));
-    }
-    if (p.add) {
-      // One taken out before and put back: its own item there, active again.
-      for (const row of p.add.items) {
-        const it = mine.find(x => x.active !== true && low(x.name) === low(row.name));
-        if (!it || w.items.indexOf(it) < 0) continue;
-        setItemsActive(w, [s_(it.id)], true);
-        out.did.push(s_(it.name) + ' is active again, with ' + (it.par === null || it.par === undefined || it.par === '' ? 'no par' : 'its par, ' + it.par + ',') + ' and no storage area');
-        // Its own row there, as the store had it: what was typed for it that differs isn't used.
-        const own = [['pack', it.pack, row.pack], ['note', it.notes, row.notes], ['main vendor', it.primaryVendor, row.vendor]].filter(f => low(f[1]) !== low(f[2]));
-        if (own.length) out.kept.push(s_(it.name) + ' ' + own.map(f => 'keeps the store\'s own ' + f[0] + ', ' + q(f[1])).join('; '));
-      }
-      const r = hqRollout(w, p.add);
-      out.vendorsAdded = r.vendorsAdded; out.backupsAdded = r.backupsAdded;
-      if (r.vendorsAdded.length) out.did.push('Adds vendor ' + r.vendorsAdded.join(', '));
-      for (const n of r.itemsAdded) out.did.push(n + ' is added, with no par and no storage area');
-      for (const b of r.backupsAdded) out.did.push(b.name + ', which it has, also from ' + b.vendors.join(', '));
-      for (const s of r.skipped) if (!out.did.some(t => t.indexOf(s.name + ' is active again') === 0)) out.kept.push(s.name + ': ' + s.reason);
-    }
-    out.missing = out.missing.filter((v, i, a) => a.findIndex(x => low(x) === low(v)) === i);
-    out.changed = out.did.length;
-    return out;
-  }
-
   // Where an LTO stands at one store, from its tables: each of its items
   // there, set up (active, a par and a storage area), needing setup (active,
   // a par or an area missing) or inactive. An item the store deleted is
   // simply not listed.
-  function ltoStoreState(t, ltoId, takenOut) {
-    const id = s_(ltoId), out = new Set((takenOut || []).map(v => s_(v).toLowerCase()));   // no longer of the LTO
+  function ltoStoreState(t, ltoId) {
+    const id = s_(ltoId);
     const areaOf = new Set(t.pickRows.filter(r => s_(r.area)).map(r => s_(r.id)));
-    const items = t.items.filter(it => id && s_(it.lto) === id && !out.has(s_(it.name).toLowerCase())).map(it => {
+    const items = t.items.filter(it => id && s_(it.lto) === id).map(it => {
       const ready = it.par !== null && it.par !== undefined && it.par !== '' && areaOf.has(s_(it.id));
       return { id: s_(it.id), name: s_(it.name), state: it.active !== true ? 'inactive' : ready ? 'ready' : 'setup',
                par: it.par === null || it.par === undefined ? '' : Number(it.par), area: firstArea(t, s_(it.id)) };
@@ -2175,7 +2056,6 @@
       const few = names => (names.length <= 6 ? ' (' + names.join(', ') + ')' : '');
       const lto = 'LTO "' + s_(args[0].name) + '"';
       if (result.action === 'end') return 'HQ ended ' + lto + ': made ' + plural(result.changed, 'item') + ' inactive' + few(result.items);
-      if (result.action === 'edit') return 'HQ edited ' + lto + ': ' + result.did.join('. ');
       if (result.action === 'standard') return 'HQ made ' + lto + ' standard: ' + plural(result.changed, 'item') + few(result.items);
       const parts = [];
       if (result.changed) parts.push('deleted ' + plural(result.changed, 'item') + few(result.items));
