@@ -1762,7 +1762,15 @@
   // only the other editor changed keeps theirs; a field both changed, or a row
   // they added or removed that this save would write, answers null: nothing is
   // sent, and the person makes the change again on what's there now.
+  // A save that renames a vendor or an area keys its rows by the new name, so
+  // both tables get the rename first: found under neither name, the row passed for
+  // a new one and went whole over what the other editor saved (audit #157).
   function mergeReplay(oldT, freshT, first, again) {
+    const renames = (again || []).filter(op => op.rename);
+    // They renamed one in letter case only: the replay would name it back.
+    if (JSON.stringify(renames) !== JSON.stringify((first || []).filter(op => op.rename))) return null;
+    [oldT, freshT] = [oldT, freshT].map(clone);
+    for (const t of [oldT, freshT]) for (const r of renames) (r.rename === 'vendors' ? renameVendor : renameArea)(t, r.from, r.to);
     const v = (f, x) => (f === 'contact' ? contactKey(x) : f === 'meName' ? JSON.stringify(s_(x) || null)
                          : JSON.stringify(x === undefined ? null : x));
     const rowIn = (tables, t, key) => (tables[t] || []).find(r => keyOf(t, r) === key) || null;
@@ -1786,7 +1794,9 @@
       if (!theirs.length) { out.push(op); continue; }     // nobody else touched it
       if (!op.before || !op.after) return null;           // removing a row they changed
       const mineHere = mine[op.t + '\u0001' + op.key] || [];
-      if (mineHere.some(f => theirs.indexOf(f) >= 0)) return null;   // both changed one field
+      // Both changed one field, and not to the same thing (their change may be this
+      // save's own first try, its answer lost).
+      if (mineHere.some(f => theirs.indexOf(f) >= 0 && v(f, op.after[f]) !== v(f, now[f]))) return null;
       const after = clone(op.after);
       for (const f of theirs) after[f] = clone(now[f]);
       const left = changed(op.t, op.before, after);

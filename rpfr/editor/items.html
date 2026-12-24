@@ -194,7 +194,7 @@
     .pn-another { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-right: auto; cursor: pointer; }
     .pn-btn { height: 40px; padding: 0 16px; border: 1px solid rgba(0,0,0,0.18); border-radius: 10px; background: #fff; font-weight: 600; cursor: pointer; }
     .pn-btn.primary { border: 0; background: var(--web-accent, #2d8c6b); color: var(--web-accent-text, #fff); font-weight: 700; }
-    .pn-btn:disabled { opacity: 0.5; cursor: default; }
+    .pn-btn:disabled, .pn-danger:disabled { opacity: 0.5; cursor: default; }
 
     #it-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: min(560px, calc(100% - 32px)); z-index: 50;
                 background: #1f1e1b; color: #fff; border-radius: 12px; padding: 12px 16px; font-size: 14px; box-shadow: 0 10px 28px rgba(0,0,0,0.25); }
@@ -1882,7 +1882,7 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
     var S = {
       items: [], areas: [], vendors: [], mults: {}, flags: {}, minOrders: 3, loaded: false,
       view: 'active', vendor: '', onOff: 'on', area: '', q: '', sortKey: 'vendor', sortAsc: true,
-      selected: {}, panel: null, draft: null, base: '', dirty: false, busy: false,
+      selected: {}, panel: null, draft: null, base: '', dirty: false, busy: false, saving: null,
       addAnother: true, newIds: {}, adjusted: {},
       ltoGroups: [], ltoPrev: null, ltoDone: {}
     };
@@ -1948,6 +1948,11 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
       if (S.area && S.area !== '__none' && S.areas.indexOf(S.area) < 0) S.area = '';
       Object.keys(S.selected).forEach(function (id) { if (!byId(id)) delete S.selected[id]; });
       computeBadges();
+      // The open item follows a fresh list while nothing is typed: a save sends the
+      // whole item, so a value drawn before would go back over a newer one, someone
+      // else's or this person's own bulk change (audit #144, #154).
+      var it = S.panel && S.panel.mode === 'edit' && !S.dirty ? byId(S.panel.id) : null;
+      if (it) { S.draft = draftFrom(it); S.base = JSON.stringify(S.draft); }
     }
     // After a save: the item list from the tables the save just changed
     // (local reads, no trip to Supabase). The Par Review flags stay as loaded.
@@ -2198,13 +2203,20 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
       bar.querySelectorAll('.bk-btn, .bk-select').forEach(function (b) { b.disabled = S.busy; });
     }
 
-    function afterBulk(promise, done) {
-      S.busy = true; renderBulk();
-      return promise.then(function (res) {
-        S.selected = {};
-        return reload().then(function () { toast(done(res)); });
-      }, function (err) { toast(errText(err), true); })
-        .then(function () { S.busy = false; renderBulk(); });
+    // start(ids) sends the change for the ticked items. The open item's unsaved
+    // typing is asked about first, as when another item is opened.
+    function afterBulk(start, done) {
+      var ids = selectedIds();   // as ticked now: the open item's save may come first
+      renderBulk();              // its menus back on their first line, if they cancel
+      var go = function () {
+        setBusy(true);
+        S.saving = start(ids.filter(byId)).then(function (res) {
+          ids.forEach(function (id) { delete S.selected[id]; });
+          return reload().then(function () { toast(done(res)); });
+        }, function (err) { toast(errText(err), true); })
+          .then(function () { setBusy(false); });
+      };
+      if (S.panel && S.panel.mode === 'edit') guard(go); else go();
     }
     function skippedText(res) {
       var n = (res.skipped || []).length;
@@ -2215,9 +2227,11 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
     // Only the ticked items change (catalogEdit.js setItemsVendor), each as if
     // the vendor were added or removed in its own panel.
     function bulkVendor(vendor, add) {
-      var ids = selectedIds();
-      var noArea = ids.filter(function (id) { var it = byId(id); return add && it && it.active && !it.storageArea && lc(it.vendor) !== lc(vendor); }).length;
-      return afterBulk(call('commitSetItemsVendor', ids, vendor, add), function (res) {
+      var noArea = 0;
+      afterBulk(function (ids) {
+        noArea = ids.filter(function (id) { var it = byId(id); return add && it && it.active && !it.storageArea && lc(it.vendor) !== lc(vendor); }).length;
+        return call('commitSetItemsVendor', ids, vendor, add);
+      }, function (res) {
         var own = (res.skipped || []).filter(function (s) { return s.reason === 'main vendor'; }).length;
         var other = (res.skipped || []).length - own;
         var text = add ? T('Added ' + res.changed + ' to ' + vendor + '.', 'Se agregaron ' + res.changed + ' a ' + vendor + '.')
@@ -2245,8 +2259,13 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
       mgeSetLeaveGuard_(S.dirty ? function (proceed) { guard(proceed); } : null);
       var save = document.getElementById('pn-save');
       if (save) save.disabled = S.busy || (S.panel.mode === 'edit' && !S.dirty);
+      var body = document.getElementById('pn-body');
+      if (body) body.inert = S.busy;   // typed while a save is out, it was gone once it answered (audit #156)
+      ['pn-cancel', 'pn-delete'].forEach(function (id) { var b = document.getElementById(id); if (b) b.disabled = S.busy; });
       refreshMissing();
     }
+    // A save going out (true) or answered (false): the bulk bar and the open panel with it.
+    function setBusy(on) { S.busy = on; renderBulk(); if (S.panel) markDirty(); }
     // A running LTO's item: what it still needs to go on a count list.
     function refreshMissing() {
       var el = document.getElementById('pn-missing'); if (!el) return;
@@ -2270,8 +2289,12 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
             'Cuando HQ termine el LTO, este artículo quedará inactivo aquí: su par se guarda, su área se quita. Puedes cambiar lo que quieras abajo.');
       return '<div class="pn-callout lto"><b>' + esc(title) + '</b>' + esc(body) + '</div>';
     }
-    // Unsaved edits ask first: Save, Don't save, or Cancel.
+    // Unsaved edits ask first: Save, Don't save, or Cancel. While a save is out,
+    // its answer comes first: it draws the item it saved, and drawn into another
+    // item's panel, that one's next save wrote the first over it (audit #155).
+    // A delete that failed stays open, saying so.
     function guard(proceed) {
+      if (S.busy) { S.saving.then(function (ok) { if (ok !== false || S.dirty) guard(proceed); }); return; }
       if (!S.dirty) { proceed(); return; }
       mgeGuard3_({
         title: { en: 'Save your changes?', es: '¿Guardar los cambios?' },
@@ -2280,7 +2303,7 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
           : { en: 'You changed this item and haven’t saved it.', es: 'Cambiaste este artículo y no lo guardaste.' },
         saveLabel: S.panel && S.panel.mode === 'add' ? { en: 'Add item', es: 'Agregar artículo' } : undefined,
         onSave: function () { save().then(function (ok) { if (ok) proceed(); }); },
-        onDiscard: function () { S.dirty = false; mgeSetLeaveGuard_(null); proceed(); }
+        onDiscard: function () { S.draft = JSON.parse(S.base); S.dirty = false; mgeSetLeaveGuard_(null); renderPanel(); proceed(); }
       });
     }
     function openItem(id) {
@@ -2394,7 +2417,7 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
         '<button type="button" class="pn-icon plain" id="pn-close" aria-label="' + esc(T('Close', 'Cerrar')) + '">' + icon('close') + '</button></div>' +
         '<h2 class="pn-title">' + esc(edit ? it.name : T('Add an item', 'Agregar un artículo')) + '</h2></div>';
 
-      h += '<div class="pn-body">' + (edit ? ltoCallout(it) + reviewCallout(it) : '');
+      h += '<div class="pn-body" id="pn-body">' + (edit ? ltoCallout(it) + reviewCallout(it) : '');
       h += '<div class="pn-grid">' +
         '<label class="pn-field wide">' + esc(T('Name', 'Nombre')) + '<input type="text" id="pn-name" value="' + esc(d.name) + '" placeholder="' + esc(T('e.g. Mango Syrup', 'ej. Jarabe de mango')) + '"></label>' +
         '<label class="pn-field">' + esc(T('Pack / unit', 'Empaque / unidad')) + '<input type="text" id="pn-pack" value="' + esc(d.pack) + '" placeholder="' + esc(T('e.g. Case (6 EA)', 'ej. Caja (6)')) + '"></label>' +
@@ -2460,15 +2483,16 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
                       areaName: (d.active && d.area && (!it || d.area !== it.storageArea)) ? d.area : '' };
       if (edit) payload.lookup = it.id;
       var parChanged = edit && String(it.par) !== String(par);
-      S.busy = true; markDirty(); setStatus(T('Saving…', 'Guardando…'));
-      return call('commitUpsertItem', payload).then(function (res) {
+      setBusy(true); setStatus(T('Saving…', 'Guardando…'));
+      return S.saving = call('commitUpsertItem', payload).then(function (res) {
         if (parChanged) markAdjusted(it.id);
         return reload().then(function () {
-          S.busy = false;
+          setBusy(false);
           var warn = res.areaError ? T(' The storage area didn’t save. Choose it again.', ' El área no se guardó. Elígela de nuevo.') : '';
           if (edit) {
             S.draft = draftFrom(byId(res.id)); S.base = JSON.stringify(S.draft); S.dirty = false; mgeSetLeaveGuard_(null);
             renderPanel(); setStatus(T('Saved.', 'Guardado.') + warn, warn ? 'err' : 'ok');
+            if (warn) toast(T('Saved ' + name + '.', 'Se guardó ' + name + '.') + warn, true);   // another item may open over the panel
           } else {
             toast(T('Added ' + name + '.', 'Se agregó ' + name + '.') + warn, !!warn);
             if (S.addAnother) {
@@ -2484,7 +2508,7 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
           return true;
         });
       }, function (err) {
-        S.busy = false; markDirty(); setStatus(errText(err), 'err');
+        setBusy(false); setStatus(errText(err), 'err');
         return false;
       });
     }
@@ -2496,12 +2520,12 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
                es: '"' + it.name + '" sale de todas las listas y del catálogo. Puedes deshacerlo en Cambios.' },
         confirmLabel: { en: 'Delete', es: 'Eliminar' }, danger: true,
         onConfirm: function () {
-          S.busy = true; markDirty();
-          call('commitDeleteItem', it.id).then(function () {
+          setBusy(true);
+          S.saving = call('commitDeleteItem', it.id).then(function () {
             S.panel = null; S.draft = null; S.dirty = false; S.busy = false; mgeSetLeaveGuard_(null);
             delete S.selected[it.id];
             return reload().then(function () { renderPanel(); toast(T('Deleted ' + it.name + '.', 'Se eliminó ' + it.name + '.')); });
-          }, function (err) { S.busy = false; markDirty(); setStatus(errText(err), 'err'); });
+          }, function (err) { setBusy(false); setStatus(errText(err), 'err'); return false; });
         }
       });
     }
@@ -2572,12 +2596,12 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
       var bulk = document.getElementById('it-bulk');
       bulk.addEventListener('click', function (e) {
         var b = e.target.closest('button[data-bulk]'); if (!b || S.busy) return;
-        var a = b.getAttribute('data-bulk'), ids = selectedIds();
+        var a = b.getAttribute('data-bulk');
         if (a === 'clear') { S.selected = {}; renderTable(); renderBulk(); return; }
         if (a === 'addv') bulkVendor(S.vendor, true);
         if (a === 'rmv') bulkVendor(S.vendor, false);
         if (a === 'off' || a === 'on') {
-          afterBulk(call('commitSetItemsActive', ids, a === 'on'), function (res) {
+          afterBulk(function (ids) { return call('commitSetItemsActive', ids, a === 'on'); }, function (res) {
             return (a === 'on' ? T('Made ' + res.changed + ' active.', 'Se activaron ' + res.changed + '.') + T(' Give them a storage area to put them back on a list.', ' Dales un área para volver a ponerlos en una lista.')
                                : T('Made ' + res.changed + ' inactive.', 'Se desactivaron ' + res.changed + '.')) + skippedText(res);
           });
@@ -2585,10 +2609,10 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
       });
       bulk.addEventListener('change', function (e) {
         if (S.busy || !e.target.value) return;
-        var ids = selectedIds(), v = e.target.value;
-        if (e.target.id === 'bk-addto') bulkVendor(v, true);
-        if (e.target.id === 'bk-area') {
-          afterBulk(call('commitSetItemsArea', ids, v), function (res) {
+        var v = e.target.value, id = e.target.id;   // read first: the bar is drawn again
+        if (id === 'bk-addto') bulkVendor(v, true);
+        if (id === 'bk-area') {
+          afterBulk(function (ids) { return call('commitSetItemsArea', ids, v); }, function (res) {
             return T('Moved ' + res.moved + ' to ' + v + '.', 'Se movieron ' + res.moved + ' a ' + v + '.') + skippedText(res);
           });
         }
@@ -2671,6 +2695,7 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
         { en: 'Items', es: 'Artículos' }
       );
       if (!startItems_.wired) { wire(); startItems_.wired = true; filterFromLink(location.search); }
+      if (S.loaded) reload();   // signed in again: the fresh list now, the par flags take a moment
       call('getManageItemsBootstrap').then(function (b) {
         S.flags = b.flags || {}; S.minOrders = b.minOrders || 3;
         setCatalog(b.items, b.areas, b.vendorTable);
