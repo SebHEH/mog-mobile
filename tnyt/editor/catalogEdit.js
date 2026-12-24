@@ -1065,7 +1065,8 @@
   // HQ's change at one store (hq/; schema v11 applies every store's together).
   // p = { label, vendors: [{ name, mults, cutoff, contact }]   vendors to add here
   //       items:   [{ name, pack, notes, vendor, backups }]   this store's vendor names
-  //       lto }                                               an LTO's id (schema v14), or none
+  //       lto,                                                an LTO's id (schema v14), or none
+  //       model }                                             the store a new one copies from (copyFromModel), or none
   // Each piece is the editor's own save: a vendor as the Vendors page adds
   // it; a new item as Import from MarginEdge adds one (no par, no storage
   // area, so it waits in the store's Needs setup and on no count list yet);
@@ -1074,6 +1075,71 @@
   // way the Items page's "Add to a vendor" does. With an LTO, each new item
   // carries its id; an item the store already had never does, so ending the
   // LTO can't touch the store's own item.
+
+  // A new store's setup from another store of its concept and side: all that
+  // store's storage areas, in its order, and for each new item it has too
+  // (same name, active) the same area and place on the count lists; with
+  // pars, its par and its multiplier tick as well. What it doesn't have stays
+  // as it came (Needs setup). model = { items, areas, pickRows,  the other store's tables
+  //                   names: { this store's vendor, lower case: that store's name for it },
+  //                   guessed: this store's vendors, lower case, whose name there is only a guess: never for a par
+  //                   places, pars }           true to copy each
+  function copyFromModel(w, fresh, model) {
+    const low = v => s_(v).toLowerCase();
+    const out = { areasAdded: [], placed: 0, unplaced: [], pars: 0, parsLeft: [], noPar: [] };
+    const theirs = v => low((model.names || {})[low(v)]);
+    const twins = new Map(fresh.map(it => [it, (model.items || []).filter(m => m.active === true && low(m.name) === low(it.name))]));
+    if (model.places) {
+      const areas = new Map(w.areas.map(a => [low(a.name), a.name]));
+      let ord = w.areas.reduce((m, a) => Math.max(m, Number(a.ord) || 0), 0);
+      for (const a of getStorageAreaList(model)) {
+        if (areas.has(low(a.name))) continue;
+        ord += 10;
+        w.areas.push({ name: a.name, ord: ord });
+        areas.set(low(a.name), a.name);
+        out.areasAdded.push(a.name);
+      }
+      const map = vendorMap(w);
+      const mine = new Map(fresh.map(it => [it, normalizeEligibleList(it.eligible, s_(it.primaryVendor), map)]));
+      // In that store's own row order, which decides an item's area.
+      for (const r of model.pickRows || []) {
+        if (!areas.has(low(r.area))) continue;
+        for (const it of fresh) {
+          if (!twins.get(it).some(m => s_(m.id) === s_(r.id))) continue;
+          const v = mine.get(it).find(x => theirs(x) === low(r.vendor));
+          if (!v || w.pickRows.some(x => s_(x.id) === s_(it.id) && low(x.vendor) === low(v))) continue;
+          w.pickRows.push({ vendor: v, id: it.id, area: areas.get(low(r.area)), shelfOrder: shelfNum(r), seq: nextPickSeq(w) });
+        }
+      }
+      // A vendor of the item that store doesn't list it under: the end of the
+      // same area on that vendor's list, as a backup added in Items gets.
+      for (const it of fresh) {
+        if (!firstArea(w, s_(it.id))) {
+          const r = (model.pickRows || []).find(x => areas.has(low(x.area)) && twins.get(it).some(m => s_(m.id) === s_(x.id)));
+          if (!r) { out.unplaced.push(s_(it.name)); continue; }
+          assignArea(w, it.id, mine.get(it)[0], areas.get(low(r.area)));
+        }
+        syncEligiblePickRows(w, it.id, { eligible: mine.get(it) });
+        out.placed++;
+      }
+    }
+    if (model.pars) {
+      for (const it of fresh) {
+        const all = twins.get(it);
+        const sure = (model.guessed || []).indexOf(low(it.primaryVendor)) < 0;
+        const m = all.length === 1 ? all[0] : all.find(x => sure && low(x.primaryVendor) === theirs(it.primaryVendor));
+        if (m ? m.par === null || m.par === undefined : !all.length) { out.noPar.push(s_(it.name)); continue; }
+        // A par counts packs: another pack there makes it another amount here.
+        // Listed twice there, and neither under this vendor: which par isn't known.
+        if (!m || low(m.pack) !== low(it.pack)) { out.parsLeft.push(s_(it.name)); continue; }
+        it.par = Number(m.par);
+        it.useMult = m.useMult === true;
+        out.pars++;
+      }
+    }
+    return out;
+  }
+
   function hqRollout(w, p) {
     p = p || {};
     const vendorsAdded = [];
@@ -1111,8 +1177,10 @@
     const itemsAdded = fresh.map(r => r.name).filter(n => !imported.skipped.some(x => x.name === n));
     const lto = s_(p.lto);
     if (lto) for (const it of w.items) if (!had.has(it)) it.lto = lto;
-    return { ok: true, label: s_(p.label), vendorsAdded: vendorsAdded, itemsAdded: itemsAdded, backupsAdded: backupsAdded,
-             skipped: skipped.concat(imported.skipped) };
+    const out = { ok: true, label: s_(p.label), vendorsAdded: vendorsAdded, itemsAdded: itemsAdded, backupsAdded: backupsAdded,
+                  skipped: skipped.concat(imported.skipped) };
+    if (p.model) out.copied = copyFromModel(w, w.items.filter(it => !had.has(it)), p.model);
+    return out;
   }
 
   // ---- An HQ item's routes at one store (hq/, schema v21) ------------------
@@ -1930,6 +1998,8 @@
       const few = names => (names.length <= 6 ? ' (' + names.join(', ') + ')' : '');
       if (result.vendorsAdded.length) parts.push('added vendor' + (result.vendorsAdded.length === 1 ? ' ' : 's ') + result.vendorsAdded.join(', '));
       if (result.itemsAdded.length) parts.push('added ' + plural(result.itemsAdded.length, 'item') + few(result.itemsAdded));
+      if (result.copied && result.copied.areasAdded.length) parts.push('added ' + plural(result.copied.areasAdded.length, 'storage area'));
+      if (result.copied && result.copied.pars) parts.push('copied ' + plural(result.copied.pars, 'par'));
       for (const b of result.backupsAdded) parts.push(b.name + ' also from ' + b.vendors.join(', '));
       return 'HQ' + (result.label ? ' "' + result.label + '"' : '') + (parts.length ? ': ' + parts.join('; ') : '');
     }
