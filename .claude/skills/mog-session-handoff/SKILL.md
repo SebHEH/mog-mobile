@@ -46,6 +46,8 @@ The script here is now a thin wrapper over the canonical `~/.claude/skills/sessi
 
 **After a session that used helpers, check their reports against the audit before writing** (2026-12-24). One helper that worked on none of them reads every report and lists what is neither fixed nor logged, and what was logged wrongly: a point noted in passing is lost with the chat. That day it found twelve small ones, and one filed as small that was the main fault again (audit #163).
 
+**After writing, have the docs read cold when the session was long or CurrentState was rewritten** (2026-12-24): helpers who didn't write them, one checking every claim against the code, git and the live tables, one playing the next session with only the opening prompt (a fresh clone, every command run), and one more that tries to refute what they find. The writer had checked links, paths and commits; the readers still found 36 points, a rollback recipe that broke the gate runner among them.
+
 ## Date discipline (the script makes this call — this is the why)
 
 Use **today's actual date** — the date in the session context is authoritative. Then:
