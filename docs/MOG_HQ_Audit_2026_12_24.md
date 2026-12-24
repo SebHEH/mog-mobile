@@ -46,9 +46,9 @@ Live 2026-12-24: schema v45 (smoke 18/18, public probe 218/218), HQ `14d5736`. A
 11. **Library list** (`built`). Sort by name or vendor or the library's own order, a vendor filter, and "At one store only" hidden at 0.
 12. **Bulk tools** (`built`). For ticked items: main vendor, add or drop a backup, pack. Reorder. CSV out, and CSV in with a preview (adds and changes; never removes).
 13. **"Start from"** (`built`). Stores of the same concept and side first, the rest behind "Show other stores"; the count is active items with a vendor, which is what is loaded.
-14. **A renamed library item stays the same item** (`open`). Items get an id and keep the names they had. In a setup, a store's item under an old name is the same item: said so, not added again.
-15. **Setup's summary** (`open`). "Show all" for long lists; it says that items only a store has aren't touched and that vendor choices are remembered in Vendor names; the save carries the library's version, and an older copy is refused.
-16. **Inactive, deleted, different** (`open`). An item the store made inactive is listed with a tick to make it active again, off. Deleted ones: 1, above. A different pack or main vendor is listed, never changed.
+14. **A renamed library item stays the same item** (`built`). Items get an id and keep the names they had. In a setup, a store's item under an old name is the same item: said so, not added again.
+15. **Setup's summary** (`built`). "Show all" for long lists; it says that items only a store has aren't touched and that vendor choices are remembered in Vendor names; the save carries the library's version, and an older copy is refused.
+16. **Inactive, deleted, different** (`built`). An item the store made inactive is listed with a tick to make it active again, off. Deleted ones: 1, above. A different pack or main vendor is listed, never changed.
 17. **Stores** (`open`). Time zone in Edit store, with what it affects (the nightly close and the dates); Archive for a real store (gone from the hub and every picker, its data kept, can be brought back); a search; plain words in place of "tell Claude 'Update rpfr'".
 18. **LTOs** (`open`). Edit the name, items and vendors, with what it does at each store before the save; delete or archive a finished one; a search; "Send to more stores" starts on the LTO's own side without test stores; "Make it standard" says what happens when the item is in the library already.
 

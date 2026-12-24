@@ -12,6 +12,10 @@
 //     days come from there, pars only when ticked, and one Undo takes it all;
 //   - guess:    a day never comes from a vendor whose name is only close; a
 //     guessed name, a next vendor, multipliers set by hand: in the last step;
+//   - older:    a library item renamed since: the store's item under the old name is
+//     that item, keeps its name, isn't added again and gains vendors;
+//   - asleep:   items the store made inactive, by name, back only with the tick; a
+//     pack or main vendor that differs is listed, never changed; long lists fold;
 //   - look:     deleted items, a transfer vendor that is the store itself, an
 //     item with no vendor left, a vendor with no day: by name, before the save;
 //   - save:     a double press sends once; a refusal shows the plan again; the
@@ -227,7 +231,7 @@ const SCENARIOS = {
     if (!/No delivery day: Transfer \(Rosslyn\), Zed Farms/.test(L) || !/stays off Today until someone sets its days/.test(L)) bad('vendors with no day aren\'t named', L);
     const T = o.text('su-preview');
     if (!/delivery days from Fairfax FOH: Sysco \(Wed\)\./.test(T) || !/delivery days from Rosslyn BOH: B&T \(Thu\)\./.test(T)) bad('the last step doesn\'t say whose days they are', T);
-    if (!/The new items Lime, Salt, Mint, Rice, Yuzu, Dough, House sauce, Zest/.test(T) || !/The new storage areas Walk-in, Dry Storage, Freezer/.test(T)) bad('new items and areas are only counted', T);
+    if (!/The new items: Lime, Salt, Mint, Rice, Yuzu, Dough, House sauce, Zest\./.test(T) || !/The new storage areas: Walk-in, Dry Storage, Freezer\./.test(T)) bad('new items and areas are only counted', T);
     if (!/No place at Rosslyn BOH, so they wait in Needs setup: Yuzu, Dough, House sauce, Zest/.test(L)) bad('items with no place aren\'t named', L);
     if (!o.find('id', 'su-save').disabled) bad('the save works before the tick');
     o.set('id', 'su-seen', true);
@@ -298,7 +302,7 @@ const SCENARIOS = {
     L = looks(q);
     if (!/A guess by name, check it: Zed Farms is “Zed Farm Supply” here/.test(L)) bad('a guessed vendor isn\'t in the last step', L);
     if (!/Main vendor left out here, so ordered from another one: Dough \(Sysco\)/.test(L)) bad('an item that takes its next vendor isn\'t named', L);
-    if (!/The new items Dough, Zest/.test(q.text('su-preview'))) bad('what a store with items gets isn\'t shown by name', q.text('su-preview'));
+    if (!/The new items: Dough, Zest\./.test(q.text('su-preview'))) bad('what a store with items gets isn\'t shown by name', q.text('su-preview'));
     // The store itself, under a name HQ remembers.
     const w = world(); w.hqState().links.push({ slug: 'rpr', hqName: 'Transfer (Rosslyn)', vendor: 'Transfer (Rosslyn)' });
     w.stores.get('rpr').tables.vendors.push({ name: 'Transfer (Rosslyn)', mults: day(), cutoff: null });
@@ -398,6 +402,52 @@ const SCENARIOS = {
     if (o.text('su-h') !== 'Set up stores from these 2 items of the Roll Play BOH library' || !/› Set up stores$/.test(o.text('su-crumb'))) bad('the page\'s words', o.text('su-h') + ' · ' + o.text('su-crumb'));
     if (o.tiles() !== 'rpnew+' || o.T.S.setupPlan[0].error === undefined) bad('ticked items open the same setup', o.tiles());
   },
+  async older(src, bad) {
+    const sb = world(), rpr = sb.stores.get('rpr'), L = sb.hqState().libraries.get('roll-play|BOH').items;
+    // Renamed in the library: Mint, Lime (twice) and Yuzu, which Rosslyn deleted under its old name.
+    Object.assign(L[2], { name: 'Mint leaves', was: ['Mint'], backups: ['B&T'] });
+    Object.assign(L[0], { name: 'Limes 200 ct', was: ['Key lime', 'Lime'] });
+    Object.assign(L[4], { name: 'Yuzu fresh', was: ['Yuzu'] });
+    const o = await openSetup(src, sb);
+    // Fairfax copies the place Rosslyn keeps Mint in, under the new name.
+    o.set('data-sufrom', 'rpnew', 'rpr'); o.set('data-sucopy', 'rpnew|pars', true);
+    await o.press('id', 'su-next');
+    const copied = o.T.S.setupPlan[0].out.result.copied;
+    if (copied.placed !== 4 || copied.unplaced.indexOf('Mint leaves') >= 0) bad('a new store loses the place and par of an item with an older name', JSON.stringify(copied));
+    await o.press('id', 'su-back'); await o.press('data-tile', 'rpnew');
+    o.set('id', 'su-have', true); await o.press('data-tile', 'rpr'); await o.press('id', 'su-next');
+    const T = o.text('su-preview');
+    if (!/Here under an older name: Lime \(now Limes 200 ct\), Mint \(now Mint leaves\)\./.test(T)) bad('not said', T);
+    if (/new items:[^.]*(Mint|Lime|Yuzu)/.test(T) || !/Items it has that gain a vendor: Mint \(B&T\)\./.test(T)) bad('added again, or it gains no vendor', T);
+    if (!/Left out now: Yuzu fresh\./.test(T)) bad('deleted under its older name, and back', T);
+    o.set('id', 'su-seen', true); await o.press('id', 'su-save');
+    const names = rpr.tables.items.map(i => i.name).join(), mint = rpr.tables.items.find(i => i.name === 'Mint');
+    if (names !== 'Lime,Salt,Mint,Rice,Dough,Zest' || !mint || mint.eligible.join() !== 'Sysco,B&T' || mint.par !== 6) bad('the store after it', names + JSON.stringify(mint));
+    o.T.S.view = 'libraries'; o.T.renderAll();
+    if (!/Rosslyn BOH/.test(o.text('lib-panel')) || /Not at Rosslyn BOH/.test(o.text('lib-panel'))) bad('the library says it isn\'t there', o.text('lib-panel'));
+  },
+  async asleep(src, bad) {
+    const sb = world(), rpr = sb.stores.get('rpr'), CE = loadCE(F.source(null, CEF)), off = CE.call(rpr.tables, 'commitSetItemsActive', [['ITEM-0001', 'ITEM-0004'], false]);
+    sb.handle('mog_editor_apply', { p_token: editor(sb, 'rpr'), p_label: off.label, p_by: 'KM', p_ops: off.ops });
+    rpr.tables.items[1].primaryVendor = 'Sysco'; rpr.tables.items[1].eligible = ['Sysco', 'B&T'];
+    const lib = sb.hqState().libraries.get('roll-play|BOH').items;
+    for (let n = 1; n <= 15; n++) lib.push({ name: 'Extra ' + n, pack: '', vendor: 'Sysco', backups: [], notes: '' });
+    const o = await openSetup(src, sb), before = clone(rpr.tables.items);
+    await o.press('data-tile', 'rpnew'); o.set('id', 'su-have', true); await o.press('data-tile', 'rpr'); await o.press('id', 'su-next');
+    let T = o.text('su-preview');
+    if (!/Make these 2 items active again\. Inactive at this store: Lime, Rice\./.test(T) || o.find('data-suwake', 'rpr').checked || /Skipped/.test(T)) bad('inactive items: by name, with a tick that is off', T);
+    if (!/Different here, left as they are: 2 Salt : main vendor Sysco here, B&T in the library Rice : pack 25 LB here, 50 LB in the library/.test(T)) bad('what differs', T);
+    if (!/<details class="more"><summary>Show all 17<\/summary>/.test(o.html('su-preview'))) bad('a long list doesn\'t fold', T);
+    if (!/Items only a store has aren't touched\. HQ remembers which vendor is which at each store \(Vendor names\)\./.test(T)) bad('what is left alone, and what is remembered', T);
+    if (o.T.S.setupPlan[0].out.ops.some(x => x.t === 'items' && x.before)) bad('not ticked, and an item of the store changes');
+    o.set('data-suwake', 'rpr', true);
+    if (!o.find('data-suwake', 'rpr').checked || !/Make these 2 items active again/.test(o.text('su-preview'))) bad('the tick doesn\'t hold');
+    o.set('id', 'su-seen', true); await o.press('id', 'su-save');
+    const now = rpr.tables.items, same = (a, b) => JSON.stringify(Object.assign({}, a, { active: 0 })) === JSON.stringify(Object.assign({}, b, { active: 0 }));
+    if (!now.slice(0, 4).every((x, i) => x.active && same(x, before[i]))) bad('more than active changed, or they aren\'t active', JSON.stringify(now.slice(0, 4)));
+    const said = sb.handle('mog_hq_data', { p_token: o.T.S.token }).data.recent[0].label;
+    if (!/made 2 items active again \(Lime, Rice\)/.test(said)) bad('the store\'s change log doesn\'t name them', said);
+  },
   async rollback(src, bad) {
     const sb = withLto(world()), o = await open(src, sb), has = () => sb.stores.get('rpr').tables.items.some(i => i.name === 'Pho broth');
     o.T.S.view = 'ltos'; o.T.renderAll();
@@ -463,6 +513,15 @@ const CONTROLS = [
   { name: 'Roll back beside End this LTO', on: 'rollback', file: LTF, find: "data-lto-act=\"end\">End this LTO</button></div>'", replace: "data-lto-act=\"end\">End this LTO</button><button type=\"button\" class=\"btn\" data-lto-act=\"rollback\">Roll back</button></div>'" },
   { name: 'Roll back with half the name', on: 'rollback', file: LTF, find: "return !!same(rec.name) && same(L.typed) === same(rec.name);", replace: "return !!same(rec.name) && same(rec.name).indexOf(same(L.typed)) === 0;" },
   { name: 'only the button asks for the name', on: 'rollback', file: LTF, find: "      if (L.confirm === 'rollback' && !typedOk(rec)) return;\n", replace: "" },
+  { name: 'an older name is another item', on: 'older', file: CEF, find: "|| byName.get(was.find(k => byName.has(k)))", replace: "" },
+  { name: 'an older name\'s place isn\'t copied', on: 'older', file: CEF, find: "same.length ? same : named(older.get(low(it.name)) || [])", replace: "same" },
+  { name: 'an older name isn\'t said', on: 'older', find: "if (r.older.length)", replace: "if (false)" },
+  { name: 'deleted under an older name comes back', on: 'older', find: "[it.name].concat(it.was || []).some(n => gone.has(lc(n)))", replace: "gone.has(lc(it.name))" },
+  { name: 'the library looks for the new name only', on: 'older', find: "[it.name].concat((it.was || []).slice().reverse())", replace: "[it.name]" },
+  { name: 'made active without the tick', on: 'asleep', find: "wake: !!su && !!su.wake[st.slug]", replace: "wake: !!su" },
+  { name: 'made active and not in the log', on: 'asleep', file: CEF, find: "if (result.awake.length) parts", replace: "if (false) parts" },
+  { name: 'what differs isn\'t said', on: 'asleep', find: "if (have && su) differ", replace: "if (false) differ" },
+  { name: 'long lists don\'t fold', on: 'asleep', find: "const LONG = 12;", replace: "const LONG = 1200;" },
   { name: 'New LTO gets the setup\'s choice', on: 'shared', find: "(su ? '<option value=\"' + LEAVE", replace: "(true ? '<option value=\"' + LEAVE" }
 ];
 
@@ -492,5 +551,5 @@ async function gate(gateName, scenarios, controls, passed) {
   console.log('PASS  all ' + controls.length + ' planted defects caught');
   console.log(gateName + ': ALL PASS');
 }
-if (require.main === module) gate('hq_setup', SCENARIOS, CONTROLS, 'which stores are offered; what a new store copies, with one Undo; names that are only close; what needs a look; the save; the bar; New LTO as before');
+if (require.main === module) gate('hq_setup', SCENARIOS, CONTROLS, 'which stores are offered; what a new store copies, with one Undo; names that are only close; what needs a look; items under an older name, inactive or different; the save; the bar; New LTO as before');
 module.exports = { world, withLto, signIn, open, gate, clone };

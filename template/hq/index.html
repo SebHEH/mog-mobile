@@ -234,6 +234,8 @@
     #v-setup .check.wide { display: flex; align-items: flex-start; margin-top: 14px; line-height: 1.45; }
     #v-setup .check.wide input { flex-shrink: 0; margin-top: 1px; }
     #v-setup .vrow .warnbox { margin-top: 14px; }
+    .su-differ { margin-top: 14px; line-height: 1.6; }
+    .su-differ > summary { font-weight: 600; cursor: pointer; }
     .bulk-go { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; flex: 1 1 420px; min-width: 0; }
     .warnbox { padding: 10px 12px; border-radius: 10px; background: var(--warn-bg); color: #5c3b00; }
 
@@ -956,14 +958,16 @@
         }
         // An item whose main vendor is left out takes its next one; with none
         // left it's skipped (one the store has just keeps what it has).
-        const rows = [], noVendor = [], next = [];
+        const rows = [], noVendor = [], next = [], differ = [];
         for (const it of at.items) {
           const vendors = [it.vendor].concat(it.backups || []).map(v => names[lc(v)]).filter(Boolean);
-          if (vendors.length) rows.push({ name: it.name, pack: it.pack, notes: it.notes, vendor: vendors[0], backups: vendors.slice(1) });
-          else if (!hasItem(st, it.name)) noVendor.push(it.name);
-          if (vendors.length && !names[lc(it.vendor)] && !hasItem(st, it.name)) next.push(it.name + ' (' + vendors[0] + ')');
+          const have = itemAt(st, it);
+          if (vendors.length) rows.push({ name: it.name, was: it.was, pack: it.pack, notes: it.notes, vendor: vendors[0], backups: vendors.slice(1) });
+          else if (!have) noVendor.push(it.name);
+          if (vendors.length && !names[lc(it.vendor)] && !have) next.push(it.name + ' (' + vendors[0] + ')');
+          if (have && su) differ.push(differsHtml(st, have, it, names[lc(it.vendor)]));
         }
-        const share = { label: label, vendors: adds, lto: lto || '', items: rows };
+        const share = { label: label, vendors: adds, lto: lto || '', items: rows, wake: !!su && !!su.wake[st.slug] };
         if (from) {
           const theirs = {}, guessed = [], c = copyOf(su, st);
           for (const l of links) {
@@ -975,10 +979,19 @@
           }
           share.model = Object.assign({ names: theirs, guessed, places: c.places, pars: c.pars }, from.tables);
         }
-        const look = su && { from, itself, guess, noVendor, next, dropped: at.dropped, back: at.back, days };
+        const look = su && { from, itself, guess, noVendor, next, differ: differ.filter(Boolean), dropped: at.dropped, back: at.back, days };
         try { return { st, links, look, out: CE.call(st.tables, 'commitHqRollout', [share]) }; }
         catch (err) { return { st, links, look, error: err.message }; }
       });
+    }
+    // A store's item whose pack or main vendor isn't the library's, in words; ''
+    // when they're the same. vendor: the store's name for the library's main
+    // vendor, if it uses it. Listed twice there, once per vendor: the one from it.
+    function differsHtml(st, have, it, vendor) {
+      const twin = st.tables.items.find(x => x.active === true && lc(x.name) === lc(have.name) && lc(x.primaryVendor) === lc(vendor)) || have, d = [];
+      if (it.pack && lc(twin.pack) !== lc(it.pack)) d.push('pack ' + (twin.pack || 'none') + ' here, ' + it.pack + ' in the library');
+      if (vendor && lc(twin.primaryVendor) !== lc(vendor)) d.push('main vendor ' + (twin.primaryVendor || 'none') + ' here, ' + it.vendor + ' in the library');
+      return d.length ? '<b>' + esc(have.name) + '</b>: ' + esc(d.join('; ')) : '';
     }
     function shareText(r) {
       const parts = [];
@@ -1554,15 +1567,14 @@
     // One setup, from the button that opened it to its save: what's listed and
     // ticked, each store's vendors, days and where a new store copies from.
     function newSetup(key) {
-      return { key, have: false, test: false, group: {}, map: {}, days: {}, from: {}, copy: {}, back: {}, check: false, seen: '' };
+      return { key, have: false, test: false, group: {}, map: {}, days: {}, from: {}, copy: {}, back: {}, wake: {}, check: false, seen: '' };
     }
     const isNewStore = st => usable(st) && !st.tables.items.length;
-    const hasItem = (st, name) => st.tables.items.some(x => lc(x.name) === lc(name));
     // The library's items for one store: what it deleted stays out (dropped)
     // unless the person adds it back (back).
     function setupItemsAt(items, st, su) {
       const gone = new Set((st.dropped || []).map(x => lc(x.name)));
-      const again = items.filter(it => gone.has(lc(it.name)) && !hasItem(st, it.name)).map(it => it.name);
+      const again = items.filter(it => [it.name].concat(it.was || []).some(n => gone.has(lc(n))) && !itemAt(st, it)).map(it => it.name);
       return su.back[st.slug] ? { items, dropped: [], back: again } : { items: items.filter(it => again.indexOf(it.name) < 0), dropped: again, back: [] };
     }
     // The stores a new store can copy from: real ones of its concept and side with areas.
@@ -1602,7 +1614,7 @@
       if (!plan) su.check = false;
       $('su-crumb').textContent = libName(key) + ' › Set up stores';
       $('su-h').textContent = 'Set up stores from ' + what + libName(key) + ' library';
-      $('su-sub').textContent = (S.setupOnly ? few(items.map(it => it.name)) + '. ' : plural(items.length, 'item') + '. ') +
+      $('su-sub').innerHTML = (S.setupOnly ? namesHtml(items.map(it => it.name)) + ' ' : plural(items.length, 'item') + '. ') +
         'They arrive with no par and no storage area, and wait in each store\'s Items page under Needs setup. A new store can copy its areas, days and pars from another store. ' +
         'An item a store already has keeps its own setup and only gains the vendors it lacks. Nothing is taken off a store.';
       $('su-stores').hidden = $('su-vs').hidden = su.check; $('su-pv').hidden = !su.check;
@@ -1662,45 +1674,51 @@
       $('su-preview').innerHTML = plan.map(p => {
         const head = '<div class="vrow"><div class="vrow-head"><b>' + esc(storeName(p.st)) + '</b></div>';
         if (p.error) return head + '<p class="bad">' + esc(p.error) + '</p></div>';
-        const r = p.out.result, k = p.look, copied = r.copied, says = [], looks = [], all = names => esc(names.join(', '));
+        const r = p.out.result, k = p.look, copied = r.copied, says = [], looks = [], all = namesHtml;
         const at = k.from && esc(shortName(k.from)), added = r.itemsAdded.length;
         const adds = [[r.vendorsAdded, 'vendor'], [r.itemsAdded, 'item'], [(copied || {}).areasAdded || [], 'storage area']].filter(x => x[0].length).map(x => plural(x[0].length, x[1]));
         says.push(adds.length ? 'Adds ' + adds.join(', ') + '.' : 'Adds nothing new.');
         if (added && copied && copied.placed) says.push(plural(copied.placed, 'item') + (copied.placed === 1 ? ' goes' : ' go') + ' where ' + at + ' keeps ' + (copied.placed === 1 ? 'it' : 'them') + ', on the count lists.');
         else if (added) says.push('The new items have no storage area: they wait in Needs setup.');
         if (added && !(copied && copied.pars)) says.push('No par on the new items: the store sets them.');
-        const names = (list, what) => list.length && says.push('<details' + (isNewStore(p.st) ? '' : ' open') + '><summary>The new ' + what + '</summary>' + all(list) + '</details>');
+        const names = (list, what) => list.length && says.push('The new ' + what + ': ' + all(list));
         names(r.itemsAdded, 'items'); names((copied || {}).areasAdded || [], 'storage areas');
+        if (r.older.length) says.push('Here under an older name: ' + all(r.older.map(x => x.name + ' (now ' + x.now + ')')));
         const dayed = k.days.filter(x => x.days.some(Boolean)), dayless = k.days.filter(x => !x.days.some(Boolean));
         for (const src of new Set(dayed.map(x => x.from || ''))) says.push('New vendors, delivery days ' + (src ? 'from ' + esc(src) : 'set here') + ': ' +
-          esc(dayed.filter(x => (x.from || '') === src).map(x => x.name + ' (' + dayList(x.days) + ')').join('; ')) + '.');
-        if (r.backupsAdded.length) says.push('Items it has that gain a vendor: ' + esc(r.backupsAdded.map(b => b.name + ' (' + b.vendors.join(', ') + ')').join('; ')) + '.');
-        const here = r.skipped.filter(s => s.reason === 'already here').length, rest = r.skipped.filter(s => s.reason !== 'already here');
+          all(dayed.filter(x => (x.from || '') === src).map(x => x.name + ' (' + dayList(x.days) + ')'), '; '));
+        if (r.backupsAdded.length) says.push('Items it has that gain a vendor: ' + all(r.backupsAdded.map(b => b.name + ' (' + b.vendors.join(', ') + ')'), '; '));
+        const here = r.skipped.filter(s => s.reason === 'already here').length, asleep = r.awake.concat(r.skipped.filter(s => s.reason === 'inactive here').map(s => s.name));
+        const rest = r.skipped.filter(s => ['already here', 'inactive here'].indexOf(s.reason) < 0);
         if (here) says.push(plural(here, 'item') + ' already here: left as ' + (here === 1 ? 'it is.' : 'they are.'));
-        if (rest.length) says.push('Skipped: ' + esc(rest.map(s => s.name + ' (' + s.reason + ')').join(', ')) + '.');
+        if (rest.length) says.push('Skipped: ' + all(rest.map(s => s.name + ' (' + s.reason + ')')));
         const left = k.itself.filter(x => x.left).map(x => x.name), kept = how => k.itself.filter(x => !x.left && (x.how === 'remembered') === how).map(x => x.name);
-        if (k.back.length) looks.push('<b>Deleted here before, and added back:</b> ' + all(k.back) + '.');
-        if (left.length) looks.push('<b>Left out, it\'s this store itself:</b> ' + all(left) + '.');
-        if (kept(false).length) looks.push('<b>This store itself, and you chose to use it as a vendor here:</b> ' + all(kept(false)) + '.');
-        if (kept(true).length) looks.push('<b>This store itself, used as a vendor here because HQ remembers that name:</b> ' + all(kept(true)) + '.');
-        if (k.guess.length) looks.push('<b>A guess by name, check it:</b> ' + esc(k.guess.join('; ')) + '.');
-        if (k.next.length) looks.push('<b>Main vendor left out here, so ordered from another one:</b> ' + all(k.next) + '.');
-        if (k.noVendor.length) looks.push('<b>Not added, no vendor left for ' + (k.noVendor.length === 1 ? 'it' : 'them') + ' here:</b> ' + all(k.noVendor) + '.');
-        if (dayless.length) looks.push('<b>No delivery day:</b> ' + all(dayless.map(x => x.name + (x.near ? ' (' + x.near + ')' : ''))) + '. Each one stays off Today until someone sets its days.');
+        if (k.back.length) looks.push('<b>Deleted here before, and added back:</b> ' + all(k.back));
+        if (left.length) looks.push('<b>Left out, it\'s this store itself:</b> ' + all(left));
+        if (kept(false).length) looks.push('<b>This store itself, and you chose to use it as a vendor here:</b> ' + all(kept(false)));
+        if (kept(true).length) looks.push('<b>This store itself, used as a vendor here because HQ remembers that name:</b> ' + all(kept(true)));
+        if (k.guess.length) looks.push('<b>A guess by name, check it:</b> ' + all(k.guess, '; '));
+        if (k.next.length) looks.push('<b>Main vendor left out here, so ordered from another one:</b> ' + all(k.next));
+        if (k.noVendor.length) looks.push('<b>Not added, no vendor left for ' + (k.noVendor.length === 1 ? 'it' : 'them') + ' here:</b> ' + all(k.noVendor));
+        if (dayless.length) looks.push('<b>No delivery day:</b> ' + all(dayless.map(x => x.name + (x.near ? ' (' + x.near + ')' : ''))) + ' Each one stays off Today until someone sets its days.');
         const hand = k.days.filter(x => x.hand), cut = k.days.filter(x => x.cutoff);
         if (hand.length) looks.push('<b>Multipliers set by hand there, copied as they are:</b> ' + esc(hand.map(x => x.name + ' (' + x.from + ': ordered ' +
           DAY3.map((d, i) => (x.mults[i] > 0 ? d + ' ×' + x.mults[i] : '')).filter(Boolean).join(', ') + ')').join('; ')) + '.');
         if (cut.length) looks.push('<b>Order cutoff not copied:</b> ' + esc(cut.map(x => x.name + ' (' + x.cutoff + ' at ' + x.from + ')').join('; ')) + '. The store sets its own on its Vendors page.');
-        if (copied && copied.unplaced.length) looks.push('<b>No place at ' + at + ', so ' + (copied.unplaced.length === 1 ? 'it waits' : 'they wait') + ' in Needs setup:</b> ' + all(copied.unplaced) + '.');
+        if (copied && copied.unplaced.length) looks.push('<b>No place at ' + at + ', so ' + (copied.unplaced.length === 1 ? 'it waits' : 'they wait') + ' in Needs setup:</b> ' + all(copied.unplaced));
         if (copied && copied.pars) looks.push('<b>Pars copied from ' + at + ':</b> ' + plural(copied.pars, 'item') + ' get ' + at + '\'s own numbers.');
-        if (copied && copied.parsLeft.length) looks.push('<b>Par left empty, ' + at + ' has another pack or lists it twice:</b> ' + all(copied.parsLeft) + '.');
-        if (copied && copied.pars && copied.noPar.length) looks.push('<b>No par at ' + at + ' to copy, so ' + plural(copied.noPar.length, 'item') + ' without one until the store sets it:</b> ' + all(copied.noPar) + '.');
+        if (copied && copied.parsLeft.length) looks.push('<b>Par left empty, ' + at + ' has another pack or lists it twice:</b> ' + all(copied.parsLeft));
+        if (copied && copied.pars && copied.noPar.length) looks.push('<b>No par at ' + at + ' to copy, so ' + plural(copied.noPar.length, 'item') + ' without one until the store sets it:</b> ' + all(copied.noPar));
         su.looks += looks.length;
         const gone = k.dropped.length || k.back.length;
-        return head + li(says) + (gone ? '<label class="check wide"><input type="checkbox" data-suback="' + esc(p.st.slug) + '"' + (k.back.length ? ' checked' : '') + '><span>Add back the ' +
-            plural(gone, 'item') + ' this store deleted.' + (k.dropped.length ? ' Left out now: ' + all(k.dropped) + '.' : '') + '</span></label>' : '') +
+        const tick = (attr, on, text, names) => '<label class="check wide"><input type="checkbox" ' + attr + '="' + esc(p.st.slug) + '"' + (on ? ' checked' : '') + '><span>' + text + '</span></label>' +
+          (names ? '<p class="help">' + names + '</p>' : '');
+        return head + li(says) + (gone ? tick('data-suback', k.back.length, 'Add back the ' + plural(gone, 'item') + ' this store deleted.', k.dropped.length ? 'Left out now: ' + all(k.dropped) : '') : '') +
+          (asleep.length ? tick('data-suwake', r.awake.length, 'Make ' + (asleep.length === 1 ? 'this 1 item' : 'these ' + asleep.length + ' items') + ' active again.',
+            'Inactive at this store: ' + all(asleep) + ' Made active, each keeps its par. One with no storage area waits in Needs setup.') : '') +
+          (k.differ.length ? '<details class="su-differ"><summary>Different here, left as they are: ' + k.differ.length + '</summary>' + linesHtml(k.differ) + '</details>' : '') +
           (looks.length ? '<div class="warnbox">Needs a look' + li(looks) + '</div>' : '') + '</div>';
-      }).join('') + (su.looks ? '<label class="check wide su-seen"><input type="checkbox" id="su-seen"' + (su.seen === su.sig ? ' checked' : '') + '><b>I looked at everything that needs a look.</b></label>' : '');
+      }).join('') + '<p class="help">Items only a store has aren\'t touched. HQ remembers which vendor is which at each store (Vendor names).</p>' + (su.looks ? '<label class="check wide su-seen"><input type="checkbox" id="su-seen"' + (su.seen === su.sig ? ' checked' : '') + '><b>I looked at everything that needs a look.</b></label>' : '');
     }
 
     // ---- Add a vendor ----
@@ -1984,10 +2002,11 @@
       // Set up
       if (t.id === 'su-have' || t.id === 'su-test') { S.su[t.id.slice(3)] = t.checked; return renderSetup(); }
       if (t.id === 'su-seen') { S.su.seen = t.checked ? S.su.sig : ''; return renderSetup(); }
-      const sf = t.getAttribute('data-sufrom'), sc = t.getAttribute('data-sucopy'), sb = t.getAttribute('data-suback');
+      const sf = t.getAttribute('data-sufrom'), sc = t.getAttribute('data-sucopy'), sb = t.getAttribute('data-suback'), sw = t.getAttribute('data-suwake');
       if (sf) { S.su.from[sf] = t.value; return renderSetup(); }
       if (sc) { const [slug, k] = sc.split('|'); copyOf(S.su, storeBy(slug))[k] = t.checked; return renderSetup(); }
       if (sb) { S.su.back[sb] = t.checked; return renderSetup(); }
+      if (sw) { S.su.wake[sw] = t.checked; return renderSetup(); }
       const main = t.getAttribute('data-main');
       if (main != null) { const r = S.rows[Number(main)]; r.vendor = t.value; r.backups = r.backups.filter(b => lc(b) !== lc(t.value)); renderRolloutItems(); return renderRolloutWork(); }
       if (LT && LT.change(t)) return;
