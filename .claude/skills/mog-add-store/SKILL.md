@@ -34,7 +34,8 @@ python .claude/skills/mog-add-store/scripts/validate.py {slug|concept|entry|upda
    colours and logo.
 2. **The store:** BOH or FOH, the time zone, the site (the place only, like "Ballston"), the
    delivery address (optional: it goes on each vendor's Copy order for email), and **Test store**
-   for a trial.
+   for a trial. A place with both sides is two stores: spell the site the same both times, or they
+   don't pair (Blueprint R15d).
 3. **Its address and code:** the web address (`/<slug>/`, permanent once published: phones bookmark
    it) and the store code are filled in from the concept, site and side; either can be typed over.
 4. **Store PIN** twice (4 to 8 digits, not the manager PIN).
@@ -75,6 +76,8 @@ To check a web address before typing it: `validate.py slug <slug>`.
 
    `build.py` writes `<slug>/index.html`, `<slug>/sw.js` and `<slug>/editor/`, and the hub's list
    (a test store left out). `wired --published` says `OK`; `run_all` passes every gate.
+   If `build.py` rewrote store folders held at the canary (`git status`), put them back with
+   `git checkout -- <folders>` before committing.
 5. **Commit and push** (CLAUDE.md convention 6; no question), then
    `python .claude/skills/mog-deploy-workflow/scripts/wait_live.py --marker "<slug>/sw.js=CACHE_VERSION"`
    in the background. GitHub Pages takes about a minute.
@@ -83,8 +86,12 @@ To check a web address before typing it: `validate.py slug <slug>`.
 ## Step 3 (Sebastian, a computer): its items
 
 Either:
-- **From a library:** HQ → Libraries → the concept and side → **Set up stores from it**, ticking the
-  new store. Items arrive with no par and no storage area.
+- **From a library:** HQ → Libraries → the concept and side → **Set up stores from it** (the owner
+  runs it, never Claude). The new store is ticked already. **Copy from** has to be answered: a store
+  of the same concept and side gives its storage areas, count order and delivery days, and its pars
+  only when ticked; with "Nothing" the items arrive with no par and no storage area. The side
+  set up second takes a shared vendor's days from the first, not from the store it copies. Order
+  cutoffs aren't copied.
 - **From MarginEdge:** open `https://sebheh.github.io/mog-mobile/<slug>/` on a computer, sign in with
   the store PIN, **Manage → Overview** and its checklist: Import from MarginEdge (vendors, then
   items), each vendor's delivery days, storage areas, each item's area and par, shelf order.
@@ -102,6 +109,10 @@ Then **Settings → Recipients** for more recap recipients, and **Settings → P
 
 **The next morning (Claude, read-only):** a `close` row for the store in `mog.night_log` just after
 midnight its time; if anything was ordered, a `recap` row and the email at its recipients.
+
+**Once a real store orders, on the owner's go:** a row in `mog.me_units` (its invoices, the Sunday
+email) and one in `mog.sr_stores` (Store Reports). Neither is made by itself
+([docs/MOG_ProjectNotes.md](../../../docs/MOG_ProjectNotes.md), Invoices from MarginEdge and Store Reports).
 
 ## After HQ's Edit store: "Update <slug>" (schema v40)
 
@@ -229,6 +240,5 @@ Not this runbook: it's a code change, walked through first. The same name, spell
 
 - **A store's PIN:** HQ → Stores → Change PIN (every phone there is signed out).
 - **The manager PIN:** HQ → Stores → Manager PIN, for every store at once.
-- **Removing a real store:** not covered, and refused by the SQL (`mog.store_retire` takes only a
-  test store). A real store has a history people read (order log, invoices, Store Reports); ask
-  Sebastian before writing that procedure. A test store: "Removing a test store" above.
+- **Deleting a real store:** not possible, in HQ or in the SQL. One that closes is archived; only a
+  test store can be deleted. Both are above.
