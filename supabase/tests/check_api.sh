@@ -340,6 +340,10 @@ check "v44 helper: pick_rows_astray not exposed"    404 ''   -X POST "${J[@]}" -
 check "v45 hq_apply with a library: bad token"      200 'SESSION_EXPIRED' -X POST "${J[@]}" -d '{"p_token":"bogus","p_changes":[],"p_links":[],"p_library":{"concept":"x","side":"BOH","version":0}}' "$(rpc mog_hq_apply)"
 check "v45 helper: dropped_items not exposed"       404 ''   -X POST "${J[@]}" -d '{"p_slug":"rpr"}' "$(rpc dropped_items)"
 
+# schema v46 (a library's History; the save's item ids are inside mog.library_put). A bogus token only.
+check "v46 hq_library_log: bad token refused"       200 'SESSION_EXPIRED' -X POST "${J[@]}" -d '{"p_token":"bogus","p_concept":"x","p_side":"BOH"}' "$(rpc mog_hq_library_log)"
+check "v46 helper: library_put not exposed"         404 ''   -X POST "${J[@]}" -d '{"p_by":"x","p_lib":{}}' "$(rpc library_put)"
+
 echo "---"
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

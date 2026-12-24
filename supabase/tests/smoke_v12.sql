@@ -116,7 +116,9 @@ begin
   perform pg_temp.chk('data: the library with its items',
     exists (select 1 from jsonb_array_elements(r -> 'data' -> 'libraries') l
              where l ->> 'concept' = c and l ->> 'side' = 'BOH' and (l ->> 'version')::int = 1
-               and l -> 'items' = '[{"name": "Lime", "pack": "CS", "notes": "", "vendor": "Sysco", "backups": ["B&T"]},
+               -- v46 sends each item's id and older names too
+               and (select jsonb_agg(x - 'id' - 'was' order by o) from jsonb_array_elements(l -> 'items') with ordinality e(x, o))
+                 = '[{"name": "Lime", "pack": "CS", "notes": "", "vendor": "Sysco", "backups": ["B&T"]},
                                      {"name": "Yuzu Mayo", "pack": "", "notes": "LTO from spring", "vendor": "B&T", "backups": []}]'::jsonb), null);
 
   -- ---- Refused saves write nothing ----
@@ -153,7 +155,8 @@ begin
   perform pg_temp.chk('edit: version 2, seeded store kept, the log holds the version-1 list exactly',
     (r ->> 'ok')::boolean
       and (select version = 2 and seeded_from = 'Smoke v12 BOH' from mog.libraries where concept = c and side = 'BOH')
-      and (select items_before from mog.library_log where concept = c and version = 2)
+      and (select jsonb_agg(x - 'id' - 'was' order by o) from mog.library_log g, jsonb_array_elements(g.items_before) with ordinality e(x, o)
+            where g.concept = c and g.version = 2)
         = '[{"name": "Lime", "pack": "CS", "notes": "", "vendor": "Sysco", "backups": ["B&T"]},
             {"name": "Yuzu Mayo", "pack": "", "notes": "LTO from spring", "vendor": "B&T", "backups": []}]'::jsonb, r);
 

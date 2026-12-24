@@ -173,6 +173,7 @@ mog-mobile/
 │                                doesn't have (mog.pick_rows_astray); a PIN change signs out both sides; Edit store keeps what's left out
 │                                and names a pair that ended or started; an impossible count is skipped. Run after v43, once app v0.48.0 is at every store (no row changes).
 │   ├── schema_v45.sql           HQ audit P0: setting up stores from a library refuses an older version of it and a store of another side or concept (mog_hq_apply, one function now, gains p_library), and HQ reads what each store deleted (mog_hq_data's dropped)
+│   ├── schema_v46.sql           HQ audit P1: a renamed library item stays the same item (mog.library_items' id and was, worked out in mog.library_put), and HQ reads a library's saves (mog_hq_library_log)
 │   ├── me_units.sql             Run once after v28: which stores each MarginEdge location covers (BOH and FOH share one).
 │   ├── night_schedule.sql       Run once after v23 (again after v24, v31 and v33): pg_cron + pg_net, the Vault secret, mog.night_tick every 15 minutes,
 │                                mog.night_test (a test email), mog.backup_watch_test (the watchdog's test email), mog.night_alert_test (v31's alert),

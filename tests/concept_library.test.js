@@ -187,7 +187,7 @@ function problems(text) {
   d = read();
   const lib = d.libraries[0];
   if (!r.ok || !lib || lib.version !== 1 || lib.seededFrom !== 'Roll Play Rosslyn BOH' || lib.updatedBy !== 'HQ · Sebastian') bad('save a library', JSON.stringify(r));
-  else if (!same(CE.cleanLibrary(lib.items), CE.cleanLibrary(raw)) || Object.keys(lib.items[0]).join() !== 'name,pack,notes,vendor,backups') {
+  else if (!same(CE.cleanLibrary(lib.items).map(({ id, was, ...rest }) => rest), CE.cleanLibrary(raw)) || Object.keys(lib.items[0]).join() !== 'id,was,name,pack,notes,vendor,backups') {
     bad('the fake cleans a library differently from cleanLibrary, or not in jsonb\'s key order', JSON.stringify(lib.items));
   }
   r = apply([], [{ concept: 'roll-play', side: 'BOH', version: 0, items: [] }]);

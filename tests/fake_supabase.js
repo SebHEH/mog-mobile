@@ -1466,7 +1466,7 @@ FakeSupabase.prototype.storeRows = function (slug) {
 // v13: each person's roles (hq, warehouse); the catalog calls answer only the
 // hq role (mog.hq_session), and signing in returns the roles.
 const HQ_FNS = { mog_hq_claim: 1, mog_hq_login: 1, mog_hq_data: 1, mog_hq_apply: 1, mog_hq_remember: 1, mog_hq_signout: 1,
-                 mog_hq_stores: 1 };
+                 mog_hq_stores: 1, mog_hq_library_log: 1 };
 FakeSupabase.prototype.hqState = function () {
   if (!this.hq) this.hq = { users: new Map(), sessions: new Map(), links: [], tokenSeq: 0, libraries: new Map(), libraryLog: [],
                             ltos: new Map(), ltoStores: [] };
@@ -1561,9 +1561,17 @@ function droppedItems(s) {
   return Array.from(out.entries()).sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(x => x[1]);
 }
 
+// v46: a library item's id and older names, as the columns' defaults give them
+// to a row put there without.
+function libRows(items) {
+  for (const it of items) { if (!it.id) it.id = require('crypto').randomUUID(); if (!it.was) it.was = []; }
+  return items;
+}
+// Each item's keys in jsonb's order (shorter first, then bytewise), as the SQL sends them.
+const libJson = items => libRows(items).map(it => ({ id: it.id, was: clone(it.was), name: it.name, pack: it.pack, notes: it.notes, vendor: it.vendor, backups: clone(it.backups) }));
 // mog.library_put over a copy of the libraries: the new library, or throws
 // CONFLICT: / REJECTED: as the SQL raises them.
-function libraryPut(libs, log, by, lib, nowIso) {
+function libraryPut(libs, past, log, by, lib, nowIso) {
   const jsTrim = v => String(v == null ? '' : v).trim();
   if (!lib || typeof lib !== 'object' || Array.isArray(lib)) throw new Error('REJECTED: a library must be an object');
   const concept = lib.concept, side = lib.side;
@@ -1574,6 +1582,12 @@ function libraryPut(libs, log, by, lib, nowIso) {
   const key = concept + '|' + side;
   const cur = libs.get(key) || { concept, side, version: 0, seededFrom: null, updatedAt: null, updatedBy: null, items: [] };
   if (cur.version !== lib.version) throw new Error('CONFLICT: the ' + concept + ' ' + side + ' library was saved since HQ loaded it (by ' + (cur.updatedBy || 'someone') + ')');
+  const low = v => String(v == null ? '' : v).toLowerCase(), was = libJson(cur.items);
+  const ids = lib.items.filter(it => it && it.id != null).map(it => String(it.id));
+  if (new Set(ids).size !== ids.length) throw new Error('REJECTED: two items of the list are sent as the same one');
+  // Which item is which (v46): by id among the rows there, then in the library's log; else by name.
+  const logged = [].concat(...past.concat(log).filter(g => g.concept === concept && g.side === side).map(g => g.itemsBefore)).filter(x => x.id);
+  const known = id => was.find(x => x.id === id) || logged.filter(x => x.id === id).pop();
   const items = [], names = new Set();
   lib.items.forEach((it, i) => {
     if (!it || typeof it !== 'object' || Array.isArray(it)) throw new Error('REJECTED: item ' + (i + 1) + ' isn\'t an item');
@@ -1596,12 +1610,15 @@ function libraryPut(libs, log, by, lib, nowIso) {
     if (backups.length > 20) throw new Error('REJECTED: ' + what + ' has more than 20 backup vendors');
     const pack = jsTrim(it.pack), notes = jsTrim(it.notes);
     if (pack.length > 300 || notes.length > 1000) throw new Error('REJECTED: ' + what + '\'s pack or notes are too long');
-    items.push({ name, pack, vendor, backups, notes });
+    const old = (it.id != null && known(String(it.id))) || was.find(x => low(x.name) === low(name) && ids.indexOf(x.id) < 0);
+    items.push({ id: old ? old.id : undefined, was: old ? old.was.concat(low(old.name) !== low(name) ? [old.name] : []) : undefined, name, pack, vendor, backups, notes });
   });
+  libRows(items);
+  items.forEach((it, i) => { it.was = it.was.filter(w => !names.has(low(w)) && !items.some((o, j) => j < i && o.was.some(z => low(z) === low(w)))); });
   const next = { concept, side, version: cur.version + 1, updatedAt: nowIso, updatedBy: by, items,
                  seededFrom: Object.prototype.hasOwnProperty.call(lib, 'seededFrom') ? (jsTrim(lib.seededFrom).slice(0, 100) || null) : cur.seededFrom };
   libs.set(key, next);
-  log.push({ concept, side, at: nowIso, by, label: jsTrim(lib.label).slice(0, 300) || 'Saved the library', version: next.version, itemsBefore: clone(cur.items) });
+  log.push({ concept, side, at: nowIso, by, label: jsTrim(lib.label).slice(0, 300) || 'Saved the library', version: next.version, itemsBefore: was });
   return { concept, side, version: next.version };
 }
 // mog.hq_invite: the code, as the SQL Editor shows it. Roles given (v13's
@@ -1740,9 +1757,8 @@ FakeSupabase.prototype.handleHq = function (fn, p) {
       if (String(l.by || '').indexOf('HQ · ') === 0) recent.push({ id: l.id, slug, at: l.at, by: l.by, label: l.label, undoneBy: l.undoneBy });
     }
     recent.sort((a, b) => b.id - a.id);
-    // Each item's keys in jsonb's order (shorter first, then bytewise), as the SQL sends them.
     const libraries = Array.from(H.libraries.values()).map(l => Object.assign(clone(l), {
-      items: l.items.map(it => ({ name: it.name, pack: it.pack, notes: it.notes, vendor: it.vendor, backups: clone(it.backups) })) }))
+      items: libJson(l.items) }))
       .sort((a, b) => (a.concept < b.concept ? -1 : a.concept > b.concept ? 1 : 0) || (a.side < b.side ? -1 : 1));
     // v14: every LTO with the stores it went to, newest first.
     const ltos = Array.from(H.ltos.values()).sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0) || (a.id < b.id ? -1 : 1))
@@ -1754,6 +1770,13 @@ FakeSupabase.prototype.handleHq = function (fn, p) {
                                everyStore: Array.from(this.stores.values()).every(s => s.pins.master === mp.pin) } : null;
     return ok({ name, managerPin, stores, links: clone(this.hqLinks()).sort((a, b) => (a.hqName < b.hqName ? -1 : a.hqName > b.hqName ? 1 : 0) || (a.slug < b.slug ? -1 : 1)),
                 libraries, ltos, recent: recent.slice(0, 50) });
+  }
+
+  // v46: a library's saves, newest first, 20 at a time.
+  if (fn === 'mog_hq_library_log') {
+    return ok({ saves: H.libraryLog.filter(g => g.concept === p.p_concept && g.side === p.p_side && (p.p_before == null || g.id < p.p_before))
+      .sort((a, b) => b.id - a.id).slice(0, 20)
+      .map(g => ({ id: g.id, at: g.at, by: g.by, label: g.label, version: g.version, before: clone(g.itemsBefore) })) });
   }
 
   // mog_hq_apply: work every store out first, write only when all of them took.
@@ -1813,7 +1836,7 @@ FakeSupabase.prototype.handleHq = function (fn, p) {
   const libsNext = new Map(Array.from(H.libraries.entries()).map(([k, v]) => [k, clone(v)]));
   const logNext = [], libsOut = [];
   for (const lib of libList) {
-    try { libsOut.push(libraryPut(libsNext, logNext, by, lib, new Date(now).toISOString())); } catch (e) {
+    try { libsOut.push(libraryPut(libsNext, H.libraryLog, logNext, by, lib, new Date(now).toISOString())); } catch (e) {
       const m = String(e.message);
       return m.indexOf('CONFLICT: ') === 0 ? err('CONFLICT', { detail: m.slice(10) }) : err(m.indexOf('REJECTED: ') === 0 ? m : 'REJECTED: ' + m);
     }
@@ -1826,7 +1849,7 @@ FakeSupabase.prototype.handleHq = function (fn, p) {
   let ltoOut;
   try { ltoOut = ltoAfter(ltosNext, ltoStoresNext, by, lto, outIds, nowIso); } catch (e) { return failed(e); }
   H.libraries = libsNext;
-  H.libraryLog = H.libraryLog.concat(logNext);
+  for (const g of logNext) H.libraryLog.push(Object.assign({ id: H.libraryLog.length + 1 }, g));
   H.ltos = ltosNext;
   H.ltoStores = ltoStoresNext;
   const out = [];

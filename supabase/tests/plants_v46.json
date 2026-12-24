@@ -1,0 +1,125 @@
+{
+ "smoke": "smoke_v46.sql",
+ "plants": [
+  {
+   "name": "an id isn't looked at",
+   "file": "schema_v46.sql",
+   "old": "v_old := v_known -> (it ->> 'id');",
+   "new": "v_old := null;",
+   "count": 1,
+   "row": "a renamed item sent with its id"
+  },
+  {
+   "name": "the old name is lost",
+   "file": "schema_v46.sql",
+   "old": "v_was := v_was || (v_old ->> 'name');",
+   "new": "null;",
+   "count": 1,
+   "row": "a renamed item sent with its id"
+  },
+  {
+   "name": "the page's old names are taken",
+   "file": "schema_v46.sql",
+   "old": "v_was := array(select jsonb_array_elements_text(v_old -> 'was'));",
+   "new": "v_was := array(select jsonb_array_elements_text(coalesce(it -> 'was', '[]'::jsonb)));",
+   "count": 1,
+   "row": "a renamed item sent with its id"
+  },
+  {
+   "name": "no match by name",
+   "file": "schema_v46.sql",
+   "old": "where lower(e ->> 'name') = lower(v_name) and not",
+   "new": "where false and not",
+   "count": 1,
+   "row": "without ids, an item is matched"
+  },
+  {
+   "name": "a name taken from an item sent under its id",
+   "file": "schema_v46.sql",
+   "old": " and not (e ->> 'id' = any (v_ids));",
+   "new": ";",
+   "count": 1,
+   "row": "a new item takes the name"
+  },
+  {
+   "name": "a name of now stays an older one",
+   "file": "schema_v46.sql",
+   "old": "(lower(o.name) = lower(w) or (o.ord",
+   "new": "(false or (o.ord",
+   "count": 1,
+   "row": "two items that swap names"
+  },
+  {
+   "name": "an older name leads to two",
+   "file": "schema_v46.sql",
+   "old": " or (o.ord < i.ord and exists (select 1 from unnest(o.was) z where lower(z) = lower(w)))",
+   "new": "",
+   "count": 1,
+   "row": "an older name two items had"
+  },
+  {
+   "name": "the same id twice taken",
+   "file": "schema_v46.sql",
+   "old": "if cardinality(v_ids) <> (select count(distinct u) from unnest(v_ids) u) then",
+   "new": "if false then",
+   "count": 1,
+   "row": "the same id twice"
+  },
+  {
+   "name": "the log isn't asked",
+   "file": "schema_v46.sql",
+   "old": "if exists (select 1 from unnest(v_ids) u where not v_known ? u) then",
+   "new": "if false then",
+   "count": 1,
+   "row": "an item brought back by its id"
+  },
+  {
+   "name": "another library's log is asked",
+   "file": "schema_v46.sql",
+   "old": "where g.concept = v_concept and g.side = v_side and e ->> 'id'",
+   "new": "where e ->> 'id'",
+   "count": 1,
+   "row": "an id of another library"
+  },
+  {
+   "name": "the read has no ids",
+   "file": "schema_v46.sql",
+   "old": "jsonb_build_object('id', i.id, 'was', to_jsonb(i.was), 'name', i.name, 'pack', i.pack, 'vendor', i.vendor,\n                                                     'backups'",
+   "new": "jsonb_build_object('name', i.name, 'pack', i.pack, 'vendor', i.vendor,\n                                                     'backups'",
+   "count": 1,
+   "row": "read sends each item"
+  },
+  {
+   "name": "History: oldest first",
+   "file": "schema_v46.sql",
+   "old": "order by x.id desc limit 20) g",
+   "new": "order by x.id limit 20) g",
+   "count": 1,
+   "row": "newest first"
+  },
+  {
+   "name": "History: goes on from nowhere",
+   "file": "schema_v46.sql",
+   "old": "and (p_before is null or x.id < p_before)",
+   "new": "",
+   "count": 1,
+   "row": "newest first"
+  },
+  {
+   "name": "History: both sides",
+   "file": "schema_v46.sql",
+   "old": "x.concept = p_concept and x.side = p_side",
+   "new": "x.concept = p_concept",
+   "count": 1,
+   "row": "one library's only"
+  },
+  {
+   "name": "History: open",
+   "file": "schema_v46.sql",
+   "old": "if mog.hq_session(p_token) is null then",
+   "new": "if false then",
+   "count": 1,
+   "row": "no sign-in, no answer"
+  }
+ ]
+}
