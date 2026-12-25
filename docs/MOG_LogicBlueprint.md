@@ -1,6 +1,6 @@
 # MOG (Master Ordering Guide): Logic Blueprint
 
-`current_as_of: b682efc (2026-12-24) · covers: Layers 1 to 3, owner-verified via the blueprint questionnaire`
+`current_as_of: f77a02e (2026-12-25) · covers: Layers 1 to 3, owner-verified via the blueprint questionnaire`
 · maintained in `docs/MOG_LogicBlueprint.md`
 <!-- Regenerate the presentable HTML any time with:
      python "$HOME/.claude/skills/project-logic-blueprint/scripts/render_blueprint_html.py" docs/MOG_LogicBlueprint.md -->
@@ -434,6 +434,7 @@ naive rebuild silently loses.*
   - They count everywhere the day's numbers come from: the count screens, the Today cards, the nightly order log and the recap.
   - Each one confirms, records who made it, can be taken back on the phone, and leaves a flag in Manage Items: Apply makes it permanent (a logged, undoable catalog change), Dismiss clears the flag.
   - "From now on" changes the catalog par itself (logged, with Undo). Nothing that deletes or deactivates happens on a phone.
+  - Two people changing the same par: the one whose item sheet was open before the other's save is refused once ("changed just now"), sees the other one's number on the next try, and decides knowing it. The limit: a par for today set in the very second of another's save is replaced without a word (audit #159). A change belongs to the day its list was opened on: on a list left open over midnight the first try is refused, and the list becomes the new day's. *(Confirmed: owner 2026-12-25.)*
   - Why: the person at the shelf sees a busy day or a stock-out coming and needs today's order right without a computer, while managers keep control of the standing catalog. *(Confirmed: `docs/MOG_OneApp_Spec.md` A2, Q1-Q4, owner 2026-10-18.)*
 - **R28. HQ adds to many stores at once; each store still owns its catalog.**
   - HQ (the maintainers, each signed in as themselves with the hq role, R30) adds a vendor, with starting delivery days, cutoff and contact, or new items (an LTO) to any set of stores in one save. Every store gets it or none does.

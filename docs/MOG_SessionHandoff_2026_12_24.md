@@ -55,6 +55,8 @@
 
 ## Where to start: #158, #159 and #163
 
+**Done 2026-12-25: app v0.49.0 (`45ca6b1`, `f77a02e`).** The two draft branches named here are deleted; their cases live on in `live_manage.js` and `live_signed_in.js`.
+
 #158 and #159 were driven on today's build on 12-24, then on a copy with a fix: 11 of 15 checks wrong before, all 15 right after. The branch **`drafts/pars-158-159`** holds all of it, sources only:
 
 - `fad12ba`: the fix for #158 and #159. `597c474`: two lines for #165, on top of it. `88aff59`: the gate `pwa_direct`, whose planted fault sits on a line `597c474` changes. All 63 gates pass with the three.

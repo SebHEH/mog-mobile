@@ -84,7 +84,7 @@ Facts and gotchas every Claude session in this repo needs, whoever is running it
 ## HQ control (schema v11)
 
 - **Address:** `https://sebheh.github.io/mog-mobile/hq/`, not linked from the hub. It adds a vendor, or LTO items, to many stores at once.
-- **HQ acts odd right after a push:** a browser may keep each script for 10 minutes, so a reload can run the new page with an old `catalogEdit.js`. Ctrl+Shift+R, or wait. The Manage pages load theirs the same way.
+- **HQ acts odd right after a push:** a browser may keep each script for 10 minutes, so a reload can run the new page with an old `catalogEdit.js`. Ctrl+Shift+R, or wait. The Manage pages load theirs the same way, and the other way round too: a new `host.js` inside the page the browser kept. So when `EditorShell.html` and `host.js` change together, `host.js` has to work in the page before it (v0.49.0's didn't for its first minutes: OK on "Imported" didn't reload).
 - **Sign-in is per person.** A maintainer runs `select mog.hq_invite('<name>');` in the SQL Editor and gives that person the code (one use, 24 hours); they set their own passphrase with it on the HQ page, so nobody else knows it and it never sits in the SQL Editor's history.
   - A new invite also resets a forgotten passphrase; `select mog.hq_remove_user('<name>');` removes someone.
   - Five wrong tries lock only that person out for 15 minutes; a store's PIN lockout is never touched.
@@ -304,7 +304,7 @@ Facts and gotchas every Claude session in this repo needs, whoever is running it
   2. `MSYS_NO_PATHCONV=1 git -C <scratch dir> sparse-checkout set --no-cone '/docs/' '/CLAUDE.md'`. Without the variable, Git Bash turns `/docs/` into `C:/Program Files/Git/docs/` and nothing is checked out.
   3. Edit and commit there, push (to `main` for Sebastian, a branch for Donny), then `git worktree remove <scratch dir>`.
 - **Sebastian's computer has the GitHub CLI** (`gh` 2.92.0, signed in as SebHEH; measured 2026-12-24): `gh pr list`, `gh pr checks` and `gh run list` work from a session, and its token can open pull requests (`gh pr create`). On a computer without it, a pull request is opened by hand from `https://github.com/SebHEH/mog-mobile/compare/main...<branch>?expand=1`, and CI is read through the runs API (CI and tests).
-- **A draft fix for a later session waits as a commit on a `drafts/<topic>` branch** (`[skip ci]` in its message, so no CI run starts) and is taken with `git cherry-pick -n origin/drafts/<topic>`, never as a patch file. A release's own browser checks go on one too when the next part of the job will start from them (`drafts/hq-audit-checks`, 2026-12-24): the scratchpad is gone with the session.
+- **A draft fix for a later session waits as a commit on a `drafts/<topic>` branch** (`[skip ci]` in its message, so no CI run starts) and is taken with `git cherry-pick -n origin/drafts/<topic>`, never as a patch file. When its base has shipped meanwhile, it's tried again on the live version, and the branch's README says what still fails (2026-12-25: one of two broke a case with no signal). A release's own browser checks go on one too when the next part of the job will start from them (`drafts/hq-audit-checks`, 2026-12-24): the scratchpad is gone with the session.
 
 ## Google Drive connector
 
