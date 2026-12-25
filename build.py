@@ -332,7 +332,7 @@ def generate_close_shared(dry_run):
         print(f"  [dry-run] write supabase/functions/close/shared.mjs ({len(body):,} bytes)")
         return
     os.makedirs(CLOSE_FN_DIR, exist_ok=True)
-    with open(CLOSE_SHARED, 'w', encoding='utf-8') as f:
+    with open(CLOSE_SHARED, 'w', encoding='utf-8', newline='\n') as f:
         f.write(body)
     print(f"  [done]    write supabase/functions/close/shared.mjs ({len(body):,} bytes)")
 
@@ -414,7 +414,7 @@ def generate_editor(target_dir, entry, slug, location, supabase, themes, dry_run
             print(f"  [dry-run] write {rel}/{name} ({len(body):,} bytes)")
             continue
         os.makedirs(out_dir, exist_ok=True)
-        with open(os.path.join(out_dir, name), 'w', encoding='utf-8') as f:
+        with open(os.path.join(out_dir, name), 'w', encoding='utf-8', newline='\n') as f:
             f.write(body)
         print(f"  [done]    write {rel}/{name} ({len(body):,} bytes)")
 
@@ -490,9 +490,9 @@ def generate_store(entry, template_html, template_sw, dry_run, order_math, supab
         return
 
     os.makedirs(target_dir, exist_ok=True)
-    with open(target_index, 'w', encoding='utf-8') as f:
+    with open(target_index, 'w', encoding='utf-8', newline='\n') as f:
         f.write(rendered_html)
-    with open(target_sw, 'w', encoding='utf-8') as f:
+    with open(target_sw, 'w', encoding='utf-8', newline='\n') as f:
         f.write(template_sw)
     for a in actions:
         print(f"  [done]    {a}")
@@ -530,7 +530,7 @@ def generate_hq(supabase, dry_run):
             print(f"  [dry-run] write hq/{name} ({len(body):,} bytes)")
             continue
         os.makedirs(HQ_DIR, exist_ok=True)
-        with open(os.path.join(HQ_DIR, name), 'w', encoding='utf-8') as f:
+        with open(os.path.join(HQ_DIR, name), 'w', encoding='utf-8', newline='\n') as f:
             f.write(body)
         print(f"  [done]    write hq/{name} ({len(body):,} bytes)")
 
@@ -586,7 +586,7 @@ def inject_hub_registry(stores, dry_run):
         return
 
     hub_html_new = hub_html.replace(old_line, new_line)
-    with open(HUB_INDEX, 'w', encoding='utf-8') as f:
+    with open(HUB_INDEX, 'w', encoding='utf-8', newline='\n') as f:
         f.write(hub_html_new)
     print(f"  [done]    injected {len(public_registry)} stores into hub registry")
 

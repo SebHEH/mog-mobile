@@ -61,7 +61,7 @@ If this doc and `CLAUDE.md` conflict on a fact, `CLAUDE.md` wins for structure a
 10. **Branch protection on `main` isn't on** (read 2026-12-24: GitHub has none, and no ruleset). Sebastian's setting: a pull request and the `gates` check required, "Do not allow bypassing" left unticked so his own pushes still go through ([docs/MOG_SessionHandoff_2026_10_29.md](MOG_SessionHandoff_2026_10_29.md), Outstanding 1). The rest of Donny's onboarding is done.
 11. **Logic findings held back on 2026-10-20** (edge cases; decide before fixing; both still true, checked 2026-12-24: the server takes a day pick whatever the flag says, the app offers it only while Override is on): Emergency Override turned off before the night's close drops the vendors ordered under it from that day's log and email; a per-vendor day pick can be saved while Override is off.
 12. **Small open items:**
-   - One kind of line ending in every copy (Sebastian, 2026-12-24: yes, next session): `* text=auto eol=lf` in `.gitattributes`, tried first in a fresh copy with all 67 gates. Then the note on CRLF worktrees in [docs/MOG_ProjectNotes.md](MOG_ProjectNotes.md) goes.
+   - Every copy has LF line endings since 2026-12-25. One made before that is converted once: the two commands are in [docs/MOG_ProjectNotes.md](MOG_ProjectNotes.md), CI and tests. Not converted yet: the main checkout on Sebastian's computer, and Donny's copy.
    - Store Reports' sign-in link hasn't been seen working at a store: 3 codes were made, 12-13 to 12-15, before those stores had the app for it (12-21), and none since.
    - HQ → Stores on a phone: Edit, Change PIN and Archive need a sideways swipe. A stacked layout there is Sebastian's call (#152).
    - HQ's invite help names two people.
