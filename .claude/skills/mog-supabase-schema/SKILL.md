@@ -37,7 +37,7 @@ file is run once, in order. Re-running any of them must stay harmless.
 | File | What it gets |
 |---|---|
 | `supabase/schema_vN.sql` | A header ("run after `schema_v(N-1).sql`", what it adds, the design decision it implements); a prerequisite check that stops before anything changes; the tables and columns; the functions; the lockdown block listing every new public entry point by full signature; `notify pgrst, 'reload schema';` last. |
-| `supabase/tests/smoke_vN.sql` | The throwaway store `zztestN` (deleted at the start and the end), the `mog_smokeN` temp table and `pg_temp.chk`. Every row should say PASS. |
+| `supabase/tests/smoke_vN.sql` | The throwaway store `zztestN`, the results in the session setting `mog.smokeN`, and `pg_temp.chk`; it rolls itself back and never deletes (below). Every row should say PASS. |
 | `supabase/tests/check_api.sh` | A `# schema vN` block: each new table answers 404, each new helper isn't exposed (404), each new public function refuses a bogus token or key. |
 | `tests/fake_supabase.js` | The new functions, with the same refusals and link rules as the SQL (on delete cascade, on delete set null, CONFLICT on a changed row). |
 | a gate in `tests/` | Whatever client code calls the new function; `node tests/run_all.js` must pass. |

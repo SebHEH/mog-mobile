@@ -107,8 +107,13 @@ def classify(path):
         return ({GIT}, "Supabase (one-off SQL)",
                 "Run by a maintainer only when a runbook says so.")
 
+    if p.startswith("template/hq/"):
+        return ({BUILD}, "HQ",
+                "HQ is live on push, with no canary: a changed save gets the independent review first, "
+                "live_hq.js runs right after the push.")
+
     if p.startswith("template/") or base == "stores.json":
-        return ({BUILD}, "Per-store PWA / HQ / hub registry",
+        return ({BUILD}, "Per-store PWA / hub registry",
                 "If the store shell changed, bump CACHE_VERSION in template/sw.js first.")
 
     if base in ("build.py", "deploy.py"):
@@ -139,11 +144,12 @@ def main(argv):
         print(__doc__)
         return 2
 
-    needed = set()
+    needed, canary = set(), False
     print("Changed files:")
     for path in paths:
         actions, layer, verify = classify(path)
         needed |= actions
+        canary |= BUILD in actions and layer != "HQ"
         print("  - {}  ->  {} [{}]".format(path, ", ".join(a for a in ORDER if a in actions), layer))
         if verify:
             print("      VERIFY: " + verify)
@@ -153,7 +159,8 @@ def main(argv):
     print("\nDo, in this order:")
     for i, a in enumerate((a for a in ORDER if a in needed), 1):
         print("  %d. %s" % (i, ACTIONS[a]))
-    print("\nCanary-first: " + ("yes - %s, then fan out." % CANARY if BUILD in needed else "no store build involved."))
+    print("\nCanary-first: " + ("yes - %s, then fan out." % CANARY if canary else
+                                "no, HQ is live on push." if BUILD in needed else "no store build involved."))
     return 0
 
 

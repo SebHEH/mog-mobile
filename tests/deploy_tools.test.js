@@ -64,6 +64,9 @@ function suite(src) {
     const line = out.split('\n').find(l => l.indexOf('- ' + p + '  ->') >= 0) || '';
     if (line.indexOf(label) < 0) bad('#83 route.py ' + p + ' should say ' + label, line || out);
   }
+  if (out.indexOf('Canary-first: yes') < 0) bad('route.py: an app change goes to the canary first', out);
+  const hq = spawnSync(PY, ['-B', r.at, 'template/hq/index.html'], { cwd: F.REPO, encoding: 'utf8' }).stdout || '';
+  if (hq.indexOf('Canary-first: no') < 0) bad('route.py: HQ alone has no canary, it is live on push', hq);
 
   // #84: deploy.py's git() replaced by a fake answering each case.
   const d = placed('deploy.py', src['deploy.py']);
@@ -113,6 +116,7 @@ const CONTROLS = [
   { name: '#82 build.py keeps the console\'s code page', file: 'build.py', find: "            stream.reconfigure(encoding='utf-8', errors='replace')", replace: '            pass' },
   { name: '#83 route.py strips the dot of .claude/', file: ROUTE, find: '    p = posixpath.normpath(path.replace("\\\\", "/"))', replace: '    p = path.replace("\\\\", "/").lstrip("./")' },
   { name: '#83 generated folders not named', file: ROUTE, find: '    if top in GENERATED_DIRS and "/" in p:', replace: '    if False:' },
+  { name: 'route.py sends an HQ change to the canary', file: ROUTE, find: '    if p.startswith("template/hq/"):', replace: '    if False:' },
   { name: '#84 a failed fetch lets the deploy through', file: 'deploy.py',
     find: "        die('could not reach GitHub (git fetch origin main failed), so this copy can\\'t be compared with main.\\n'\n            '  Try again online, or use --skip-git-check in an emergency.')",
     replace: "        print('WARNING: could not reach GitHub')" },
