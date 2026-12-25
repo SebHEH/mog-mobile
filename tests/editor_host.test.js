@@ -40,6 +40,11 @@
 //     itself, not Undo (#141)
 //   - an editor link hands on its filter and nothing else, to the page or to
 //     the app: an old link's session token (?t=) stops there (audit #72)
+//   - Needs review on a page opened a while ago: it asks about the par of now,
+//     and a note someone closed meanwhile changes nothing (audit #158); an item
+//     that can't go on a list says why, and its note stays (#164); "Imported",
+//     however it's closed, loads the page again (#163). In EditorShell.html's own
+//     message box
 // Planted-defect controls in host.js (and catalogEdit.js's save order) must
 // each be caught.
 //
@@ -49,10 +54,12 @@ const vm = require('vm');
 const F = require('./fake_apps_script.js');
 const { FakeSupabase, checkCatalogTables } = require('./fake_supabase.js');
 const { mulberry32 } = require('./mog_fixture.js');
+const { slices, sliceConst } = require('./slice_js.js');
 
 const SRC = file => F.source(null, file);
 const CE_FILE = 'template/editor/catalogEdit.js';
 const HOST_FILE = 'template/editor/host.js';
+const SHELL_FILE = 'apps-script/EditorShell.html';
 const SB_URL = 'https://fake.supabase.co';
 const clone = x => JSON.parse(JSON.stringify(x));
 
@@ -99,10 +106,10 @@ function makeTab(sb, slug, srcOf, opts) {
   const ctx = {
     console: { log() {}, info() {}, warn() {}, error() {} },   // host.js logs the raw text of what it puts in words (audit #70)
     setTimeout, clearTimeout, AbortController, URLSearchParams,
-    fetch: sb.fetchFn(),
+    fetch: sb.fetchFn(), alert() {},
     localStorage: { getItem: k => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) },
     location: { search: (opts && opts.search) || '', hash: '', href: '', reload() {}, replace(u) { ctx.__replaced = u; } },
-    document: { body: null, head: null, getElementById: () => null }
+    document: { body: null, head: null, getElementById: () => null, querySelectorAll: () => [], documentElement: { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } } }
   };
   ctx.window = ctx;
   if (opts && opts.top) ctx.parent = ctx;   // a page in its own tab, not in the app's frame
@@ -117,6 +124,28 @@ function makeTab(sb, slug, srcOf, opts) {
     ctx.google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)[name](...args));
   const tool = async (token, fn, ...args) => (await run('webedit_call', token, fn, args, { envelope: 1 })).result;
   return { ctx, store, run, tool, H: () => ctx.__MOG_EDITOR_HOST__.state };
+}
+
+// EditorShell.html's own message box in a tab, on just enough of a page: what it
+// says, its buttons, and each way out of it.
+function messageBox(t, srcOf) {
+  const els = {};
+  const el = () => {
+    const open = new Set(), e = { on: {}, kids: [], classList: { add: c => open.add(c), remove: c => open.delete(c), contains: c => open.has(c) },
+      addEventListener: (k, f) => { e.on[k] = f; }, appendChild: k => { e.kids.push(k); if (k.id) els[k.id] = k; },
+      set innerHTML(h) { e.kids = []; for (const m of h.matchAll(/ id="([^"]+)"/g)) els[m[1]] = el(); } };
+    return e;
+  };
+  Object.assign(t.ctx.document, { getElementById: id => els[id] || null, createElement: el, body: el() });
+  const shell = srcOf(SHELL_FILE).replace(/^[\s\S]*?<script>|<\/script>[\s\S]*$/g, '');
+  vm.runInContext("function mgeGetLang_() { return 'en'; }\n" + sliceConst(shell, 'MGE_DLG_LABELS') + '\n' + sliceConst(shell, 'MGE_DLG_ONCLOSE') + '\n' +
+    slices(shell, ['mgeEl_', 'mgeDlgPick_', 'mgeDialogEnsure_', 'mgeDlgClose_', 'mgeDlgAddBtn_', 'mgeGuard3_', 'mgeConfirm_']), t.ctx);
+  const up = () => !!els['mge-dlg-overlay'] && els['mge-dlg-overlay'].classList.contains('open');
+  return {
+    says: () => (up() ? els['mge-dlg-title'].textContent + ': ' + els['mge-dlg-msg'].textContent + ' [' + els['mge-dlg-btns'].kids.map(b => b.textContent).join('/') + ']' : ''),
+    press: label => els['mge-dlg-btns'].kids.find(b => b.textContent === label).onclick(),
+    beside: () => els['mge-dlg-overlay'].on.click({ target: els['mge-dlg-overlay'] })
+  };
 }
 
 // What both sides hold, in one shape (Supabase's own ordering).
@@ -602,6 +631,125 @@ async function runSuite(srcOf) {
   stats.reviews = s.quickEdits.filter(e => e.review !== 'open').length;
   await tab.run('editorPing', token);   // the main tab picks up the applied changes
 
+  // ---- The same on a page opened a while ago (audit #158), a note that can't be
+  // applied (#164), and the ways out of "Imported" (#163) ----
+  try {
+    const own = makeServer(), st = own.stores.get('zzedit');
+    const item = id => st.tables.items.find(i => i.id === id);
+    const note = more => { st.quickEdits = [Object.assign({ qid: 931, at: 'fake', cycle: '2026-10-18', by: 'Maria', active: false, review: 'open', kind: 'par_today', vendor: 'Amazon', id: 'ITEM-0002', parBefore: 1, parAfter: 3 }, more)]; };
+    let reloads = 0;
+    const page = async () => {
+      const t = makeTab(own, 'zzedit', srcOf);
+      t.ctx.location.reload = () => { reloads++; if (t.ctx.MGE_LEAVE_GUARD) fail('notes', 'the page loads again under its own guard, so the browser asks about leaving'); };
+      await t.run('editorAuth', '4321');
+      return Object.assign({ t, host: t.ctx.__MOG_EDITOR_HOST__ }, messageBox(t, srcOf));
+    };
+    const settle = () => new Promise(r => setTimeout(r, 20));
+    const apply = async p => { p.host.overview.review(931, 'applied'); const asked = p.says(); p.press('Apply'); await settle(); return asked; };
+
+    // The par is 8 for good since that day: it asks about the 8 it writes over.
+    for (const [before, was] of [[1, 'the par was 1 that day'], [null, 'it had no par that day']]) {
+      item('ITEM-0002').par = 8; note({ parBefore: before });
+      const asked = await apply(await page());
+      if (asked.indexOf('"Tape" 8 → 3 (' + was + ') [Cancel/Apply]') < 0 || item('ITEM-0002').par !== 3) fail('notes', 'Apply over a newer par asked ' + asked + ', saved ' + item('ITEM-0002').par);
+    }
+    // Closed meanwhile, on another page or by the phone: nothing changes, it says so,
+    // and the page loads again (the phone's next one may be waiting).
+    for (const more of [{ review: 'dismissed' }, { review: 'reverted' }, { review: 'applied', kind: 'add_today', vendor: 'Sysco', id: 'ITEM-0003' }]) {
+      item('ITEM-0002').par = 1; note(Object.assign({}, more, { review: 'open' }));
+      const p = await page(), was = JSON.stringify(st.tables);
+      st.quickEdits[0].review = more.review;
+      await apply(p);
+      if (JSON.stringify(st.tables) !== was) fail('notes', 'Apply on a note ' + more.review + ' meanwhile changed the catalog');
+      const said = p.says();
+      reloads = 0; p.beside();
+      if (!/^Apply: This one is no longer waiting for review.* \[OK\]$/.test(said) || reloads !== 1) fail('notes', more.review + ' meanwhile: says ' + said + ', then ' + reloads + ' loads');
+    }
+    // The page says par 3 and so does the note, but it's 8 by now: nothing is saved,
+    // and the note isn't closed without a word.
+    item('ITEM-0002').par = 3; note({});
+    const old = await page();
+    item('ITEM-0002').par = 8;
+    await apply(old);
+    if (!/changed just now/.test(old.says()) || item('ITEM-0002').par !== 8 || st.quickEdits[0].review !== 'open') fail('notes', 'a par changed since the page opened: says ' + (old.says() || 'nothing') + ', par ' + item('ITEM-0002').par + ', the note ' + st.quickEdits[0].review);
+    // Saved, its answer lost: pressed again, there's nothing left to save, and the note closes.
+    item('ITEM-0002').par = 1; note({});
+    const lost = await page();
+    item('ITEM-0002').par = 3;
+    await apply(lost);
+    if (lost.says() || item('ITEM-0002').par !== 3 || st.quickEdits[0].review !== 'applied') fail('notes', 'Apply again after its answer was lost: says ' + (lost.says() || 'nothing') + ', the note ' + st.quickEdits[0].review);
+    // On the list when the page opened, taken off it since: it goes back on.
+    note({ kind: 'add_today', vendor: 'Sysco', id: 'ITEM-0001', parBefore: null, parAfter: null });
+    const had = await page(), rows = () => st.tables.pickRows.filter(r => r.vendor === 'Sysco' && r.id === 'ITEM-0001').length;
+    const were = rows();
+    st.tables.pickRows = st.tables.pickRows.filter(r => !(r.vendor === 'Sysco' && r.id === 'ITEM-0001'));
+    await apply(had);
+    if (were !== 1 || rows() !== 1 || st.quickEdits[0].review !== 'applied') fail('notes', 'taken off the list since: ' + were + ' then ' + rows() + ' on it, the note ' + st.quickEdits[0].review);
+    // One at a time: the reload after the first would cut off the second.
+    item('ITEM-0002').par = 1; note({});
+    st.quickEdits.push(Object.assign({}, st.quickEdits[0], { qid: 932, parAfter: 6 }));
+    const two = await page();
+    two.host.overview.review(931, 'applied'); two.press('Apply');
+    const dim = two.t.ctx.document.documentElement.attrs['aria-busy'] === 'true' && /\[aria-busy="true"\] \[data-apply\]/.test(srcOf(SHELL_FILE));
+    two.host.overview.review(932, 'applied'); two.host.overview.review(932, 'dismissed');
+    await settle();
+    const asked2 = two.says();
+    if (!dim || asked2 || item('ITEM-0002').par !== 3 || st.quickEdits.map(q => q.review).join() !== 'applied,open') fail('notes', 'a second one pressed while the first is out: buttons ' + (dim ? 'off' : 'on') + ', asked ' + (asked2 || 'nothing') + ', notes ' + st.quickEdits.map(q => q.review).join());
+    // One dismissed, then the next: its buttons are on again.
+    item('ITEM-0002').par = 1; note({});
+    st.quickEdits.push(Object.assign({}, st.quickEdits[0], { qid: 932, parAfter: 6 }));
+    const pair = await page();
+    pair.host.overview.review(931, 'dismissed'); await settle();
+    pair.host.overview.review(932, 'applied');
+    if (!/1 → 6/.test(pair.says())) fail('notes', 'Apply on the next one after a Dismiss: asked ' + (pair.says() || 'nothing'));
+    // A link pressed before it's saved waits for it, then goes: nothing is dropped.
+    item('ITEM-0002').par = 1; note({});
+    const away = await page(); let went = null;
+    reloads = 0; away.host.overview.review(931, 'applied'); away.press('Apply');
+    (away.t.ctx.MGE_LEAVE_GUARD || (go => go()))(() => { went = item('ITEM-0002').par; });
+    const early = went;
+    await settle();
+    if (early !== null || went !== 3 || reloads || away.t.ctx.MGE_LEAVE_GUARD) fail('notes', 'a link pressed while an Apply is out: left with par ' + (early || went) + ', ' + reloads + ' loads' + (away.t.ctx.MGE_LEAVE_GUARD ? ', the guard still on' : ''));
+    // Its vendor got a new name since the page opened: it goes on that vendor's list.
+    note({ kind: 'add_today', vendor: 'Sysco', id: 'ITEM-0003', parBefore: null, parAfter: null });
+    const named = await page(), all = JSON.stringify(st.tables);
+    st.tables = JSON.parse(all.replace(/"Sysco"/g, '"Sysco DC"')); st.quickEdits[0].vendor = 'Sysco DC';
+    await apply(named);
+    if (named.says() || !st.tables.pickRows.some(r => r.vendor === 'Sysco DC' && r.id === 'ITEM-0003') || st.quickEdits[0].review !== 'applied') fail('notes', 'its vendor renamed since: says ' + (named.says() || 'nothing') + ', the note ' + st.quickEdits[0].review);
+    st.tables = JSON.parse(all);
+    // Dismissed after someone made it permanent: it says so.
+    note({});
+    const late = await page(); st.quickEdits[0].review = 'applied';
+    late.host.overview.review(931, 'dismissed'); await settle();
+    const told = late.says(); reloads = 0; late.press('OK');
+    if (!/^Dismiss: This one is no longer waiting for review.* \[OK\]$/.test(told) || reloads !== 1) fail('notes', 'Dismiss on one applied meanwhile: says ' + (told || 'nothing') + ', then ' + reloads + ' loads');
+    // It can't go on that list: the reason, and the note still there to apply later.
+    for (const [more, why] of [[{ id: 'ITEM-0004' }, /"Nori" is inactive/], [{ id: 'ITEM-0005' }, /"Rice" has no storage area/],
+                               [{ id: 'ITEM-0099' }, /no longer exists\. Press Dismiss/], [{ vendor: 'Costco' }, /The vendor "Costco" isn.t at this store any more\. Press Dismiss/]]) {
+      note(Object.assign({ kind: 'add_today', vendor: 'Amazon', id: 'ITEM-0003', parBefore: null, parAfter: null }, more));
+      const p = await page(), was = JSON.stringify(st.tables);
+      await apply(p);
+      if (!why.test(p.says()) || st.quickEdits[0].review !== 'open' || p.t.H().reviews.length !== 1 || JSON.stringify(st.tables) !== was) {
+        fail('notes', 'an add that can\'t be applied: says ' + (p.says() || 'nothing') + ', the note ' + st.quickEdits[0].review);
+      }
+      p.press('OK'); p.host.overview.review(931, 'dismissed'); await settle();
+      if (st.quickEdits[0].review !== 'dismissed') fail('notes', 'Dismiss after that did nothing');
+    }
+    // "Imported": one button, and a click beside it loads the page again too. Another message's doesn't.
+    note({});
+    const p = await page();
+    p.t.ctx.MeImport = { open: o => o.done({ itemsAdded: 1, vendorsAdded: [], skipped: [] }) };
+    for (const out of [() => p.press('OK'), p.beside]) {
+      reloads = 0;
+      p.host.overview.importItems();
+      const said = p.says();
+      out();
+      if (!/^Imported: Imported 1 item\..* \[OK\]$/.test(said) || reloads !== 1 || p.says()) fail('notes', 'after an import: said ' + said + ', ' + reloads + ' loads, then ' + (p.says() || 'closed'));
+    }
+    p.host.overview.review(931, 'applied'); p.beside();
+    if (reloads !== 1) fail('notes', 'the question after it loaded the page too');
+  } catch (e) { fail('notes', 'threw: ' + (e.stack || e)); }
+
   // ---- Import from MarginEdge: one bulk save, through the same path ----
   const beforeImport = (s.changeLog || []).length;
   let imp = null;
@@ -832,7 +980,7 @@ const CONTROLS = [
   { name: 'a page opened with no session to be had doesn\'t say why (#141)', scenario: 'kept',
     find: "        if (!fresh) throw worded('The session", replace: "        if (false) throw worded('The session" },
   { name: 'an Apply or a Dismiss that fails is titled Undo (#141)', scenario: 'expired',
-    find: "say(e.message, e.message, status === 'applied' ? { en: 'Apply', es: 'Aplicar' } : { en: 'Dismiss', es: 'Descartar' });", replace: 'say(e.message, e.message);' },
+    find: 'say(e.message, e.message, title, next);', replace: 'say(e.message, e.message);' },
   { name: 'a save whose answer was lost is sent as a new one (#69)', scenario: 'lost',
     find: '      if (pass === 1 && landed(first.ops)) return first.result;\n', replace: '' },
   { name: 'an add corrected after a lost answer lands twice (#69)', scenario: 'lost', file: CE_FILE,
@@ -863,8 +1011,46 @@ const CONTROLS = [
   { name: 'Apply clears the flag but changes nothing', scenario: 'review',
     find: '        if (plan.ops.length) {', replace: '        if (false) {' },
   { name: 'Apply adds the item to the list but not where it is stored', scenario: 'review',
-    find: "    const out = CE.call(H.tables, 'commitSetVendorItems', [r.vendor, onList.concat([r.itemId])]);",
-    replace: "    const out = CE.call(H.tables, 'commitSetVendorItems', [r.vendor, onList]);" },
+    find: "    const out = CE.call(T, 'commitSetVendorItems', [r.vendor, onList.concat([r.itemId])]);",
+    replace: "    const out = CE.call(T, 'commitSetVendorItems', [r.vendor, onList]);" },
+  { name: 'Apply asks about the par of that day', scenario: 'notes',
+    find: 'now = num(parShown(r))', replace: 'now = num(r.parBefore)' },
+  { name: 'a par changed since the page opened: its note goes, nothing saved', scenario: 'notes',
+    find: '      if (num(row.par) !== num(parShown(r))) throw changedNow();', replace: '      if (num(parShown(r)) === num(r.parAfter)) return { ops: [], label: \'\' };' },
+  { name: 'an Apply whose answer was lost can\'t be pressed again', scenario: 'notes',
+    find: '      if (JSON.stringify(row.par) === JSON.stringify(r.parAfter)) return', replace: '      if (false) return' },
+  { name: 'taken off the list since the page opened: its note goes, nothing saved', scenario: 'notes',
+    find: 'const onList = T.pickRows', replace: 'const onList = H.tables.pickRows' },
+  { name: 'a second Apply goes out behind the first', scenario: 'notes',
+    find: '    if (!r || reviewOut) return;', replace: '    if (!r) return;' },
+  { name: 'nothing shows that an Apply is out', scenario: 'notes',
+    find: "document.documentElement.setAttribute('aria-busy', String(on));", replace: '' },
+  { name: 'the buttons look on while an Apply is out', scenario: 'notes', file: SHELL_FILE,
+    find: '[aria-busy="true"] [data-apply], ', replace: '' },
+  { name: 'a link pressed while an Apply is out drops it', scenario: 'notes',
+    find: "        if (typeof window.MGE_LEAVE_GUARD !== 'function') window.MGE_LEAVE_GUARD = hold;\n", replace: '' },
+  { name: 'the browser asks about leaving after every Apply', scenario: 'notes',
+    find: '      if (window.MGE_LEAVE_GUARD === hold) window.MGE_LEAVE_GUARD = null;\n', replace: '' },
+  { name: 'a vendor renamed since the page opened passes for one the store dropped', scenario: 'notes',
+    find: 'const plan = reviewOps(note, now.data.tables);', replace: 'const plan = reviewOps(r, now.data.tables);' },
+  { name: 'Dismiss after someone applied it says nothing', scenario: 'notes',
+    find: "      if (!m.ok && status === 'dismissed') { gone(); return; }\n", replace: '' },
+  { name: 'a refused Apply leaves the buttons off', scenario: 'notes',
+    find: '      reviewBusy(false);\n      if (e.message', replace: '      if (e.message' },
+  { name: 'a Dismiss that went through leaves the buttons off', scenario: 'notes',
+    find: '    reviewBusy(false);\n    H.reviews = ', replace: '    H.reviews = ' },
+  { name: 'a note that\'s gone: the page keeps its old list', scenario: 'notes',
+    find: 'en un teléfono.\', title, leave);', replace: 'en un teléfono.\', title);' },
+  { name: 'Apply on a note closed meanwhile still saves', scenario: 'notes',
+    find: '.find(x => x.id === r.id);   // its vendor may have a new name', replace: '.find(x => x.id === r.id) || r;' },
+  { name: 'an item that can\'t go on a list: its note goes without a word', scenario: 'notes',
+    find: "    if (!ops.some(op => op.t === 'pickRows')) {", replace: '    if (false) {' },
+  { name: '"Imported" left by a click beside it keeps the old page', scenario: 'notes',
+    find: 'onClose: reload', replace: 'onConfirm: reload' },
+  { name: 'the message box forgets what closing it does', scenario: 'notes', file: SHELL_FILE,
+    find: '    if (MGE_DLG_ONCLOSE) MGE_DLG_ONCLOSE();\n', replace: '' },
+  { name: 'closing a later message loads the page again', scenario: 'notes', file: SHELL_FILE,
+    find: 'MGE_DLG_ONCLOSE = opts.onClose || null;', replace: 'if (opts.onClose) MGE_DLG_ONCLOSE = opts.onClose;' },
   { name: 'an old link\'s token goes on to the page', scenario: 'pages',
     find: '      const rest = linkQuery(params);', replace: "      params.delete('page');\n      const rest = params.toString();" },
   { name: 'a vendor goes before its items let go of it', scenario: 'tools', file: CE_FILE,

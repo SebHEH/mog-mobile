@@ -22,6 +22,8 @@
 //     the cursor back, the line right under it; it names the place alone (no
 //     BOH / FOH), and Sign in works again after a sign-out (app v0.46.0)
 //   - every new string in EN and ES; nothing moves under reduced motion
+//   - the text on Roll Play's green and Teas'n You's gold buttons: at least
+//     4.5:1, and never white by hand, in the app and in Manage's messages (2026-12-25)
 // Each has a planted-defect control.
 //
 // Run bare: node tests/ui_pass.test.js. A passing run ends with "ui_pass: ALL PASS".
@@ -304,12 +306,26 @@ function stringProblems(template, bad) {
   if (css.indexOf('        if (!queuedOffline) pulseSaved_(dirtyIds.filter(') < 0) bad('saved pulse: not shown when a count reaches the server');
 }
 
-async function problems(template) {
+// ---- 8. The text on a button in the brand's colour ----
+const SHELL = F.source(null, 'apps-script/EditorShell.html');
+function brandProblems(template, bad, shell) {
+  for (const theme of ['roll-play', 'teasnyou']) {
+    const block = (new RegExp('\\[data-theme="' + theme + '"\\] \\{[^}]*\\}').exec(template) || [''])[0];
+    const [ground, text] = ['teal', 'on-teal'].map(k => (new RegExp('--' + k + ':\\s*(#[0-9a-f]{6});', 'i').exec(block) || [])[1]);
+    if (!ground || !text) bad('buttons: ' + theme + ' doesn\'t set the text on its colour');
+    else if (contrast(ground, text) < 4.5) bad('buttons: ' + theme + '\'s are ' + contrast(ground, text).toFixed(2) + ':1');
+  }
+  const white = /[^{}]*\{[^{}]*background: var\(--teal\);[^{}]*[ ;]color: (?!var\(--on-teal\))[^{}]*\}/.exec(template);
+  if (white) bad('buttons: a text colour of its own on the brand\'s: ' + white[0].trim().slice(0, 90));
+  if (!/\.mge-dlg-save\s*\{[^}]*color: var\(--web-accent-text, #fff\);/.test(shell)) bad('buttons: the main button of a message in Manage doesn\'t take the brand\'s text colour');
+}
+
+async function problems(template, shell) {
   const out = [];
   const bad = s => { if (out.length < 20) out.push(s); };
   for (const [name, fn] of [['count', countProblems], ['check in', checkInProblems], ['exit', exitProblems], ['name', nameProblems],
-                            ['card', cardProblems], ['pin', pinProblems], ['strings', stringProblems]]) {
-    try { await fn(template, bad); } catch (e) { bad(name + ': did not run: ' + (e.stack || e).toString().split('\n').slice(0, 3).join(' | ')); }
+                            ['card', cardProblems], ['pin', pinProblems], ['strings', stringProblems], ['buttons', brandProblems]]) {
+    try { await fn(template, bad, shell || SHELL); } catch (e) { bad(name + ': did not run: ' + (e.stack || e).toString().split('\n').slice(0, 3).join(' | ')); }
   }
   return out;
 }
@@ -341,7 +357,11 @@ const CONTROLS = [
   { name: 'Sign in stays off after a sign-out', find: "    $('pin-submit').disabled = false;   //", replace: '    //' },
   { name: 'the side in the sign-in title', find: "$('pin-place').textContent = storeNameForVendor_(st.location);", replace: "$('pin-place').textContent = st.location;" },
   { name: 'a new string in English only', find: "hsHide:           { en: 'Hide', es: 'Ocultar' },", replace: "hsHide:           { en: 'Hide', es: '' }," },
-  { name: 'the shimmer moves under reduced motion', find: '      .item.saved-pulse, .item.saved-pulse::after, .skel-bar { animation: none; }\n', replace: '' }
+  { name: 'the shimmer moves under reduced motion', find: '      .item.saved-pulse, .item.saved-pulse::after, .skel-bar { animation: none; }\n', replace: '' },
+  { name: 'white on Teas\'n You\'s gold', find: '      --on-teal:    #1a1a1a;   /* white is 2.2:1 on it */\n', replace: '' },
+  { name: 'white on Roll Play\'s green', find: '--on-teal:    #1a1a1a;   /* white is 1.9:1 on it */', replace: '--on-teal:    #ffffff;' },
+  { name: 'one button white by hand', find: '.name-chip.on { background: var(--teal); border-color: var(--teal); color: var(--on-teal); }', replace: '.name-chip.on { background: var(--teal); border-color: var(--teal); color: #fff; }' },
+  { name: 'white on the brand\'s colour in Manage\'s messages', shell: true, find: 'background: var(--web-accent, #2d8c6b); color: var(--web-accent-text, #fff); }\n  .mge-dlg-', replace: 'background: var(--web-accent, #2d8c6b); color: #fff; }\n  .mge-dlg-' }
 ];
 
 (async () => {
@@ -354,11 +374,11 @@ const CONTROLS = [
       process.exitCode = 1;
       return;
     }
-    console.log('PASS  the count bar, To check in, Exit manager, Counting as, vendor cards and cutoff chips, the PIN field, strings and reduced motion');
+    console.log('PASS  the count bar, To check in, Exit manager, Counting as, vendor cards and cutoff chips, the PIN field, strings, reduced motion and the text on the brand\'s colours');
     let missed = 0;
     for (const c of CONTROLS) {
       let res;
-      try { res = await problems(F.plant(template, c.find, c.replace)); }
+      try { res = await (c.shell ? problems(template, F.plant(SHELL, c.find, c.replace)) : problems(F.plant(template, c.find, c.replace))); }
       catch (e) { missed++; console.log('FAIL  control "' + c.name + '" crashed instead of biting: ' + e.message); continue; }
       if (res.length) console.log('PASS  control "' + c.name + '" bites (' + res[0].slice(0, 110) + ')');
       else { missed++; console.log('FAIL  control not caught: ' + c.name); }

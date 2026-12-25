@@ -936,7 +936,7 @@ function parFlagCutoff_(today) {
 // NAVY and WHITE, written out so this file needs nothing else.
 const CONCEPT_THEMES = {
   'roll-play': { name: "Roll Play",  accent: "#2d8c6b", bannerFont: "#ffffff" },                  // RP teal-dark + white
-  'teasnyou':  { name: "Teas’n You", accent: "#D4A574", bannerFont: "#1a1a1a", ink: "#1a1a1a" },  // TNY Kintsugi gold band + charcoal ink
+  'teasnyou':  { name: "Teas’n You", accent: "#D1AA5D", bannerFont: "#1a1a1a", ink: "#1a1a1a" },  // TNY Kintsugi gold band + charcoal ink
   'an':        { name: "ĂN",         accent: "#3C1124", bannerFont: "#ffffff" },                  // ĂN Night Market burgundy (brand-kit primary/header color)
   'leid':      { name: "Lei’d Poke", accent: "#b51579", bannerFont: "#ffffff" },                  // Lei'd dark magenta (white reads on the dark shade)
   'default':   { accent: "#1a1a2e", bannerFont: "#ffffff" }                                       // DASH_COLORS.NAVY + WHITE
@@ -1004,8 +1004,8 @@ function recapEmailContent_(location, theme, sections, cycleDate, totalItems) {
   // colors are inlined as LITERAL hexes. The header band + accents are themed
   // PER STORE CONCEPT via dashTheme_() (MOG_CONCEPT property — same palette as the
   // Sheet dashboard, so email and dashboard stay coordinated):
-  //   roll-play → teal-dark #2d8c6b + white · teasnyou → charcoal #1a1a1a + gold
-  //   #D4A574 · unset/unknown → navy #1a1a2e + white (matches the modal --brand).
+  //   roll-play → teal-dark #2d8c6b + white · teasnyou → gold #D1AA5D +
+  //   charcoal #1a1a1a · unset/unknown → navy #1a1a2e + white (matches the modal --brand).
   // The caller passes the theme: dashTheme_() in Apps Script, conceptTheme_() in Supabase.
   const bandBg   = theme.accent;        // header band background (concept color)
   const bandText = theme.bannerFont;    // band title (white, or TNY charcoal)

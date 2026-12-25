@@ -14,8 +14,11 @@
 //   pin     the page's own PIN card over an open panel (#144)
 //   rename  a rename saved with another change, over someone else's (#157)
 //   review  what the independent review of those fixes found
+//   notes   Apply on a phone's change for one day, on a page opened a while ago
+//           (audit #158, 2026-12-25), and one that can't be applied (#164)
+//   import  "Imported" closed, then a save, over someone else's change (#163)
 // A change it doesn't cover: add a case here, or run a list of your own (drive.js).
-// A passing run ends "live_manage: OK (59 checks)", in about a minute.
+// A passing run ends "live_manage: OK (80 checks)", in about a minute.
 const { run, sleep } = require('./drive.js');
 
 const RAMEKINS = 'ITEM-0034', CHOPSTICKS = 'ITEM-0042', NAPKINS = 'ITEM-0050';
@@ -23,6 +26,7 @@ const LOADED = {
   items: () => document.querySelectorAll('#it-tbody tr[data-id]').length === 3,
   vendors: () => document.querySelectorAll('#vd-tbody tr[data-name]').length === 3,
   areas: () => document.querySelectorAll('#ar-list li.ar-row').length > 1,
+  overview: () => !!document.querySelector('[data-apply]'),
   pickpath: () => !!document.querySelector('.sh-v[data-vendor="Webstaurant"]')
 };
 // The page, opened from the app's sidebar as a manager does; or by itself, its own PIN card first.
@@ -389,6 +393,125 @@ CASES.push(async (open, say) => {   // the answer lost, one more field typed
   await f.waitForFunction(() => { const s = document.getElementById('pn-status').textContent; return s && !/Saving/.test(s); }, null, { timeout: 15000 });
   await f.fill('#pn-par', '5'); await f.click('#pn-save'); await sleep(1500);
   say(item(T, CHOPSTICKS).par === 5 && item(T, CHOPSTICKS).pack === 'BOX', 'review: the answer lost, a par typed, saved again: it saves', row(T, CHOPSTICKS) + '; ' + (await panel(f)));
+});
+
+// ---- notes: Needs review on the Overview, one of Maria's from a day that is over ----
+const note = (T, more) => { T.s.quickEdits = [Object.assign({ qid: 900, at: new Date().toISOString(), cycle: '2026-12-20', by: 'Maria', active: false, review: 'open', vendor: 'Elpis Wholesale', id: CHOPSTICKS, parBefore: null, parAfter: null }, more)]; };
+const asks = f => f.evaluate(() => { const o = document.querySelector('#mge-dlg-overlay.open'); return o ? o.innerText.replace(/\s+/g, ' ').trim() : ''; });
+const overview = async (open, more, theirs) => { const T = await open(); note(T, more); if (theirs) T.theirs(theirs); await T.start(); await T.go('overview'); return [T, await T.frame('overview.html', LOADED.overview)]; };
+const apply = async (T, f) => {   // what it asked, then what the page says and lists once it's done
+  await f.click('[data-apply]'); await sleep(300);
+  const asked = await asks(f); await T.answer(f, 'Apply'); await sleep(1800);
+  const now = await T.frame('overview.html');
+  return { asked, says: await asks(now), left: !!(await now.$('[data-apply]')) };
+};
+const listed = async T => {   // its message answered: what the page lists then
+  await T.answer(await T.frame('overview.html'), 'OK'); await sleep(900);
+  return (await T.frame('overview.html', () => !!document.getElementById('ov-attn-h'))).evaluate(() => Array.from(document.querySelectorAll('.ov-attn .ov-row-title')).map(e => e.textContent).join(' | '));
+};
+CASES.push(async (open, say) => {
+  const [T, f] = await overview(open, { kind: 'par_today', parBefore: 1, parAfter: 3 }, t => { t.items.find(i => i.id === CHOPSTICKS).par = 8; });
+  const r = await apply(T, f);
+  say(/8 → 3 \(the par was 1 that day\)/.test(r.asked) && item(T, CHOPSTICKS).par === 3 && !r.left, 'notes: asks about the par it writes over', '"' + r.asked + '" ' + row(T, CHOPSTICKS));
+});
+for (const more of [{ kind: 'par_today', parBefore: 1, parAfter: 3 }, { kind: 'add_today', id: NAPKINS }]) for (const how of ['dismissed', 'reverted']) CASES.push(async (open, say) => {
+  const [T, f] = await overview(open, more), was = JSON.stringify(T.s.tables);
+  T.s.quickEdits[0].review = how;
+  const r = await apply(T, f), then = await listed(T);
+  say(JSON.stringify(T.s.tables) === was && /no longer waiting/.test(r.says) && !/Maria|one day|Added to/.test(then), 'notes: ' + more.kind + ' ' + how + ' meanwhile: nothing changes, it says so, the row goes', '"' + r.says + '" then ' + (then || 'none'));
+});
+CASES.push(async (open, say) => {   // the phone set another par since
+  const [T, f] = await overview(open, { kind: 'par_today', parBefore: 1, parAfter: 3 });
+  T.s.quickEdits[0].review = 'reverted'; T.s.quickEdits.push(Object.assign({}, T.s.quickEdits[0], { qid: 901, review: 'open', parAfter: 4 }));
+  const r = await apply(T, f), then = await listed(T);
+  say(/no longer waiting/.test(r.says) && item(T, CHOPSTICKS).par === 1 && /1 → 4/.test(then), 'notes: changed again on the phone: says so, then lists the new one', '"' + r.says + '" then ' + then);
+});
+CASES.push(async (open, say) => {   // the page says 3, the note says 3, it's 8 by now
+  const [T, f] = await overview(open, { kind: 'par_today', parBefore: 1, parAfter: 3 }, t => { t.items.find(i => i.id === CHOPSTICKS).par = 3; });
+  T.theirs(t => { t.items.find(i => i.id === CHOPSTICKS).par = 8; });
+  const r = await apply(T, f);
+  say(/changed just now/.test(r.says) && r.left && T.s.quickEdits[0].review === 'open' && item(T, CHOPSTICKS).par === 8, 'notes: the par changed since the page opened: says so, and the note stays', '"' + r.says + '" ' + row(T, CHOPSTICKS));
+});
+CASES.push(async (open, say) => {   // a slow connection, two notes
+  const T = await open(); note(T, { kind: 'par_today', parBefore: 1, parAfter: 3 });
+  T.s.quickEdits.push(Object.assign({}, T.s.quickEdits[0], { qid: 901, id: RAMEKINS, parAfter: 6 }));
+  await T.start(); await T.go('overview');
+  const f = await T.frame('overview.html', LOADED.overview);
+  T.delay = 700; await f.click('[data-apply="900"]'); await sleep(300); await T.answer(f, 'Apply'); await sleep(200);
+  const off = await f.evaluate(() => { MOG_OVERVIEW_REFRESH(); return Array.from(document.querySelectorAll('[data-apply], [data-dismiss]')).every(b => getComputedStyle(b).pointerEvents === 'none'); });   // drawn again meanwhile, too
+  await sleep(4000); T.delay = 0;
+  const g = await T.frame('overview.html', LOADED.overview);
+  await g.click('[data-apply="901"]'); await sleep(300); await T.answer(g, 'Apply'); await sleep(1800);
+  say(off && item(T, CHOPSTICKS).par === 3 && item(T, RAMEKINS).par === 6 && T.s.quickEdits.every(q => q.review === 'applied'), 'notes: two applied on a slow connection: the second waits for the first, both are in', (off ? 'off' : 'on') + '; ' + row(T, CHOPSTICKS) + '; ' + row(T, RAMEKINS));
+});
+CASES.push(async (open, say) => {   // two notes, one dismissed
+  const T = await open(); note(T, { kind: 'par_today', parBefore: 1, parAfter: 3 });
+  T.s.quickEdits.push(Object.assign({}, T.s.quickEdits[0], { qid: 901, id: RAMEKINS, parAfter: 6 }));
+  await T.start(); await T.go('overview');
+  const f = await T.frame('overview.html', LOADED.overview);
+  await f.click('[data-dismiss="900"]'); await sleep(900);
+  await f.click('[data-apply="901"]'); await sleep(400);
+  const asked = await asks(f); if (asked) { await T.answer(f, 'Apply'); await sleep(1800); }
+  say(/→ 6/.test(asked) && item(T, RAMEKINS).par === 6 && item(T, CHOPSTICKS).par === 1 && T.s.quickEdits.map(q => q.review).join() === 'dismissed,applied', 'notes: one dismissed, then the next applied: it asks, and it\'s in', '"' + asked + '"; ' + row(T, RAMEKINS));
+});
+CASES.push(async (open, say) => {   // on to another page before the first answer
+  const [T, f] = await overview(open, { kind: 'par_today', parBefore: 1, parAfter: 3 });
+  T.delay = 700; await f.click('[data-apply]'); await sleep(300); await T.answer(f, 'Apply'); await sleep(200);
+  await T.go('items'); await sleep(4000); T.delay = 0;
+  const g = await T.frame('items.html', LOADED.items);
+  say(item(T, CHOPSTICKS).par === 3 && T.s.quickEdits[0].review === 'applied' && !(await asks(g)), 'notes: Items pressed right after Apply: it\'s saved, then Items opens', row(T, CHOPSTICKS) + '; the note ' + T.s.quickEdits[0].review);
+});
+CASES.push(async (open, say) => {   // someone renames its vendor while the page is open
+  const [T, f] = await overview(open, { kind: 'add_today', vendor: 'Transfer', id: CHOPSTICKS });
+  T.theirs(t => { Object.assign(t, JSON.parse(JSON.stringify(t).replace(/"Transfer"/g, '"Transfer Tysons"'))); }); T.s.quickEdits[0].vendor = 'Transfer Tysons';
+  const r = await apply(T, f);
+  say(!r.says && T.s.tables.pickRows.some(p => p.vendor === 'Transfer Tysons' && p.id === CHOPSTICKS) && !r.left, 'notes: its vendor was renamed meanwhile: it goes on that vendor\'s list', '"' + r.says + '"; the note ' + T.s.quickEdits[0].review);
+});
+CASES.push(async (open, say) => {   // someone made it permanent while the page is open
+  const [T, f] = await overview(open, { kind: 'par_today', parBefore: 1, parAfter: 3 });
+  T.s.quickEdits[0].review = 'applied'; T.theirs(t => { t.items.find(i => i.id === CHOPSTICKS).par = 3; });
+  await f.click('[data-dismiss]'); await sleep(900);
+  say(/^Dismiss This one is no longer waiting/.test(await asks(f)), 'notes: Dismiss after someone applied it says so', '"' + (await asks(f)) + '"');
+});
+for (const [what, why, more, theirs] of [
+  ['a vendor the store dropped', /"Costco" isn.t at this store any more\. Press Dismiss/, { vendor: 'Costco' }],
+  ['an inactive item', /"Napkins" is inactive/, { id: NAPKINS }, t => { t.items.find(i => i.id === NAPKINS).active = false; }],
+  ['an item with no storage area', /"Lids" has no storage area/, { id: 'ITEM-0051' }, t => t.items.push(Object.assign({}, t.items[2], { id: 'ITEM-0051', name: 'Lids', seq: 5, primaryVendor: 'Transfer', eligible: ['Transfer'] }))]
+]) CASES.push(async (open, say) => {
+  const [T, f] = await overview(open, Object.assign({ kind: 'add_today' }, more), theirs), was = JSON.stringify(T.s.tables);
+  const r = await apply(T, f);
+  say(why.test(r.says) && r.left && T.s.quickEdits[0].review === 'open' && JSON.stringify(T.s.tables) === was, 'notes: ' + what + ' can\'t go on the list: says why, and the note stays', '"' + r.says + '"');
+});
+
+// ---- import: Chopsticks is open; they set its par to 9 and add an item, so the import reads the list again ----
+const CSV = 'Vendor,Vendor Item Name,Product,Category,Item Code,Last Purch Date\nElpis Wholesale,STRAW PAPER BLK,Paper Straws,Paper Goods,PS-1,' + new Date().toISOString().slice(0, 10) + '\n';
+for (const [way, leave] of [['OK', (T, f) => T.answer(f, 'OK')], ['a click beside it', (T, f) => f.click('#mge-dlg-overlay', { position: { x: 8, y: 8 } })]]) CASES.push(async (open, say) => {
+  const [T, f] = await inApp(open, 'items'); await openItem(f, CHOPSTICKS);
+  T.theirs(t => { t.items.find(i => i.id === CHOPSTICKS).par = 9; t.items.push(Object.assign({}, t.items[2], { id: 'ITEM-0051', name: 'Lids', seq: 5, primaryVendor: 'Transfer', eligible: ['Transfer'] })); });
+  await f.click('#mge-import-btn');
+  await f.setInputFiles('input[data-act="file"]', { name: 'vendorItems.csv', mimeType: 'text/csv', buffer: Buffer.from(CSV) });
+  await f.waitForFunction(() => !document.getElementById('mei-vendor-step').hidden); await f.click('[data-act="go"]');
+  await f.waitForFunction(() => !document.getElementById('mei-item-step').hidden); await f.click('[data-act="go"]');
+  await f.waitForSelector('#mge-dlg-overlay.open'); await T.answer(f, 'Import');
+  await f.waitForFunction(() => document.getElementById('mge-dlg-title').textContent === 'Imported', null, { timeout: 15000 });
+  const buttons = await f.evaluate(() => Array.from(document.querySelectorAll('#mge-dlg-btns button')).map(b => b.textContent).join());
+  await leave(T, f); await sleep(700);
+  const now = await T.frame('items.html', () => document.querySelectorAll('#it-tbody tr[data-id]').length > 2);
+  say(buttons === 'OK' && (await now.evaluate(() => document.querySelectorAll('#it-tbody tr[data-id]').length)) === 5, 'import: "Imported" closed with ' + way + ': the page has the new list', buttons + '; ' + (await panel(now)));
+  if (await now.evaluate(() => document.getElementById('it-panel').hidden)) await openItem(now, CHOPSTICKS);
+  await now.fill('#pn-pack', 'BOX'); await now.click('#pn-save');
+  const told = await said(now);
+  say(item(T, CHOPSTICKS).par === 9 && item(T, CHOPSTICKS).pack === 'BOX', '   and a save after it keeps their par 9', row(T, CHOPSTICKS) + '; "' + told + '"');
+});
+// Plain messages have one button; a question keeps both.
+CASES.push(async (open, say) => {
+  const [T, f] = await overview(open, { kind: 'par_today', parBefore: 1, parAfter: 3 });
+  T.fail = fn => (fn === 'mog_editor_review' ? 'drop' : null);
+  await f.click('[data-dismiss]');
+  await f.waitForSelector('#mge-dlg-overlay.open', { timeout: 20000 });
+  say(/^Dismiss .* OK$/.test(await asks(f)) && !/Cancel/.test(await asks(f)), 'notes: a Dismiss with no answer: one button', '"' + (await asks(f)) + '"');
+  T.fail = null; await T.answer(f, 'OK'); await f.click('[data-apply]'); await sleep(300);
+  say(/Cancel Apply$/.test(await asks(f)), '   the question after it has both', '"' + (await asks(f)) + '"');
 });
 
 run('live_manage', CASES);

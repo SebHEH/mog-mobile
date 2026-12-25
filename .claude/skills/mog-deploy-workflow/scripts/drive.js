@@ -24,6 +24,10 @@
 const fs = require('fs'), http = require('http'), os = require('os'), path = require('path');
 const REPO = path.join(__dirname, '..', '..', '..', '..');
 const { FakeSupabase } = require(path.join(REPO, 'tests', 'fake_supabase.js'));
+const STORES = require(path.join(REPO, 'stores.json'));
+const placeOf = s => s.concept + ' ' + s.location.replace(/ [BF]OH$/, '');
+// The other side of a store's location; Rosslyn BOH stands in for a store with one side.
+const otherSide = slug => (STORES.find(o => o.slug !== slug && STORES.some(s => s.slug === slug && placeOf(s) === placeOf(o))) || STORES.find(o => o.slug === 'rpr')).slug;
 const EDGE = process.env.MOG_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const DAY = new Date().toISOString().slice(0, 10);   // the fake's day is UTC
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' };
@@ -47,7 +51,7 @@ function world(slugs) {
   const sb = new FakeSupabase(Date.now());
   for (const slug of slugs) {
     sb.provision(slug);
-    const s = sb.stores.get(slug), side = slug === 'rprfo' ? 'FOH' : 'BOH';
+    const s = sb.stores.get(slug), side = STORES.some(x => x.slug === slug && / FOH$/.test(x.location)) ? 'FOH' : 'BOH';
     const it = (id, name, main, eligible, seq) => ({ id, name, primaryVendor: main, pack: 'CASE', par: 1, active: true, useMult: true, notes: '', sku: '', category: '', eligible, seq });
     const vendors = ['Elpis Wholesale', 'Transfer', 'Webstaurant'].map(name => ({ name, mults: [1, 1, 1, 1, 1, 1, 1], cutoff: null }));
     const items = [it('ITEM-0034', 'Ramekin Cups (2oz)', 'Elpis Wholesale', ['Elpis Wholesale', 'Webstaurant', 'Transfer'], 2),
@@ -69,13 +73,14 @@ function world(slugs) {
 
 // opts: phone, or width and height (a computer; a Manage page by itself wants 860).
 async function openPage(browser, slug, base, opts) {
-  const sib = slug === 'rpr' ? 'rprfo' : 'rpr', sb = world([slug, sib]);
+  const sib = otherSide(slug), sb = world([slug, sib]);
   const ctx = await browser.newContext(Object.assign({ serviceWorkers: 'block' },
     opts.phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: opts.width || 1280, height: opts.height || 900 } }));
   // T.delay: how long each answer takes (ms). T.fail(fn, body): null = answered,
   // 'drop' = lost before the server saw it, 'lost' = done, its answer lost, a
-  // number = that HTTP status.
-  const T = { sb, s: sb.stores.get(slug), slug, sib, ctx, calls: [], errors: [], delay: 0, fail: null };
+  // number = that HTTP status. T.late(fn): how long (ms) an answer that is worked
+  // out is still on its way; delay comes before the server looks.
+  const T = { sb, s: sb.stores.get(slug), slug, sib, ctx, calls: [], errors: [], delay: 0, fail: null, late: null };
   await ctx.route(/googleapis|gstatic|jsdelivr/, r => r.abort());
   await ctx.route(/supabase\.co/, async route => {
     const rq = route.request(), cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
@@ -86,6 +91,7 @@ async function openPage(browser, slug, base, opts) {
     if (how === 'drop') return route.abort('internetdisconnected').catch(() => {});
     if (typeof how === 'number') return route.fulfill({ status: how, contentType: 'text/plain', headers: cors, body: 'down' }).catch(() => {});
     const out = JSON.stringify(sb.handle(fn, body));
+    if (T.late) await sleep(T.late(fn) || 0);
     if (how === 'lost') return route.abort('internetdisconnected').catch(() => {});
     return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: out }).catch(() => {});
   });

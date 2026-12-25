@@ -65,6 +65,8 @@ const clone = v => JSON.parse(JSON.stringify(v === undefined ? null : v));
 const lf = s => String(s).replace(/\r\n/g, '\n');
 // The recap footer's sentence before and after audit #42 (the phone reset is gone).
 const FOOTER_42 = ['Order History will populate when reset runs tomorrow.', 'These orders are already in Order History.'];
+// Teas'n You's gold before and after audit #153 (the brand kit's).
+const GOLD_153 = ['#D4A574', '#D1AA5D'];
 
 // ---- core.mjs, loaded from a copy so a control can plant into it or the .gs --------
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'mog-night-close-'));
@@ -285,12 +287,15 @@ async function runSuite(srcOf, seeds) {
       if (!recap.sections.length) continue;
       oldSide.ctx.sendRecapEmail_('a@example.com', clone(recap.sections), recap.cycleDate, recap.totalItems);
       newSide.ctx.sendRecapEmail_('a@example.com', clone(recap.sections), recap.cycleDate, recap.totalItems);
-      // The one change on purpose since the move (audit #42): the footer's last
-      // sentence. Applied to the old email, which must still carry the old one.
+      // The two changes on purpose since the move: the footer's last sentence
+      // (audit #42) and Teas'n You's gold (audit #153). Applied to the old email,
+      // which must still carry the old ones.
       for (const m of oldSide.mails) {
         if (String(m.htmlBody).indexOf(FOOTER_42[0]) < 0) fail('B case ' + n, 'the old email lost its footer sentence (the #42 rewrite proves nothing)');
         m.htmlBody = String(m.htmlBody).split(FOOTER_42[0]).join(FOOTER_42[1]);
         if (typeof m.body === 'string') m.body = m.body.split(FOOTER_42[0]).join(FOOTER_42[1]);
+        if (concept.trim().toLowerCase() === 'teasnyou' && m.htmlBody.indexOf(GOLD_153[0]) < 0) fail('B case ' + n, 'the old email lost its old gold (the #153 rewrite proves nothing)');
+        m.htmlBody = m.htmlBody.split(GOLD_153[0]).join(GOLD_153[1]);
       }
       if (newSide.mails.some(m => String(m.htmlBody).indexOf(FOOTER_42[0]) >= 0)) fail('B case ' + n, 'the recap still says Order History fills in when reset runs (#42)');
       same('B case ' + n + ' (' + JSON.stringify(concept) + ')', 'MailApp arguments, old vs new', newSide.mails, oldSide.mails);

@@ -31,7 +31,19 @@
 //     card leaves them there too;
 //   - #141: Manage's PIN card says why it's up when there was no answer, in
 //     the language its EN / ES switch is on, and Editor Home uses no CSS token
-//     nobody sets.
+//     nobody sets;
+//   - #145: a store opened for the first time on a device that knows the hub
+//     has no update to offer, and none reloads a sign-in from Store Reports;
+//   - #159: the item sheet shows the pars of now, not the count row's, and its
+//     three buttons send the ones it showed; refused, or its answer lost, it
+//     reads them again;
+//   - #165: refused because a new day began, the list is the new day's before
+//     the next try can start; so is one the look, a pull or a save read again,
+//     but not one whose rows wait for a cursor in a box; one opened while Today
+//     is still on yesterday has its items' day, and never a copy kept from the
+//     day before; that news doesn't cover an error still on screen;
+//   - #159: a read that left before a save's answer doesn't replace it;
+//   - the app's page declares no function twice: the later one wins, in silence.
 // Each has a planted-defect control.
 //
 // Run bare: node tests/audit_low_app.test.js. A passing run ends with "audit_low_app: ALL PASS".
@@ -125,7 +137,7 @@ async function firstVisitCase(sw) {
 }
 // The updates a page has heard of after its worker changed once, then twice.
 function changesCase(template, controller) {
-  const on = {}, ctx = { appUpdateReady: false, heard: 0, showAppUpdatePill_() { ctx.heard++; }, document: { getElementById: () => null },
+  const on = {}, ctx = { URL, location: { href: 'https://x/rprfo/?a=1#items' }, appUpdateReady: false, heard: 0, showAppUpdatePill_() { ctx.heard++; }, document: { getElementById: () => null },
     navigator: { serviceWorker: { controller, addEventListener: (t, f) => { on[t] = f; } } } };
   vm.createContext(ctx);
   vm.runInContext((/let hadController = .*;/.exec(template) || [''])[0] + '\n' + slices(template, ['wireAppUpdateWatch_']) + '\nwireAppUpdateWatch_();', ctx);
@@ -133,6 +145,101 @@ function changesCase(template, controller) {
   const once = ctx.heard;
   on.controllerchange();
   return [once, ctx.heard].join();
+}
+
+// ---- #159, #165 ---- the item sheet over a count row that still says par 1: what it shows,
+// what a button sends, and, refused, what is said and which day the list is on
+async function sheetCase(code, cat, today, button, refusal) {
+  const els = {}, sent = [], said = [];
+  let reads = 0, now = '2026-12-24', busy = false, expired = 0;
+  const ctx = {
+    state: { cache: {}, countContext: { vendor: 'Sysco', dateStr: '2026-12-24', dirty: {}, items: [{ id: 'A', name: 'Lime', pack: 'CS', par: 1 }] } },
+    direct: { editorDirect: true, catalog: { items: { A: { par: cat } } }, snap: { state: { cycleDate: '2026-12-24', todayEdits: { pars: today === null ? {} : { A: today } } } } },
+    $: id => els[id] || null, closeQeSheet_() {}, showConfirm: async () => true, t: k => k, escapeHtml: s => String(s), fmtQty_: v => String(Number(v)),
+    openQeSheet_(html) { for (const m of html.matchAll(/<\w+[^>]* id="([^"]+)"[^>]*?(?: value="([^"]*)")?>/g)) els[m[1]] = { value: m[2], addEventListener: (e, f) => { els[m[1]].tap = f; } }; ctx.html = html; },
+    api: async (action, payload) => {
+      sent.push([action, payload]);
+      if (refusal === 'its read is the new day\'s') { now = '2026-12-25'; throw new Error('STALE_CYCLE'); }
+      if (refusal !== 'none') throw new Error(refusal);
+      now = '2026-12-25';
+      return { itemsPayload: { items: [] } };
+    },
+    directExpire_() { expired++; }, directSnapshot_: async () => { reads++; }, directCycleDate_: () => now,
+    liveRefreshCount_: async () => { now = '2026-12-25'; said.push(busy ? 'refreshed' : 'refreshed with the buttons free'); },
+    setDashboardFetchedAt_() {}, loadDraft: () => ({}), cacheTargetPars() {}, renderCount() {},
+    showBusy() { busy = true; }, hideBusy() { busy = false; }, isNetworkError_: e => e.message === 'no answer', showToast: m => { said.push(m); }
+  };
+  vm.createContext(ctx);
+  vm.runInContext(code, ctx);
+  ctx.openItemSheet_('A');
+  const shows = els['qe-par'].value + ' | ' + /<p class="name-help">(.*?)<\/p>/.exec(ctx.html)[1];
+  els['qe-par'].value = '2';
+  if (els[button]) await els[button].tap();
+  for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
+  const p = (sent[0] || [])[1] || {};
+  return { shows, sent: [(sent[0] || [])[0], p.kind, p.par, p.parBefore, p.todayBefore, p.cycleDate].map(String).join(), said: said.join(), reads, expired, busy, day: ctx.state.countContext.dateStr };
+}
+// A list left open over midnight, read again by the 10-second look or a pull: its day, the count
+// it shows (3 yesterday, none yet on the new day) and what is said. "first": it never loaded.
+async function newDayCase(code, how, par, typing, error) {
+  const said = [], none = () => {}, box = { tagName: 'INPUT' }, first = how === 'first';
+  const ctx = {
+    state: { lang: 'en', currentView: 'count', countContext: Object.assign({ vendor: 'Sysco', dirty: {}, items: [] },
+      first ? {} : { dateStr: '2026-12-24', emergencyOverride: false, overrideMult: 0, items: [{ id: 'A', onHand: 3, par: 4, targetPar: 4 }] }) },
+    navigator: {}, document: { activeElement: typing ? box : null }, $: () => ({ contains: e => e === box }),
+    t: k => (k === 'newDay' ? 'a new day has started' : k), fetchVendorItems_: async () => { await new Promise(r => setImmediate(r)); return { items: [{ id: 'A', onHand: null, par: par, targetPar: par }] }; }, directCycleDate_: () => '2026-12-25',
+    loadDraft: () => ({}), cacheTargetPars: none, renderCount: none, paintItem_: none, paintProgress_: none, renderLiveBanner_: none,
+    listSplit_: () => ({ shown: [], elsewhere: [], backups: [] }), drawnItemIds_: () => '', elseSig_: none, bkSig_: none, showToast: Object.assign(m => { said.push(m); }, { errorUntil_: error ? Infinity : 0 })
+  };
+  vm.createContext(ctx);
+  vm.runInContext(code, ctx);
+  await (how === 'pull' ? ctx.revalidateOrderItems_('Sysco', 'count') : ctx.liveRefreshCount_());
+  const c = ctx.state.countContext;
+  return [c.dateStr, c.items[0].onHand, said.join()].map(String).join(' | ');
+}
+// The day a list opens on: from the read its items came with, or Today's, or this phone's clock.
+async function listDayCase(code, snapDay, todayDay) {
+  const none = () => {}, ctx = {
+    console, state: { cache: { vendorItems: {}, dashboard: todayDay ? { date: todayDay } : null } }, $: none, liveVendor_: none, showView: none, liveBeat_: none, setCountBreadcrumb_: none,
+    readVendorOfflineCache_: none, renderSkeleton_: none, fetchVendorItems_: async () => ({ items: [] }), directCycleDate_: () => snapDay, todayStr_: () => 'the phone\'s clock',
+    loadDraft: () => ({}), cacheTargetPars: none, renderCount: none, renderError: none
+  };
+  vm.createContext(ctx);
+  vm.runInContext(code, ctx);
+  await ctx.openCount('Sysco');
+  return ctx.state.countContext.dateStr;
+}
+// The message at the bottom: news after an error, after a plain message, and once the error is gone.
+function toastCase(template) {
+  let now = 1000;
+  const el = { classList: { add() {}, remove() {} } }, shown = [];
+  const ctx = { state: { lang: 'es' }, $: () => el, requestAnimationFrame() {}, setTimeout() {}, clearTimeout() {}, Date: { now: () => now } };
+  vm.createContext(ctx);
+  vm.runInContext(slices(template, ['showToast', 'sayUpdated_']), ctx);
+  const news = () => { ctx.sayUpdated_(['x', 'y']); shown.push(el.textContent); };
+  ctx.showToast('late', 'error', 9000); now += 8900; news(); now += 101; news();
+  ctx.showToast('late', 'error', 9000); ctx.showToast('synced', 'success'); news();
+  return shown.join(' | ');
+}
+// The lists kept for a quick open, over a new day: in memory (made again from the read that brought
+// the day) and on the phone, where Today can still be on yesterday.
+function keptCase(template) {
+  const kept = store(), made = [], read = day => ctx.adoptSnapshot_({ catalogVersion: 'c1', state: { cycleDate: day } });
+  const ctx = {
+    console, localStorage: kept, nsKey_: k => k, OFFLINE_SLOTS: { VENDOR: 'v_' }, todayStr_: () => 'the phone\'s clock', direct: null,
+    state: { cache: { vendorItems: { Sysco: 'before the first read' }, dashboard: { date: 'mon' } } }, liveName_: () => '', setLiveName_() {}, liveNameKey_: () => 'n',
+    prefetchTodaysVendors_() { made.push(ctx.direct.snap.state.cycleDate + (Date.now() - ctx.direct.snapAt < 3000 ? '' : ', by another read')); ctx.state.cache.vendorItems.Sysco = 'made'; }
+  };
+  vm.createContext(ctx);
+  vm.runInContext(/\n {2}const direct = \{[\s\S]*?\n {2}\};/.exec(template)[0].replace('const direct', 'direct') + '\n' +
+    slices(template, ['adoptSnapshot_', 'directCycleDate_', 'readVendorOfflineCache_', 'writeVendorOfflineCache_', 'isFreshVendor_', 'readOfflineCache_', 'writeOfflineCache_']), ctx);
+  Object.assign(ctx.direct, { catalogVersion: 'c1', catalog: {}, mode: 'direct' });
+  const has = () => String(ctx.state.cache.vendorItems.Sysco) + '/' + String(ctx.readVendorOfflineCache_('Sysco')), out = [];
+  read('mon'); out.push(has());
+  ctx.state.cache.vendorItems.Sysco = 'mon'; ctx.writeVendorOfflineCache_('Sysco', 'mon'); read('mon'); out.push(has());
+  read('tue'); out.push(has());                                                   // Today still says mon
+  ctx.writeVendorOfflineCache_('Sysco', 'tue'); out.push(has());
+  return out.join(' ') + ' ' + made.join();
 }
 
 // ---- #119 ---- what the box shows and what was kept after typing raw over a saved 5
@@ -236,7 +343,7 @@ async function snapCase(template) {
   let release;
   const ctx = {
     console, window: {}, localStorage: store(),
-    direct: null,
+    direct: null, state: { cache: {} }, prefetchTodaysVendors_() {},
     DIRECT_REUSE_MS: 5000,
     liveDeviceId_: () => 'd', liveName_: () => '', liveVendor_: () => '',
     setLiveName_() {}, liveNameKey_: () => 'n',
@@ -265,7 +372,16 @@ async function snapCase(template) {
   const read2 = ctx.directSnapshot_();
   release({ catalogVersion: 'c1', state: { cycleDate: '2026-12-02' }, counts: [{ vendor: 'Sysco', id: 'A', onHand: 9 }] });
   await read2;
-  return { a: a && a.onHand, b: b && b.onHand, after: (d.snap.counts.find(c => c.id === 'A') || {}).onHand, kept: d.saves.length };
+  const after = (d.snap.counts.find(c => c.id === 'A') || {}).onHand;
+  // A read is out; the answer of a par set for today comes, then a count is saved, then the read's.
+  d.snapAt = 0;
+  const read3 = ctx.directSnapshot_();
+  ctx.adoptSnapshot_({ catalogVersion: 'c1', state: { cycleDate: '2026-12-02', par: 3 }, counts: [{ vendor: 'Sysco', id: 'A', onHand: 9 }] });
+  ctx.applySavedCounts_('2026-12-02', [{ vendor: 'Sysco', id: 'A', onHand: 7 }]);
+  ctx.savedLately_('2026-12-02', [{ vendor: 'Sysco', id: 'A', onHand: 7 }]);
+  release({ catalogVersion: 'c1', state: { cycleDate: '2026-12-02', par: 1 }, counts: [{ vendor: 'Sysco', id: 'A', onHand: 9 }] });
+  const got = await read3, late = [d.snap.state.par, got.state.par, d.snap.counts[0].onHand].join();
+  return { a: a && a.onHand, b: b && b.onHand, after, late, kept: d.saves.length };
 }
 
 // ---- #54 ----
@@ -385,11 +501,66 @@ async function suite(src) {
 
   // #137
   try {
-    const first = await firstVisitCase(sw), open = changesCase(template, null), later = changesCase(template, {});
+    const first = await firstVisitCase(sw), open = changesCase(template, null), later = changesCase(template, { scriptURL: 'https://x/rprfo/sw.js' });
+    const hub = changesCase(template, { scriptURL: 'https://x/sw.js' });
     if (first !== 'true,0') bad('#137 a first visit: the worker finishes activating and reloads nothing', first);
     if (open !== '0,1') bad('#137 a page open since its first visit: its install is no update, the next version is', open);
     if (later !== '1,2') bad('#137 a page that loaded with a worker hears of every update', later);
+    if (hub !== '0,1') bad('#145 a store new to a device that knows the hub: its install is no update, the next version is', hub);
   } catch (e) { bad('#137 threw: ' + e.message); }
+
+  // #145: no update reloads the page while Store Reports' code is being traded
+  try {
+    const code = slices(template, ['safeToAutoReload_']);
+    const may = busy => { const ctx = { state: { srSigningIn: busy, currentView: 'today' }, countsAreDirty_: () => false, manageGuard_: () => null, $: () => null };
+      vm.createContext(ctx); vm.runInContext(code, ctx); return ctx.safeToAutoReload_(); };
+    if (may(true) !== false || may(false) !== true) bad('#145 an update reloads the page during a sign-in from Store Reports', [may(true), may(false)]);
+  } catch (e) { bad('#145 threw: ' + e.message); }
+
+  // #159, #165
+  try {
+    const sheet = slices(template, ['openItemSheet_', 'catalogPar_', 'runQuickEdit_', 'takeDay_']), list = slices(template, ['openCount']);
+    for (const [cat, today, shows] of [[8, null, '8 | CS · qePar 8'], [8, 5, '5 | CS · qePar 5 qeToday · qeNormally 8'], [null, null, '0 | CS · qePar 0'], [8, 0, '0 | CS · qePar 0 qeToday · qeNormally 8'], [null, 5, '5 | CS · qePar 5 qeToday · qeNormally —']]) {
+      const got = (await sheetCase(sheet, cat, today, '', '')).shows;
+      if (got !== shows) bad('#159 par ' + cat + ' now, ' + today + ' for today, over a row that says 1: shows ' + shows, got);
+    }
+    for (const [today, button, want] of [[null, 'qe-today', 'quickEdit,par_today,2,8,null,2026-12-24'], [5, 'qe-today', 'quickEdit,par_today,2,8,5,2026-12-24'],
+                                         [null, 'qe-good', 'setPar,undefined,2,8,null,2026-12-24'], [5, 'qe-good', 'setPar,undefined,2,8,5,2026-12-24'], [5, 'qe-normal', 'quickEdit,par_today_clear,null,8,5,2026-12-24']]) {
+      const r = await sheetCase(sheet, 8, today, button, 'CONFLICT');
+      if (r.sent !== want) bad('#159 ' + button + ' with ' + today + ' for today sends what the sheet showed: ' + want, r.sent);
+      if (r.said !== 'qeChanged' || r.reads !== 1 || r.day !== '2026-12-24') bad('#159 ' + button + ' refused: says so, reads the pars again', r);
+    }
+    const lost = await sheetCase(sheet, 8, null, 'qe-today', 'no answer');
+    if (lost.said !== 'qeNeedsOnline' || lost.reads !== 1) bad('#159 the answer lost: says so, reads the pars again (it can have been saved)', lost);
+    for (const [refusal, expired] of [['STALE_CYCLE', 1], ['its read is the new day\'s', 0]]) {
+      const day = await sheetCase(sheet, 8, null, 'qe-today', refusal);
+      if (day.said !== 'refreshed,qeNewDay' || day.day !== '2026-12-25' || day.busy || day.expired !== expired) bad('#165 refused, a new day began (' + refusal + '): the list is the new day\'s before the next try can start, from a read that has it, and why it was refused is the last thing said, once', day);
+    }
+    const gone = await sheetCase(sheet, 8, null, 'qe-today', 'Unknown item'), pin = await sheetCase(sheet, 8, null, 'qe-today', 'NOT_SIGNED_IN');
+    if (gone.said !== 'qeGone') bad('#165 an item deleted meanwhile is said in the page\'s language', gone);
+    if (pin.said || pin.busy) bad('#159 the PIN was changed: the PIN screen says so, nothing else does', pin);
+    const saved = await sheetCase(sheet, 8, null, 'qe-good', 'none');
+    if (saved.said !== 'qeSaved' || saved.day !== '2026-12-25') bad('#165 "From now on" after midnight brings the new day\'s list', saved);
+    const again = slices(template, ['liveRefreshCount_', 'revalidateOrderItems_', 'liveMergeCounts_', 'sameNum_', 'takeDay_', 'sayUpdated_']);
+    for (const [how, par, typing, want, error] of [['look', 4, false, '2026-12-25 | null | Updated — a new day has started'], ['look', 6, false, '2026-12-25 | null | Updated — a new day has started, pars updated'],
+                                            ['pull', 4, false, '2026-12-25 | null | Updated — a new day has started'], ['pull', 6, true, '2026-12-24 | 3 | '],
+                                            ['look', 4, false, '2026-12-25 | null | ', true], ['pull', 6, false, '2026-12-25 | null | ', true], ['first', 4, false, '2026-12-25 | null | Updated — 1 new item']]) {
+      const got = await newDayCase(again, how, par, typing, error);
+      if (got !== want) bad('#165 a list left open over midnight, then the ' + how + ', par ' + par + (typing ? ', the cursor in a box' : '') + (error ? ', an error on screen' : '') + ': ' + want, got);
+    }
+    const never = {}; vm.runInNewContext(slices(template, ['takeDay_']), Object.assign(never, { directCycleDate_: () => 'new' }));
+    if (never.takeDay_({}) !== false) bad('#165 a list that never loaded has no day to move from');
+    const toasts = toastCase(template), keeps = keptCase(template);
+    if (toasts !== 'late | Actualizado — x, y | Actualizado — x, y') bad('#165 news doesn\'t cover an error still on screen, and comes again after it', toasts);
+    if (keeps !== 'undefined/null mon/mon made/null made/tue tue') bad('#165 the lists kept on the phone are the last read\'s day\'s, and made again on a new one', keeps);
+    const days = [await listDayCase(list, 'new', 'old'), await listDayCase(list, null, 'old'), await listDayCase(list, null, null)].join();
+    if (days !== 'new,old,the phone\'s clock') bad('#165 a list has the day its items were read on', days);
+  } catch (e) { bad('#159 threw: ' + e.stack); }
+
+  // No function twice
+  const names = (template.match(/^ {2}(?:async )?function \w+/gm) || []).map(x => x.split(' ').pop());
+  const twice = names.filter((n, i) => names.indexOf(n) !== i);
+  if (names.length < 250 || twice.length) bad('the app\'s page declares a function twice, or this no longer finds them', [names.length].concat(twice));
 
   // #119
   try {
@@ -472,6 +643,7 @@ async function suite(src) {
     if (r.a !== 6) bad('#52 a read that was out during a save keeps the saved count', r.a);
     if (r.b !== 2) bad('#52 the other counts are the read\'s', r.b);
     if (r.after !== 9) bad('#52 a read that starts after the save takes the server\'s answer', r.after);
+    if (r.late !== '3,3,7') bad('#159 a read that left before a save\'s answer doesn\'t replace it', r.late);
   } catch (e) { bad('#52 threw: ' + e.message); }
   if (!/applySavedCounts_\(cycle, save\.rows\); savedLately_\(cycle, save\.rows\);/.test(template)) bad('#52 a save that went through is kept (savedLately_)');
 
@@ -525,6 +697,41 @@ const CONTROLS = [
   { name: '#137 a first visit waits for its own reload', file: SW, find: 'const FORCE_CLIENT_RELOAD = false;', replace: 'const FORCE_CLIENT_RELOAD = true;' },
   { name: '#137 a page open since its first visit never hears of an update', file: T, find: 'if (!hadController) { hadController = true; return; }', replace: 'if (!hadController) return;' },
   { name: '#137 the first install is taken for an update', file: T, find: 'if (!hadController) { hadController = true; return; }', replace: '' },
+  { name: '#145 the hub\'s worker is taken for this store\'s', file: T, find: " && navigator.serviceWorker.controller.scriptURL === new URL('sw.js', location.href).href;", replace: ';' },
+  { name: '#145 an update reloads a sign-in from Store Reports', file: T, find: '    if (state.srSigningIn) return false;', replace: '    ' },
+  { name: '#159 the sheet shows the count row\'s par', file: T, find: '    const cur = today ? todayPar : was;', replace: '    const cur = it.par;' },
+  { name: '#159 a par of 0 for today reads as none', file: T, find: 'const todayPar = pars ? (pars[it.id] == null ? null', replace: 'const todayPar = pars ? (!pars[it.id] ? null' },
+  { name: '#159 "From now on" doesn\'t send today\'s par', file: T, find: "runQuickEdit_('setPar', { vendor: ctx.vendor, id: it.id, parBefore: was, par: par, todayBefore: todayPar });", replace: "runQuickEdit_('setPar', { vendor: ctx.vendor, id: it.id, parBefore: was, par: par });" },
+  { name: '#159 "From now on" sends the par of now as the one it showed', file: T, find: "runQuickEdit_('setPar', { vendor: ctx.vendor, id: it.id, parBefore: was,", replace: "runQuickEdit_('setPar', { vendor: ctx.vendor, id: it.id, parBefore: 1," },
+  { name: '#159 "Just today" doesn\'t send the normal par', file: T, find: "{ kind: 'par_today', vendor: ctx.vendor, id: it.id, parBefore: was,", replace: "{ kind: 'par_today', vendor: ctx.vendor, id: it.id," },
+  { name: '#159 "Back to normal" doesn\'t send the normal par', file: T, find: "{ kind: 'par_today_clear', vendor: ctx.vendor, id: it.id, parBefore: was,", replace: "{ kind: 'par_today_clear', vendor: ctx.vendor, id: it.id," },
+  { name: '#159 a late read replaces a save\'s answer', file: T, find: 'direct.snap && direct.taken !== taken ? direct.snap : adoptSnapshot_(data);', replace: 'adoptSnapshot_(data);' },
+  { name: '#159 NOT_SIGNED_IN over the PIN screen', file: T, find: "      else if (m !== 'NOT_SIGNED_IN') showToast(", replace: '      else showToast(' },
+  { name: '#159 "Back to normal" doesn\'t send today\'s par', file: T, find: 'par: null, todayBefore: todayPar }', replace: 'par: null }' },
+  { name: '#159 refused or not answered, and the next try opens on the old par', file: T, find: '      directSnapshot_().catch(function () { /* offline: the next look reads it */ });\n', replace: '' },
+  { name: '#165 a quick edit doesn\'t say which day its list is', file: T, find: 'api(action, Object.assign({ cycleDate: ctx.dateStr }, payload));', replace: 'api(action, payload);' },
+  { name: '#165 every try after a new day began is refused', file: T, find: '        await liveRefreshCount_();\n        takeDay_(ctx);\n', replace: '        await liveRefreshCount_();\n' },
+  { name: '#165 the next try can start before the list is the new day\'s', file: T, find: '        await liveRefreshCount_();\n        takeDay_(ctx);\n        hideBusy();\n', replace: '        hideBusy();\n        await liveRefreshCount_();\n        takeDay_(ctx);\n' },
+  { name: '#165 refused by the server, and the list is made from the read before it', file: T, find: " || directCycleDate_() === ctx.dateStr) directExpire_();", replace: ') directExpire_();' },
+  { name: '#165 refused by this phone\'s own read, and one more is waited for', file: T, find: "      if (m !== 'STALE_CYCLE' || directCycleDate_() === ctx.dateStr) directExpire_();", replace: '      directExpire_();' },
+  { name: '#165 the look is done before its list is read again, so "Updated" comes over the refusal', file: T, find: "    if (structural) return revalidateOrderItems_(ctx.vendor, 'count');", replace: "    if (structural) { revalidateOrderItems_(ctx.vendor, 'count'); return; }" },
+  { name: '#165 refused, and only "Updated" is left on screen', file: T, find: "        showToast(t('qeNewDay'), 'error');\n", replace: '' },
+  { name: '#165 the news covers an error still on screen', file: T, find: '    if (Date.now() < showToast.errorUntil_) return;\n', replace: '' },
+  { name: '#165 no news after an error is gone', file: T, find: "kind === 'error' ? Date.now() + (ms || 2400) : 0;", replace: "kind === 'error' ? Infinity : 0;" },
+  { name: '#165 a list that never loaded says a new day has started', file: T, find: 'const newDay = !!ctx.dateStr && (', replace: 'const newDay = (' },
+  { name: '#165 so does an empty one', file: T, find: '    return !!was && ctx.dateStr', replace: '    return ctx.dateStr' },
+  { name: '#165 yesterday\'s lists stay in memory', file: T, find: "      state.cache.vendorItems = {};\n      if (direct.day)", replace: '      if (direct.day)' },
+  { name: '#165 dropped, and not made again: no list opens with no signal', file: T, find: '      if (direct.day) prefetchTodaysVendors_();\n', replace: '' },
+  { name: '#165 dropped with every read', file: T, find: '    if (direct.day !== data.state.cycleDate) {', replace: '    if (true) {' },
+  { name: '#165 yesterday\'s list kept on the phone opens while Today is on it', file: T, find: 'const day = directCycleDate_() || (state.cache.dashboard && state.cache.dashboard.date);', replace: 'const day = state.cache.dashboard && state.cache.dashboard.date;' },
+  { name: '#165 the new day\'s list is kept as yesterday\'s', file: T, find: 'const day = directCycleDate_() || (state.cache.dashboard && state.cache.dashboard.date) || todayStr_();', replace: 'const day = (state.cache.dashboard && state.cache.dashboard.date) || todayStr_();' },
+  { name: '#165 "Unknown item" in English', file: T, find: "      else if (m === 'Unknown item') showToast(t('qeGone'), 'error');\n", replace: '' },
+  { name: '#165 the look draws the new day and the list stays on the old one, or nobody says so', file: T, find: '    if (takeDay_(ctx)) sayUpdated_(', replace: '    if (false) sayUpdated_(' },
+  { name: '#165 so does a pull', file: T, find: '        takeDay_(ctx);\n        const draft', replace: '        const draft' },
+  { name: '#165 a pull leaves yesterday\'s counts when no par changed', file: T, find: ' && !ovrChanged && !newDay) return;', replace: ' && !ovrChanged) return;' },
+  { name: '#165 so does "From now on"', file: T, find: 'fresh;\n      ctx.items = fresh.items;\n      takeDay_(ctx);', replace: 'fresh;\n      ctx.items = fresh.items;' },
+  { name: 'a function declared twice', file: T, find: '  function takeDay_(ctx) {', replace: '  function listDay_(ctx) {' },
+  { name: '#165 a list opened before Today has the new day', file: T, find: 'const dateStr = directCycleDate_() || ', replace: 'const dateStr = ' },
   { name: '#119 a count over 100000 is kept', file: T, find: '    if (val > 100000) {', replace: '    if (false) {' },
   { name: '#132 Enter twice sends the PIN twice', file: ES, find: '    if (btn && btn.disabled) return;', replace: '    ' },
   { name: '#132 Unlock stays off when the card is back', file: ES, find: '      if (b) b.disabled = false;', replace: '      ' },
@@ -545,7 +752,7 @@ const CONTROLS = [
   { name: '#73 F5 drops an unsaved Manage edit', file: ES, find: 'if (MGE_LEAVE_GUARD) e.preventDefault();', replace: '' },
   { name: '#73 F5 drops recipients not saved', file: T, find: 'if (state.recipientsDirty) e.preventDefault();', replace: '' },
   { name: '#73 the browser asks with nothing unsaved', file: ES, find: 'if (MGE_LEAVE_GUARD) e.preventDefault();', replace: 'e.preventDefault();' },
-  { name: '#52 the read drops the saves made while it was out', file: T, find: 'const snap = adoptSnapshot_(data); savedSince_(seq); return snap;', replace: 'const snap = adoptSnapshot_(data); return snap;' },
+  { name: '#52 the read drops the saves made while it was out', file: T, find: '          savedSince_(seq); return snap;', replace: '          return snap;' },
   { name: '#52 the saves aren\'t numbered', file: T, find: '    direct.saveSeq++;\n', replace: '' },
   { name: '#54 Sign out keeps the name', file: T, find: '      localStorage.removeItem(liveNameKey_());\n      const sib', replace: '      const sib' },
   { name: '#118 Sign out keeps the other side\'s name', file: T, find: "      if (sib) localStorage.removeItem('mog_name_' + sib.slug);\n", replace: '' },
@@ -570,6 +777,7 @@ const CONTROLS = [
     console.log('PASS  #73 an unsaved Manage edit asks before a reload; #118 the other side\'s name; #119 a count over 100000; #121, #131 what a store update clears; #122 a failed icon file; #132 Manage\'s PIN card');
     console.log('PASS  #137 a first visit\'s worker finishes and reloads nothing, and the page left open takes the next version');
     console.log('PASS  #138 unsaved Manage edits are still there after a new PIN; #141 the PIN card says why, Editor Home\'s CSS tokens');
+    console.log('PASS  #145 the hub\'s worker isn\'t this store\'s, a Store Reports sign-in isn\'t reloaded; #159 the item sheet shows the pars it writes over; #165 a list left open over midnight; no function declared twice');
     let missed = 0;
     for (const c of CONTROLS) {
       const planted = Object.assign({}, plain, { [c.file]: F.plant(plain[c.file], c.find, c.replace) });

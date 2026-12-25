@@ -98,7 +98,7 @@ function makePhone(script, sb, execSide, pin) {
     console: pin === '' ? Object.assign(Object.create(console), { warn() {} }) : console,
     AbortController, setTimeout: fastBackoff, clearTimeout,
     window: { MOG_SUPABASE: { url: SB_URL, key: 'pub', slug: SLUG } },
-    state: { pin: pin === undefined ? PIN : pin, cache: {} },
+    state: { pin: pin === undefined ? PIN : pin, cache: {} }, prefetchTodaysVendors_() {},
     localStorage: { getItem: k => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) },
     fetch: (url, opts) => {
       if (url.indexOf(SB_URL) === 0) { calls.sb.push(url.split('/rpc/')[1]); return sbFetch(url, opts); }
@@ -389,6 +389,96 @@ async function forGoodSuite(srcOf) {
     if (r.ok || r.error !== 'CONFLICT' || s.tables.items[0].par !== 4) fail('a stale par was not refused: ' + JSON.stringify(r).slice(0, 120));
     r = await phone.answer('setPar', { vendor: 'Sysco', id: 'ITEM-0001', parBefore: 4, par: -1 });
     if (r.ok) fail('a negative par was taken');
+
+    // The item sheet sends today's par as it showed it (audit #159). Ana sets one
+    // while it's open: each of its three buttons is refused, then goes through
+    // once the sheet has shown hers.
+    const ana = makePhone(phoneCode, sb, noExec);
+    await ana.answer('ping');
+    const edit = more => Object.assign({ vendor: 'Sysco', id: 'ITEM-0001', parBefore: s.tables.items[0].par }, more);
+    const inForce = () => s.tables.items[0].par + ' normal, ' + (s.quickEdits.filter(q => q.active).map(q => q.parAfter).join() || 'none') + ' today';
+    let normal = 4;
+    for (const [label, action, more, after] of [
+      ['just today', 'quickEdit', { kind: 'par_today', par: 2 }, () => normal + ' normal, 2 today'],
+      ['from now on', 'setPar', { par: 6 }, () => '6 normal, none today'],
+      ['back to normal', 'quickEdit', { kind: 'par_today_clear', par: null }, () => normal + ' normal, none today']]) {
+      for (const shown of [null, 9]) {
+        await ana.answer('quickEdit', edit({ kind: 'par_today_clear' }));
+        if (shown !== null) await ana.answer('quickEdit', edit({ kind: 'par_today', par: shown }));
+        await phone.answer('getVendorItems', { vendor: 'Sysco' });
+        await ana.answer('quickEdit', edit({ kind: 'par_today', par: 5 }));
+        const send = todayBefore => phone.answer(action, edit(Object.assign({ todayBefore }, more, action === 'setPar' ? { parBefore: normal } : {})));
+        r = await send(shown);
+        if (r.ok || r.error !== 'CONFLICT' || inForce() !== normal + ' normal, 5 today') fail(label + ' over a par for today the sheet never showed: ' + (r.ok ? 'saved' : r.error) + ', ' + inForce());
+        r = await send(5);
+        if (!r.ok || inForce() !== after()) fail(label + ' once it was shown: ' + (r.ok ? 'saved' : r.error) + ', ' + inForce());
+        normal = s.tables.items[0].par;
+      }
+    }
+    // Ana changes the normal par while it's open: refused too, then the same.
+    for (const [label, more, after] of [['just today', { kind: 'par_today', par: 2 }, '2 today'], ['back to normal', { kind: 'par_today_clear', par: null }, 'none today']]) {
+      await ana.answer('quickEdit', edit({ kind: 'par_today', par: 5 }));
+      const shown = s.tables.items[0].par, send = parBefore => phone.answer('quickEdit', edit(Object.assign({ todayBefore: 5, parBefore }, more)));
+      await phone.answer('getVendorItems', { vendor: 'Sysco' });
+      r = await ana.answer('setPar', { vendor: 'Sysco', id: 'ITEM-0001', parBefore: shown, par: shown + 1 });
+      if (!r.ok) fail('Ana\'s new normal par: ' + r.error);
+      await ana.answer('quickEdit', edit({ kind: 'par_today', par: 5 }));
+      r = await send(shown);
+      if (r.ok || r.error !== 'CONFLICT' || inForce() !== (shown + 1) + ' normal, 5 today') fail(label + ' over a normal par the sheet never showed: ' + (r.ok ? 'saved' : r.error) + ', ' + inForce());
+      r = await send(shown + 1);
+      if (!r.ok || inForce() !== (shown + 1) + ' normal, ' + after) fail(label + ' once it was shown: ' + (r.ok ? 'saved' : r.error) + ', ' + inForce());
+    }
+    // Hers lands while this phone's own read is still on its way, with an answer
+    // from before: the press waits for that one, then reads again.
+    await ana.answer('quickEdit', edit({ kind: 'par_today_clear' }));
+    const net = phone.ctx.fetch;
+    let land;
+    phone.ctx.fetch = (url, opts) => { const out = net(url, opts); return new Promise(go => { land = () => go(out); }); };
+    phone.forceFresh();
+    const look = phone.answer('getVendorItems', { vendor: 'Sysco' });
+    phone.ctx.fetch = net;
+    await ana.answer('quickEdit', edit({ kind: 'par_today', par: 7 }));
+    setTimeout(land, 5);
+    r = await phone.answer('quickEdit', edit({ kind: 'par_today', par: 2, todayBefore: null }));
+    await look;
+    if (r.ok || r.error !== 'CONFLICT' || !/ 7 today$/.test(inForce())) fail('over hers, saved while a read was out: ' + (r.ok ? 'saved' : r.error) + ', ' + inForce());
+    // A read out that runs into its 15 seconds ends the press: no second wait.
+    let hang;
+    phone.ctx.fetch = () => new Promise((go, no) => { hang = no; });
+    phone.run('directExpire_(); directSnapshot_().catch(function () {}); 0');
+    let asked = 0;
+    phone.ctx.fetch = (url, opts) => { asked++; return net(url, opts); };
+    const press = phone.answer('quickEdit', edit({ kind: 'par_today', par: 2, todayBefore: 7 }));
+    setTimeout(() => hang(Object.assign(new Error('aborted'), { name: 'AbortError' })), 5);
+    r = await press;
+    phone.ctx.fetch = net;
+    if (r.ok || r.error !== 'aborted' || asked) fail('a press into a read that hung: ' + (r.ok ? 'saved' : r.error) + ', ' + asked + ' more call(s)');
+    // 0 for today ("don't order it") is a par too, not "none".
+    await ana.answer('quickEdit', edit({ kind: 'par_today', par: 0 }));
+    for (const [todayBefore, ok] of [[null, false], [0, true]]) {
+      r = await phone.answer('quickEdit', edit({ kind: 'par_today', par: 2, todayBefore }));
+      if (r.ok !== ok) fail('over a 0 for today, the sheet had shown ' + todayBefore + ': ' + (r.ok ? 'saved' : r.error) + ', ' + inForce());
+    }
+    // The same number set by both, or both back to normal: nothing to refuse.
+    await ana.answer('quickEdit', edit({ kind: 'par_today', par: 5 }));
+    r = await phone.answer('quickEdit', edit({ kind: 'par_today', par: 5, todayBefore: null }));
+    if (!r.ok) fail('the same par for today, set by two: ' + r.error);
+    await ana.answer('quickEdit', edit({ kind: 'par_today_clear' }));
+    r = await phone.answer('quickEdit', edit({ kind: 'par_today_clear', par: null, todayBefore: 5 }));
+    if (!r.ok) fail('back to normal, pressed by two: ' + r.error);
+
+    // A list left open over midnight (audit #165): its edits carry its day, and
+    // are refused whether this phone has read the new day yet or not.
+    s.state.cycleDate = '2026-10-19'; s.state.dayOfWeek = 'Mon'; s.quickEdits = [];
+    for (const read of [false, true]) {
+      if (read) { phone.forceFresh(); await phone.answer('getVendorItems', { vendor: 'Sysco' }); }
+      for (const more of [{ kind: 'par_today', par: 2, todayBefore: null }, { kind: 'add_today' }]) {
+        r = await phone.answer('quickEdit', edit(Object.assign({ cycleDate: '2026-10-18' }, more)));
+        if (r.ok || r.error !== 'STALE_CYCLE' || s.quickEdits.length) fail('yesterday\'s list, ' + more.kind + (read ? ', the new day read' : '') + ': ' + (r.ok ? 'saved' : r.error));
+      }
+    }
+    r = await phone.answer('quickEdit', edit({ kind: 'par_today', par: 2, todayBefore: null, cycleDate: '2026-10-19' }));
+    if (!r.ok) fail('the new day\'s list: ' + r.error);
   } catch (e) { fail('crashed: ' + e.stack); }
   return { failures };
 }
@@ -593,10 +683,28 @@ function placeholderProblems(html) {
     console.log(`FAIL  ${fg.failures.length} "from now on" problem(s):`);
     for (const f of fg.failures.slice(0, 10)) console.log('      ' + f);
   } else {
-    console.log('PASS  "from now on": the catalog par changes and the today par ends; a stale or bad par is refused');
+    console.log('PASS  "from now on": the catalog par changes and the today par ends; a stale or bad par, a par for today the sheet never showed and yesterday\'s list are refused');
   }
   for (const c of [{ name: 'from now on sends no par to check against', scenario: 'for good',
-                     find: 'p_par_before: (payload.parBefore === undefined ? null : payload.parBefore),', replace: 'p_par_before: null,' }]) {
+                     find: 'p_par_before: (payload.parBefore === undefined ? null : payload.parBefore),', replace: 'p_par_before: null,' },
+                   { name: 'someone else\'s par for today goes without a word',
+                     find: "payload.todayBefore)) throw new Error('CONFLICT');", replace: 'payload.todayBefore)) { /* saved over */ }' },
+                   { name: 'a par of 0 for today reads as none',
+                     find: 'changed(p == null ? null : Number(p), payload.todayBefore)', replace: 'changed(!p ? null : Number(p), payload.todayBefore)' },
+                   { name: 'nor does a new normal par',
+                     find: "payload.parBefore)) throw new Error('CONFLICT');", replace: 'payload.parBefore)) { /* saved over */ }' },
+                   { name: 'the check looks at a read up to 3 seconds old',
+                     find: '      directExpire_();' + NL + '    }' + NL + '    const held', replace: '    }' + NL + '    const held' },
+                   { name: 'the check looks at a read that left before her save',
+                     find: "      if (direct.snapFlight) await direct.snapFlight.catch(function (e) { if (e && e.name === 'AbortError') throw e; });" + NL, replace: '' },
+                   { name: 'a read that hung is waited for twice',
+                     find: "if (e && e.name === 'AbortError') throw e;", replace: '' },
+                   { name: '"From now on" ends it without a word',
+                     find: '        await quickEditBase_(payload);   // it ends a par for today too' + NL, replace: '' },
+                   { name: 'two people setting the same par are refused',
+                     find: ' && now !== payload.par; };', replace: '; };' },
+                   { name: 'yesterday\'s list files on the new day',
+                     find: "    if (payload.cycleDate && payload.cycleDate !== held.state.cycleDate) throw new Error('STALE_CYCLE');" + NL, replace: '' }]) {
     const r = await forGoodSuite(file => (file === T ? F.plant(SRC(T), c.find, c.replace) : SRC(file)));
     if (r.failures.length) console.log(`PASS  control "${c.name}" bites (${r.failures.length})`);
     else { failed++; console.log(`FAIL  control "${c.name}" did NOT bite`); }

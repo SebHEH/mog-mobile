@@ -312,7 +312,7 @@
       .print-header .ph-title { font-size: 18px; font-weight: bold; color: #000; }
       .print-header .ph-sub { font-size: 12px; color: #444; margin-top: 3px; }
       .summary-vendor-block { border: 1px solid #999; page-break-inside: avoid; margin: 0 0 14px; box-shadow: none !important; }
-      .summary-vendor-header { background: var(--brand-green) !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .summary-vendor-header { background: var(--brand-green) !important; color: #fff !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
       .sv-body.collapsed { display: block !important; }
       .sv-caret { display: none !important; }
       table { font-size: 11px; }
@@ -364,7 +364,7 @@
     body.mge-web .filter-bar select,
     body.mge-web .filter-bar input[type="date"],
     body.mge-web .filter-bar input[type="text"] { height: auto; padding: 8px 10px; font-size: 14px; border-radius: var(--r-sm); border-color: var(--line); }
-    body.mge-web .btn-apply { height: auto; padding: 9px 18px; font-size: 13px; border-radius: var(--r-sm); background: var(--web-accent); }
+    body.mge-web .btn-apply { height: auto; padding: 9px 18px; font-size: 13px; border-radius: var(--r-sm); background: var(--web-accent); color: var(--web-accent-text, #fff); }
     body.mge-web .btn-apply:hover { background: var(--web-accent-dark); }
     body.mge-web .btn-export { height: auto; padding: 9px 14px; font-size: 13px; border-radius: var(--r-sm); }
 
@@ -377,18 +377,19 @@
     body.mge-web .hist-date-group { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin-top: 16px; padding: 0 28px; }
     body.mge-web .hist-date-header { grid-column: 1 / -1; position: static; background: transparent; color: var(--web-accent-dark); border: none; padding: 4px 2px; font-size: 12px; }
     body.mge-web .hist-card { margin: 0; border-radius: var(--r); box-shadow: var(--shadow); }
-    body.mge-web .hist-card-count { background: var(--web-accent); }
+    body.mge-web .hist-card-count { background: var(--web-accent); color: var(--web-accent-text, #fff); }
     body.mge-web .hist-card-vendor { color: var(--ink, #1c2024); font-size: 15px; }
 
     /* Item History accordion + Vendor Summary blocks → centered, themed. */
     body.mge-web .ih-group,
     body.mge-web .summary-vendor-block { margin-top: 12px; border-radius: var(--r); box-shadow: var(--shadow); }
-    body.mge-web .ih-count { background: var(--web-accent); }
+    body.mge-web .ih-count { background: var(--web-accent); color: var(--web-accent-text, #fff); }
     body.mge-web .ih-name,
     body.mge-web .col-vendor,
     body.mge-web .qty-num,
     body.mge-web .col-qty { color: var(--web-accent-dark); }
-    body.mge-web .summary-vendor-header { background: var(--web-accent); }
+    body.mge-web .summary-vendor-header { background: var(--web-accent); color: var(--web-accent-text, #fff); }
+    body.mge-web .sv-caret { color: inherit; }
     body.mge-web .summary-totals-row td { background: var(--web-accent-soft); color: var(--web-accent-dark); }
 
     /* Recent detail drill-down: keep its content centered. */

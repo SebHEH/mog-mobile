@@ -135,7 +135,17 @@ function blank(src) {
 // spaces (newlines kept) and each block is blanked as JavaScript, so an apostrophe or a `//` URL in
 // the markup cannot open a string or a comment that runs into the code. A file is a partial when a
 // <script> TAG starts a line; a .gs that only MENTIONS one in a comment is still code.
+// The last few answers are kept: a gate cuts dozens of functions out of the same page.
+const blanked_ = new Map();
 function blankAny(src) {
+  let b = blanked_.get(src);
+  if (b === undefined) {
+    if (blanked_.size >= 8) blanked_.clear();
+    blanked_.set(src, b = blankFile_(src));
+  }
+  return b;
+}
+function blankFile_(src) {
   if (!/^[ \t]*<script[\s>]/im.test(src)) return blank(src);
   const out = src.replace(/[^\n\r]/g, ' ').split('');
   const re = /(<script[^>]*>)([\s\S]*?)<\/script>/gi;

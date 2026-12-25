@@ -27,7 +27,7 @@
 // NAVY and WHITE, written out so this file needs nothing else.
 const CONCEPT_THEMES = {
   'roll-play': { name: "Roll Play",  accent: "#2d8c6b", bannerFont: "#ffffff" },                  // RP teal-dark + white
-  'teasnyou':  { name: "Teas’n You", accent: "#D4A574", bannerFont: "#1a1a1a", ink: "#1a1a1a" },  // TNY Kintsugi gold band + charcoal ink
+  'teasnyou':  { name: "Teas’n You", accent: "#D1AA5D", bannerFont: "#1a1a1a", ink: "#1a1a1a" },  // TNY Kintsugi gold band + charcoal ink
   'an':        { name: "ĂN",         accent: "#3C1124", bannerFont: "#ffffff" },                  // ĂN Night Market burgundy (brand-kit primary/header color)
   'leid':      { name: "Lei’d Poke", accent: "#b51579", bannerFont: "#ffffff" },                  // Lei'd dark magenta (white reads on the dark shade)
   'default':   { accent: "#1a1a2e", bannerFont: "#ffffff" }                                       // DASH_COLORS.NAVY + WHITE

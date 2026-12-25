@@ -109,7 +109,7 @@ async function suite(core) {
     if (odd.html.indexOf('A &amp; B &lt;Co&gt;') < 0 || odd.html.indexOf('A &amp; B &lt;Rosslyn&gt;') < 0 || odd.html.indexOf('<Co>') >= 0) bad('A', 'a name is escaped');
     const tny = core.unscannedEmail({ slug: 'tnyt', location: 'Teas\u2019n You Tysons', concept: 'teasnyou', from: '2026-11-21', to: '2026-11-27',
                                       missing: [{ date: '2026-11-24', vendor: 'Sysco', items: 2, days: 5 }] });
-    if (tny.html.indexOf('background:#D4A574') < 0 || tny.html.indexOf('color:#1a1a1a') < 0) bad('A', 'Teas\u2019n You band is gold with charcoal text');
+    if (tny.html.indexOf('background:#D1AA5D') < 0 || tny.html.indexOf('color:#1a1a1a') < 0) bad('A', 'Teas\u2019n You band is gold with charcoal text');
     if (tny.html.indexOf('color:#6b5f43') < 0) bad('A', 'the gold band uses the dark sub-line');
     if (tny.subject !== '[TNYT] Unscanned Invoices (1 missing)') bad('A', 'the slug is upper case', tny.subject);
     if (core.unscannedRange('2026-11-21', '2026-11-27') !== 'Nov 21 \u2013 Nov 27, 2026') bad('A', 'the real window reads Nov 21 through Nov 27', core.unscannedRange('2026-11-21', '2026-11-27'));

@@ -40,8 +40,8 @@ function recapEmailContent_(location, theme, sections, cycleDate, totalItems) {
   // colors are inlined as LITERAL hexes. The header band + accents are themed
   // PER STORE CONCEPT via dashTheme_() (MOG_CONCEPT property — same palette as the
   // Sheet dashboard, so email and dashboard stay coordinated):
-  //   roll-play → teal-dark #2d8c6b + white · teasnyou → charcoal #1a1a1a + gold
-  //   #D4A574 · unset/unknown → navy #1a1a2e + white (matches the modal --brand).
+  //   roll-play → teal-dark #2d8c6b + white · teasnyou → gold #D1AA5D +
+  //   charcoal #1a1a1a · unset/unknown → navy #1a1a2e + white (matches the modal --brand).
   // The caller passes the theme: dashTheme_() in Apps Script, conceptTheme_() in Supabase.
   const bandBg   = theme.accent;        // header band background (concept color)
   const bandText = theme.bannerFont;    // band title (white, or TNY charcoal)

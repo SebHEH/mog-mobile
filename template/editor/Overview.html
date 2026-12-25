@@ -43,9 +43,9 @@
     .ov-row-sub { margin-top: 2px; font-size: 13px; color: #5f5e5a; }
     .ov-row.done .ov-row-title { color: #6b6a65; text-decoration: line-through; }
     .ov-step { width: 24px; height: 24px; flex: none; border-radius: 50%; border: 2px solid #c4c2ba; }
-    .ov-row.done .ov-step { border: none; background: var(--web-accent, #2d8c6b);
-                            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 12.5l4 4 8-8.5'/%3E%3C/svg%3E");
-                            background-size: 16px; background-position: center; background-repeat: no-repeat; }
+    .ov-row.done .ov-step { border: none; background: var(--web-accent, #2d8c6b); display: flex; align-items: center; justify-content: center; }
+    .ov-row.done .ov-step::before { content: ""; width: 16px; height: 16px; background: var(--web-accent-text, #fff);   /* the tick */
+                                    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 12.5l4 4 8-8.5'/%3E%3C/svg%3E") center / 16px no-repeat; }
     .ov-btn { flex: none; display: inline-flex; align-items: center; height: 38px; padding: 0 14px; border: 1px solid rgba(0,0,0,0.18); border-radius: 10px;
               background: #fff; color: #1f1e1b; font: 600 13px Inter, Arial, sans-serif; text-decoration: none; cursor: pointer; }
     .ov-btn:hover { background: #f5f4ed; }
