@@ -227,7 +227,7 @@ function keptCase(template) {
   const kept = store(), made = [], read = day => ctx.adoptSnapshot_({ catalogVersion: 'c1', state: { cycleDate: day } });
   const ctx = {
     console, localStorage: kept, nsKey_: k => k, OFFLINE_SLOTS: { VENDOR: 'v_' }, todayStr_: () => 'the phone\'s clock', direct: null,
-    state: { cache: { vendorItems: { Sysco: 'before the first read' }, dashboard: { date: 'mon' } } }, liveName_: () => '', setLiveName_() {}, liveNameKey_: () => 'n',
+    state: { cache: { vendorItems: { Sysco: 'before the first read' }, dashboard: { date: 'mon' } } }, liveName_: () => '', setLiveName_() {}, liveNameKey_: () => 'n', pendingSaves_: () => [],
     prefetchTodaysVendors_() { made.push(ctx.direct.snap.state.cycleDate + (Date.now() - ctx.direct.snapAt < 3000 ? '' : ', by another read')); ctx.state.cache.vendorItems.Sysco = 'made'; }
   };
   vm.createContext(ctx);
@@ -346,7 +346,7 @@ async function snapCase(template) {
     direct: null, state: { cache: {} }, prefetchTodaysVendors_() {},
     DIRECT_REUSE_MS: 5000,
     liveDeviceId_: () => 'd', liveName_: () => '', liveVendor_: () => '',
-    setLiveName_() {}, liveNameKey_: () => 'n',
+    setLiveName_() {}, liveNameKey_: () => 'n', pendingSaves_: () => [],
     liveCall_: () => new Promise(r => { release = r; })
   };
   vm.createContext(ctx);

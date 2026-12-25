@@ -3919,6 +3919,7 @@
       try { localStorage.removeItem(liveNameKey_()); } catch (e) { /* asks again next start */ }
       direct.live.askName = true;
     }
+    for (const e of pendingSaves_()) applySavedCounts_(e.cycleDate, e.items.map(function (i) { return { vendor: e.vendor, id: i.id, onHand: i.onHand }; }));
     return direct.snap;
   }
 
@@ -4151,11 +4152,12 @@
       // so one made on a closed day is refused (STALE_CYCLE), not filed on the
       // new one.
       case 'quickEdit': {
-        const held = await quickEditBase_(payload);
+        const held = await quickEditBase_(payload), seq = direct.saveSeq;
         const snap = adoptSnapshot_(await directCall_('mog_quick_edit', {
           p_cycle_date: held.state.cycleDate, p_kind: payload.kind, p_vendor: payload.vendor || null,
           p_item_id: payload.id, p_par: (payload.par === undefined || payload.par === null) ? null : payload.par,
           p_by: liveName_() || null, p_have_version: direct.catalogVersion }));
+        savedSince_(seq);
         const inputs = await directInputs_();
         data = { itemsPayload: vendorItemsFromSnapshot_(inputs, vendorNameFromInputs_(inputs, payload.vendor)), cycleDate: snap.state.cycleDate };
         break;
@@ -6042,7 +6044,7 @@
         for (const o of ctx.items) {
           const f = freshById.get(o.id);
           if (!f) continue;
-          if (!sameNum_(o.targetPar, f.targetPar) || !sameNum_(o.par, f.par)) mathChanged++;
+          if (!sameNum_(o.targetPar, f.targetPar) || !sameNum_(o.par, f.par) || !sameNum_(o.normalPar, f.normalPar)) mathChanged++;
         }
         if (!added && !removed && !mathChanged && !ovrChanged && !newDay) return;   // truly cosmetic diff
 
@@ -7346,7 +7348,7 @@
     const ids = function (list) { return list.map(function (i) { return i.id; }).join('\u0001'); };
     const freshById = new Map(fresh.items.map(function (i) { return [i.id, i]; }));
     const structural = ids(ctx.items) !== ids(fresh.items) ||
-      ctx.items.some(function (o) { const f = freshById.get(o.id); return f && (!sameNum_(o.targetPar, f.targetPar) || !sameNum_(o.par, f.par)); }) ||
+      ctx.items.some(function (o) { const f = freshById.get(o.id); return f && (!sameNum_(o.targetPar, f.targetPar) || !sameNum_(o.par, f.par) || !sameNum_(o.normalPar, f.normalPar)); }) ||
       (!!fresh.emergencyOverride !== !!ctx.emergencyOverride) || ((Number(fresh.overrideMult) || 0) !== (ctx.overrideMult || 0));
     if (structural) return revalidateOrderItems_(ctx.vendor, 'count');
     const ae = document.activeElement;
