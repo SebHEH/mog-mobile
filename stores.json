@@ -48,6 +48,22 @@
     "editor": "supabase"
   },
   {
+    "slug": "rpfairfax",
+    "concept": "Roll Play",
+    "location": "Fairfax BOH",
+    "address": "10955 Fairfax Blvd, Unit 100, Fairfax, VA 22030",
+    "editor": "supabase",
+    "ns": "s_rpfairfax"
+  },
+  {
+    "slug": "rpfairfaxf",
+    "concept": "Roll Play",
+    "location": "Fairfax FOH",
+    "address": "10955 Fairfax Blvd, Unit 100, Fairfax, VA 22030",
+    "editor": "supabase",
+    "ns": "s_rpfairfaxf"
+  },
+  {
     "slug": "tnytf",
     "concept": "Teas’n You",
     "location": "Tysons FOH",
