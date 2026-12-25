@@ -486,6 +486,22 @@ async function suite(src) {
     }
   } catch (e) { bad('#122 threw: ' + e.message); }
 
+  // #149: Back on the PIN screen opens the hub as ?force_picker=1
+  try {
+    const kept = new Map([['https://x/', 'the hub']]), key = k => (typeof k === 'string' ? k : k.url);
+    const cache = { match: async k => kept.get(key(k)), put: async (k, v) => { kept.set(key(k), v); } };
+    const hub = fetch => {
+      const ctx = { caches: { open: async () => cache }, fetch };
+      vm.createContext(ctx);
+      vm.runInContext(slices(src[HUBSW], ['staleWhileRevalidate_']), ctx);
+      return ctx.staleWhileRevalidate_({ url: 'https://x/?force_picker=1' }, 'hub');
+    };
+    if (await hub(async () => { throw new Error('offline'); }) !== 'the hub') bad('#149 with no connection it opens the hub the phone holds');
+    const fresh = answer(200, 'basic');
+    await hub(async () => fresh); await new Promise(setImmediate);
+    if (kept.size !== 1 || kept.get('https://x/') !== fresh) bad('#149 what came down replaces it, under one name', Array.from(kept.keys()));
+  } catch (e) { bad('#149 threw: ' + e.message); }
+
   // #121, #131
   try {
     const page = s => ['https://x/' + s + '/', 'https://x/' + s + '/index.html'];
@@ -690,6 +706,7 @@ const CONTROLS = [
   { name: '#122 the icon CSS asked for as the page did', file: SW, find: '    const resp = await fetch(req.url);', replace: '    const resp = await fetch(req);' },
   { name: '#122 a failed icon file is kept', file: SW, find: '    if (resp && resp.ok) {', replace: '    if (resp) {' },
   { name: '#122 the hub keeps a failed icon file', file: HUBSW, find: '        if (resp && resp.ok) {', replace: "        if (resp && (resp.ok || resp.type === 'opaque')) {" },
+  { name: '#149 the hub looks ?force_picker=1 up as a page of its own', file: HUBSW, find: "const page = req.url.split('?')[0];", replace: 'const page = req.url;' },
   { name: '#121 a store update drops the hub\'s caches', file: SW, find: " && k.indexOf('mog-hub-') !== 0", replace: '' },
   { name: '#131 a store update drops the other side\'s page', file: SW, find: "if (k.indexOf('mog-shell-') !== 0 || !(await c.keys()).length) await", replace: 'await' },
   { name: '#131 its own old page stays', file: SW, find: '          await Promise.all(PRECACHE_URLS.map(u => c.delete(u)));\n', replace: '' },
@@ -777,6 +794,7 @@ const CONTROLS = [
     console.log('PASS  #73 an unsaved Manage edit asks before a reload; #118 the other side\'s name; #119 a count over 100000; #121, #131 what a store update clears; #122 a failed icon file; #132 Manage\'s PIN card');
     console.log('PASS  #137 a first visit\'s worker finishes and reloads nothing, and the page left open takes the next version');
     console.log('PASS  #138 unsaved Manage edits are still there after a new PIN; #141 the PIN card says why, Editor Home\'s CSS tokens');
+    console.log('PASS  #149 Back on the PIN screen opens the hub with no connection');
     console.log('PASS  #145 the hub\'s worker isn\'t this store\'s, a Store Reports sign-in isn\'t reloaded; #159 the item sheet shows the pars it writes over; #165 a list left open over midnight; no function declared twice');
     let missed = 0;
     for (const c of CONTROLS) {

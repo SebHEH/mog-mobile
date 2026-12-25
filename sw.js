@@ -19,7 +19,7 @@
 // structure that should evict old caches. Independent of the
 // per-store SW's CACHE_VERSION.
 
-const CACHE_VERSION = 'v16';
+const CACHE_VERSION = 'v17';
 const HUB_CACHE     = 'mog-hub-' + CACHE_VERSION;
 const RUNTIME_CACHE = 'mog-hub-runtime-' + CACHE_VERSION;
 
@@ -102,10 +102,11 @@ self.addEventListener('fetch', (event) => {
 });
 
 function staleWhileRevalidate_(req, cacheName) {
+  const page = req.url.split('?')[0];   // ?force_picker=1 is the page we already hold (audit #149)
   return caches.open(cacheName).then(cache => {
-    return cache.match(req).then(cached => {
+    return cache.match(page).then(cached => {
       const fetchPromise = fetch(req).then(networkResp => {
-        if (networkResp && networkResp.ok) cache.put(req, networkResp.clone());
+        if (networkResp && networkResp.ok) cache.put(page, networkResp.clone());
         return networkResp;
       }).catch(() => null);
       return cached || fetchPromise || fetch(req);

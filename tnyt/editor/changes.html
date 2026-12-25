@@ -36,7 +36,7 @@
 <body class="lang-en">
   <!-- Boot vars FIRST — EditorShell (included below) reads them. -->
   <script>
-    var WEB_BOOT  = {"store": "Tysons BOH", "abbr": "TNYT", "base": "index.html", "theme": {"accent": "#D4A574", "bannerFont": "#1a1a1a", "ink": "#1a1a1a"}, "concept": "teasnyou"};
+    var WEB_BOOT  = {"store": "Tysons BOH", "abbr": "TNYT", "base": "index.html", "theme": {"accent": "#D1AA5D", "bannerFont": "#1a1a1a", "ink": "#1a1a1a"}, "concept": "teasnyou"};
     var MOG_STORE = (WEB_BOOT && WEB_BOOT.store)   || '';
     var MOG_ABBR  = (WEB_BOOT && WEB_BOOT.abbr)    || '';
     var BASE_URL  = (WEB_BOOT && WEB_BOOT.base)    || '';
@@ -102,11 +102,11 @@
   .mge-input { width: 100%; padding: 13px; border: 1px solid #d8dce1; border-radius: 8px; font-size: 18px; text-align: center; letter-spacing: .3em; background: #fafaf8; }
   .mge-input:focus { outline: none; border-color: var(--login-accent); }
   .mge-err { margin-top: 11px; font-size: 12px; color: var(--danger); min-height: 16px; }
-  .mge-btn { width: 100%; margin-top: 12px; padding: 13px; background: var(--login-accent); color: #fff; border: none; border-radius: 8px; font-size: 14px; font-weight: 700; cursor: pointer; }
+  .mge-btn { width: 100%; margin-top: 12px; padding: 13px; background: var(--login-accent); color: var(--web-accent-text, #fff); border: none; border-radius: 8px; font-size: 14px; font-weight: 700; cursor: pointer; }
   .mge-btn:disabled { background: #aaa; cursor: default; }
   .mge-langrow { margin-top: 18px; display: flex; gap: 6px; justify-content: center; }
   .mge-lang { font-size: 12px; font-weight: 700; color: #8a9099; background: transparent; border: 1px solid #e3e6ea; border-radius: 6px; padding: 5px 12px; cursor: pointer; }
-  .mge-lang.on { color: #fff; background: var(--login-accent); border-color: var(--login-accent); }
+  .mge-lang.on { color: var(--web-accent-text, #fff); background: var(--login-accent); border-color: var(--login-accent); }
 
   .mge-device-card .mge-h { font-size: 18px; font-weight: 800; }
   .mge-device-card .mge-h-es { font-size: 13px; color: #8a9099; margin: 2px 0 14px; }
@@ -172,7 +172,7 @@
     width: 26px !important; height: 26px !important; padding: 0 !important;
     display: inline-flex !important; align-items: center; justify-content: center;
     border-radius: 50% !important; border: 1px solid rgba(255,255,255,.6) !important;
-    background: rgba(255,255,255,.14) !important; color: #fff !important;
+    background: rgba(255,255,255,.14) !important; color: var(--web-accent-text, #fff) !important;
     font-size: 14px !important; font-weight: 800 !important; line-height: 1 !important; cursor: pointer;
   }
   body.mge-web .mge-web-right .help-btn:hover { background: rgba(255,255,255,.26) !important; }
@@ -180,11 +180,11 @@
   body.mge-web .mge-web-langs { display: inline-flex; background: rgba(255,255,255,.16); border-radius: 9px; overflow: hidden; }
   body.mge-web .mge-web-langs .lang-btn {
     margin: 0 !important; padding: 6px 11px !important; border: none !important; border-radius: 0 !important;
-    background: transparent !important; color: rgba(255,255,255,.72) !important;
-    font-size: 12px !important; font-weight: 700 !important; line-height: 1.2 !important; cursor: pointer; opacity: 1;
+    background: transparent !important; color: var(--web-accent-text, #fff) !important;
+    font-size: 12px !important; font-weight: 700 !important; line-height: 1.2 !important; cursor: pointer; opacity: .72;
   }
   body.mge-web .mge-web-langs .lang-btn.active,
-  body.mge-web .mge-web-langs .lang-btn.on { background: #fff !important; color: var(--web-accent-dark, #216b51) !important; }
+  body.mge-web .mge-web-langs .lang-btn.on { background: #fff !important; color: var(--web-accent-dark, #216b51) !important; opacity: 1; }
 
   /* ── Shared guided tour (coach-marks, cutout spotlight) ──
      Used by the home dashboard (info mode) and the setup wizard (gated mode).
@@ -230,6 +230,9 @@
   body.mge-web .web-title { font-size: 22px; font-weight: 800; color: #1d1f1d; margin: 0; }
   body.mge-web .web-subtitle { font-size: 13.5px; color: var(--muted, #6b7280); margin: 4px 0 0; line-height: 1.45; max-width: 72ch; }
 
+  /* While an Apply or a Dismiss is out (host.js, reviewBusy). */
+  [aria-busy="true"] [data-apply], [aria-busy="true"] [data-dismiss], [aria-busy="true"] [data-undo] { opacity: 0.5; pointer-events: none; }
+
   /* ── Shared confirm / unsaved-changes dialog (A3) ──────────────────────────
      One dialog for the whole editor. Sits below the gate overlay (z-9999) so a re-PIN can't be masked. */
   .mge-dlg-overlay { display: none; position: fixed; inset: 0; z-index: 9000; background: rgba(20,22,28,0.45); align-items: center; justify-content: center; padding: 20px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; }
@@ -241,7 +244,7 @@
   .mge-dlg-btn { padding: 9px 16px; border-radius: 8px; font-size: 14px; font-weight: 600; border: 1px solid transparent; cursor: pointer; }
   .mge-dlg-cancel  { background: #fff; border-color: #d7dbe2; color: #556; }
   .mge-dlg-discard { background: #fff; border-color: #e0b4b4; color: #a13b3b; }
-  .mge-dlg-save    { background: var(--web-accent, #2d8c6b); color: #fff; }
+  .mge-dlg-save    { background: var(--web-accent, #2d8c6b); color: var(--web-accent-text, #fff); }
   .mge-dlg-danger  { background: var(--danger, #c0392b); color: #fff; }
 
 </style>
@@ -1310,6 +1313,8 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
   // ── Shared confirm / unsaved-changes dialog (A3) ───────────────────────────
   // mgeGuard3_(opts): 3-button Save / Don't save / Cancel guard.
   // mgeConfirm_(opts): 2-button confirm (danger:true → red confirm button).
+  //   cancelLabel: '' leaves only the confirm button (a message, not a question);
+  //   onClose runs however the box closes (audit #163).
   // Replaces the per-tool guards + window.confirm. Each field accepts a plain
   // string OR a { en, es } pair (resolved at open time via mgeGetLang_); title
   // and button labels default to the shared bilingual set below, so a caller
@@ -1344,7 +1349,11 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
     document.body.appendChild(ov);
     return ov;
   }
-  function mgeDlgClose_() { var ov = mgeEl_('mge-dlg-overlay'); if (ov) ov.classList.remove('open'); }
+  var MGE_DLG_ONCLOSE = null;   // the box on screen's; each box sets its own
+  function mgeDlgClose_() {
+    var ov = mgeEl_('mge-dlg-overlay'); if (ov) ov.classList.remove('open');
+    if (MGE_DLG_ONCLOSE) MGE_DLG_ONCLOSE();
+  }
   function mgeDlgAddBtn_(row, label, cls, onClick) {
     var b = document.createElement('button');
     b.type = 'button';
@@ -1356,6 +1365,7 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
   function mgeGuard3_(opts) {
     opts = opts || {};
     mgeDialogEnsure_();
+    MGE_DLG_ONCLOSE = null;
     mgeEl_('mge-dlg-title').textContent = mgeDlgPick_(opts.title, MGE_DLG_LABELS.title);
     mgeEl_('mge-dlg-msg').textContent   = mgeDlgPick_(opts.msg, '');
     var row = mgeEl_('mge-dlg-btns'); row.innerHTML = '';
@@ -1371,10 +1381,11 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
   function mgeConfirm_(opts) {
     opts = opts || {};
     mgeDialogEnsure_();
+    MGE_DLG_ONCLOSE = opts.onClose || null;
     mgeEl_('mge-dlg-title').textContent = mgeDlgPick_(opts.title, MGE_DLG_LABELS.title);
     mgeEl_('mge-dlg-msg').textContent   = mgeDlgPick_(opts.msg, '');
     var row = mgeEl_('mge-dlg-btns'); row.innerHTML = '';
-    mgeDlgAddBtn_(row, mgeDlgPick_(opts.cancelLabel, MGE_DLG_LABELS.cancel), 'mge-dlg-cancel', mgeDlgClose_);
+    if (opts.cancelLabel !== '') mgeDlgAddBtn_(row, mgeDlgPick_(opts.cancelLabel, MGE_DLG_LABELS.cancel), 'mge-dlg-cancel', mgeDlgClose_);
     mgeDlgAddBtn_(row, mgeDlgPick_(opts.confirmLabel, MGE_DLG_LABELS.confirm),
       opts.danger ? 'mge-dlg-danger' : 'mge-dlg-save', function () {
         mgeDlgClose_(); if (typeof opts.onConfirm === 'function') opts.onConfirm();

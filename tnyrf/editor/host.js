@@ -668,8 +668,10 @@
                       skip ? skip + ' ya estaba' + (skip === 1 ? '' : 'n') + ' en el catálogo.' : ''].filter(Boolean).join(' ');
           const reload = function () { window.location.reload(); };
           if (typeof window.mgeConfirm_ === 'function') {
-            window.mgeConfirm_({ title: { en: 'Imported', es: 'Importado' }, msg: { en: en, es: es },
-                                 confirmLabel: { en: 'OK', es: 'OK' }, onConfirm: reload });
+            // It's saved by now, so every way out of the message loads the page again:
+            // left as it was, its next save put older values back (audit #163).
+            window.mgeConfirm_({ title: { en: 'Imported', es: 'Importado' }, msg: { en: en, es: es }, cancelLabel: '',
+                                 confirmLabel: { en: 'OK', es: 'OK' }, onClose: reload });
           } else {
             window.alert(tr(en, es));
             reload();
@@ -689,10 +691,13 @@
     const x = new Date(String(d) + 'T12:00:00');
     return isNaN(x) ? String(d) : x.toLocaleDateString(lang() === 'es' ? 'es-US' : 'en-US', { month: 'short', day: 'numeric' });
   };
+  // Apply replaces the par of now, which may have changed since that day (audit #158).
+  const parShown = r => { const it = (H.tables ? H.tables.items : []).find(x => x.id === r.itemId); return it ? it.par : r.parBefore; };
   function reviewLabel(r) {
     if (r.kind === 'par_today') {
-      return tr('Par for one day', 'Par por un día') + ' (' + dayOf(r.cycleDate) + '): "' + itemName(r.itemId) + '" ' +
-        num(r.parBefore) + ' → ' + num(r.parAfter);
+      const now = num(parShown(r)), was = num(r.parBefore);
+      return tr('Par for one day', 'Par por un día') + ' (' + dayOf(r.cycleDate) + '): "' + itemName(r.itemId) + '" ' + now + ' → ' + num(r.parAfter) +
+        (now === was ? '' : ' (' + (r.parBefore == null ? tr('it had no par that day', 'no tenía par ese día') : tr('the par was ' + was + ' that day', 'el par era ' + was + ' ese día')) + ')');
     }
     return tr('Added to', 'Agregado a') + ' ' + r.vendor + ' ' + tr('for', 'para') + ' ' + dayOf(r.cycleDate) + ': "' +
       itemName(r.itemId) + '". ' + tr('Add it for good?', '¿Agregarlo para siempre?');
@@ -729,27 +734,50 @@
   // Apply makes a one-day edit permanent, as a normal logged change (so it
   // can be undone): the par becomes the item's par; an added item goes on
   // that vendor's list for good (the Assign tab's own rule: eligible, and on
-  // the list in its storage area). Dismiss only clears the flag.
-  function reviewOps(r) {
+  // the list in its storage area). Dismiss only clears the flag. One that can't
+  // go on the list says why, and stays (audit #164). T: the tables read just now.
+  function reviewOps(r, T) {
+    const row = T.items.find(x => x.id === r.itemId);
+    if (!row) throw new Error(tr('That item no longer exists. Press Dismiss.', 'Ese artículo ya no existe. Presiona Descartar.'));
     if (r.kind === 'par_today') {
-      const row = H.tables.items.find(x => x.id === r.itemId);
-      if (!row) throw new Error(tr('That item no longer exists.', 'Ese artículo ya no existe.'));
-      if (JSON.stringify(row.par) === JSON.stringify(r.parAfter)) return { ops: [], label: '' };
+      if (JSON.stringify(row.par) === JSON.stringify(r.parAfter)) return { ops: [], label: '' };   // so already, as after an Apply whose answer was lost
+      if (num(row.par) !== num(parShown(r))) throw changedNow();   // not the par the question showed
       const after = Object.assign({}, row, { par: r.parAfter });
       return { ops: [{ t: 'items', key: row.id, before: row, after: after }],
                label: 'Applied a phone change: par of "' + row.name + '" ' + num(row.par) + ' → ' + num(r.parAfter) };
     }
-    const onList = H.tables.pickRows.filter(p => p.vendor === r.vendor).map(p => p.id);
+    if (!T.vendors.some(v => v.name === r.vendor)) {
+      throw new Error(tr('The vendor "' + r.vendor + '" isn’t at this store any more. Press Dismiss.',
+                         'El proveedor "' + r.vendor + '" ya no está en esta tienda. Presiona Descartar.'));
+    }
+    const onList = T.pickRows.filter(p => p.vendor === r.vendor).map(p => p.id);
     if (onList.indexOf(r.itemId) >= 0) return { ops: [], label: '' };
-    const out = CE.call(H.tables, 'commitSetVendorItems', [r.vendor, onList.concat([r.itemId])]);
+    const out = CE.call(T, 'commitSetVendorItems', [r.vendor, onList.concat([r.itemId])]);
     // That save's list is the vendor's whole list, so it would take the vendor
     // off every item with no row there yet (no storage area): only this one changes.
-    return { ops: out.ops.filter(op => (op.after || op.before).id === r.itemId), label: 'Applied a phone change: added "' + itemName(r.itemId) + '" to ' + r.vendor };
+    const ops = out.ops.filter(op => (op.after || op.before).id === r.itemId);
+    if (!ops.some(op => op.t === 'pickRows')) {
+      throw new Error(row.active === false
+        ? tr('"' + row.name + '" is inactive, so it can’t go on a list. Make it active in Items first, then press Apply.',
+             '"' + row.name + '" está inactivo, así que no puede ir en una lista. Actívalo primero en Artículos y luego presiona Aplicar.')
+        : tr('"' + row.name + '" has no storage area, so it can’t go on a list. Give it one in Items first, then press Apply.',
+             '"' + row.name + '" no tiene área, así que no puede ir en una lista. Ponle una primero en Artículos y luego presiona Aplicar.'));
+    }
+    return { ops: ops, label: 'Applied a phone change: added "' + row.name + '" to ' + r.vendor };
+  }
+
+  const changedNow = () => new Error(tr('That item changed just now. Reload the page and try again.', 'Ese artículo cambió hace un momento. Recarga la página e inténtalo de nuevo.'));
+
+  // One at a time: the reload after an Apply would cut off the next one.
+  let reviewOut = false;
+  function reviewBusy(on) {
+    reviewOut = on;
+    document.documentElement.setAttribute('aria-busy', String(on));   // EditorShell.html greys the buttons by it, redrawn ones too
   }
 
   function askReview(id, status) {
     const r = (H.reviews || []).find(x => x.id === id);
-    if (!r) return;
+    if (!r || reviewOut) return;
     const go = function () { doReview(r, status); };
     if (status === 'dismissed') { go(); return; }
     const confirmIt = function () {
@@ -766,35 +794,61 @@
   }
 
   async function doReview(r, status) {
+    const title = status === 'applied' ? { en: 'Apply', es: 'Aplicar' } : { en: 'Dismiss', es: 'Descartar' };
+    // An Apply reads before it saves, so a link pressed meanwhile waits for it, as over unsaved edits.
+    let next = null;
+    const hold = function (proceed) { next = proceed; };
+    const leave = function () {
+      if (next) next(); else window.location.reload();
+      setTimeout(function () { reviewBusy(false); }, 3000);   // still here: the browser asked about typing, "Stay" was the answer
+    };
+    // Loaded again, so the page shows what waits now: the phone may have changed it to another par.
+    const gone = function () {
+      say('This one is no longer waiting for review: it was applied, dismissed or changed again on a phone.',
+          'Esto ya no está por revisar: se aplicó, se descartó o se cambió otra vez en un teléfono.', title, leave);
+    };
+    reviewBusy(true);
     try {
       if (status === 'applied') {
-        const plan = reviewOps(r);
+        if (typeof window.MGE_LEAVE_GUARD !== 'function') window.MGE_LEAVE_GUARD = hold;
+        // Still waiting? This page may be old (audit #158). Read into a variable, never
+        // refresh(): H.tables has to stay what this page was drawn from (#144).
+        const now = await rpc('mog_editor_get', { p_token: H.token });
+        if (!now.ok) throw refused(now);
+        const note = (now.data.reviews || []).find(x => x.id === r.id);   // its vendor may have a new name
+        if (!note) { gone(); return; }
+        const plan = reviewOps(note, now.data.tables);
         if (plan.ops.length) {
           const a = await rpc('mog_editor_apply', { p_token: H.token, p_label: plan.label, p_by: whoName(), p_ops: plan.ops });
           if (!a.ok) {
-            throw a.error !== 'CONFLICT' ? refused(a)
-              : new Error(tr('That item changed just now. Reload the page and try again.', 'Ese artículo cambió hace un momento. Recarga la página e inténtalo de nuevo.'));
+            throw a.error !== 'CONFLICT' ? refused(a) : changedNow();
           }
         }
       }
       const m = await rpc('mog_editor_review', { p_token: H.token, p_id: r.id, p_status: status });
       if (!m.ok && m.error !== 'Not waiting for review') throw refused(m);
+      if (!m.ok && status === 'dismissed') { gone(); return; }
     } catch (e) {
+      reviewBusy(false);
       if (e.message === 'SESSION_EXPIRED' && typeof window.mgeReshowGate_ === 'function') window.mgeReshowGate_();
-      else say(e.message, e.message, status === 'applied' ? { en: 'Apply', es: 'Aplicar' } : { en: 'Dismiss', es: 'Descartar' });
+      else say(e.message, e.message, title, next);
       return;
+    } finally {
+      if (window.MGE_LEAVE_GUARD === hold) window.MGE_LEAVE_GUARD = null;
     }
-    if (status === 'applied') { window.location.reload(); return; }
+    if (status === 'applied') { leave(); return; }
+    reviewBusy(false);
     H.reviews = H.reviews.filter(x => x.id !== r.id);
     renderReviews();
     if (typeof window.MOG_OVERVIEW_REFRESH === 'function') window.MOG_OVERVIEW_REFRESH();
   }
 
-  function say(en, es, title) {   // title: what was tried, Undo unless given
+  function say(en, es, title, onClose) {   // title: what was tried, Undo unless given
     if (typeof window.mgeConfirm_ === 'function') {
-      window.mgeConfirm_({ title: title || { en: 'Undo', es: 'Deshacer' }, msg: { en: en, es: es }, confirmLabel: { en: 'OK', es: 'OK' } });
+      window.mgeConfirm_({ title: title || { en: 'Undo', es: 'Deshacer' }, msg: { en: en, es: es }, cancelLabel: '', confirmLabel: { en: 'OK', es: 'OK' }, onClose: onClose });
     } else {
       window.alert(tr(en, es));
+      if (onClose) onClose();
     }
   }
 

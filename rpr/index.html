@@ -59,6 +59,7 @@
 
     :root {
       --teal: #0f6e56;
+      --on-teal: #fff;   /* text and icons on --teal; a concept whose colour is light sets its own */
       --teal-light: #e1f5ee;
       --teal-dark: #04342c;
       --teal-border: rgba(15,110,86,0.30);
@@ -123,6 +124,7 @@
     /* Roll Play — basil green primary, lipstick accent for warnings. */
     [data-theme="roll-play"] {
       --teal:       #53D3A5;
+      --on-teal:    #1a1a1a;   /* white is 1.9:1 on it */
       --teal-light: #dcf5ea;
       --teal-dark:  #2d8c6b;
       --teal-border: rgba(45,140,107,0.35);
@@ -145,10 +147,11 @@
        Using gold instead of charcoal for CTAs keeps the UI from
        feeling heavy with black-on-white buttons. */
     [data-theme="teasnyou"] {
-      --teal:       #D4A574;
-      --teal-light: #f5ead8;
-      --teal-dark:  #a17a4d;
-      --teal-border: rgba(161,122,77,0.35);
+      --teal:       #D1AA5D;
+      --on-teal:    #1a1a1a;   /* white is 2.2:1 on it */
+      --teal-light: #f4ebd2;
+      --teal-dark:  #9f7e3e;
+      --teal-border: rgba(159,126,62,0.35);
       --text:       #1a1a1a;
       --text-2:     #4a4a4a;
       --bg-soft:    #f5f3ef;
@@ -340,7 +343,7 @@
       cursor: pointer;
       background: var(--teal);
       border-color: var(--teal);
-      color: #fff;
+      color: var(--on-teal);
     }
     .screen { padding: 16px 14px 24px; }
 
@@ -462,7 +465,7 @@
     }
     .alldone-icon {
       width: 56px; height: 56px; border-radius: 50%;
-      background: var(--teal); color: white;
+      background: var(--teal); color: var(--on-teal);
       display: inline-flex; align-items: center; justify-content: center;
       font-size: 30px; margin-bottom: 10px;
     }
@@ -476,7 +479,7 @@
        to distinguish from the passive pill state. */
     .pill-mark {
       display: inline-flex; align-items: center; gap: 4px;
-      background: var(--teal); color: white;
+      background: var(--teal); color: var(--on-teal);
       border: none;
       border-radius: 999px;
       padding: 5px 10px;
@@ -1133,7 +1136,7 @@
     .checkin-lines { background: var(--bg); border-radius: 14px; padding: 0 14px; }
     .checkin-lines .hs-rline:last-child { border-bottom: none; }
     .checkin-spacer { flex: 1; min-height: 16px; }
-    .name-sheet.checkin .cta.checkin-go { background: #1d4f8a; }
+    .name-sheet.checkin .cta.checkin-go { background: #1d4f8a; color: #fff; }
     .hs-rinfo { flex: 1; min-width: 0; }
 
     /* Live counting (Phase 1): who else is counting, and counts arriving from
@@ -1178,7 +1181,7 @@
       border: 1px solid var(--border-2); background: var(--bg); color: var(--text);
       border-radius: 999px; padding: 9px 14px; font-size: 14px;
     }
-    .name-chip.on { background: var(--teal); border-color: var(--teal); color: #fff; }
+    .name-chip.on { background: var(--teal); border-color: var(--teal); color: var(--on-teal); }
     .name-input {
       width: 100%; box-sizing: border-box; border: 1px solid var(--border-2); border-radius: var(--r-md);
       padding: 12px; font-size: 16px; margin-bottom: 4px;
@@ -1273,7 +1276,7 @@
     .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 13px; }
 
     .cta {
-      width: 100%; background: var(--teal); color: white;
+      width: 100%; background: var(--teal); color: var(--on-teal);
       border: none; border-radius: var(--r-md);
       padding: 14px; font-size: 15px; font-weight: 600;
       margin-top: 18px;
@@ -1296,7 +1299,7 @@
     /* Filled teal partner to .cta-secondary — same metrics so the two sit
        flush in a .form-actions row (.cta's 18px top margin would misalign). */
     .cta-primary {
-      width: 100%; background: var(--teal); color: white;
+      width: 100%; background: var(--teal); color: var(--on-teal);
       border: none; border-radius: var(--r-md);
       padding: 13px; font-size: 15px; font-weight: 600; margin-top: 8px;
     }
@@ -1310,7 +1313,7 @@
     }
     .avatar {
       width: 48px; height: 48px; border-radius: 50%;
-      background: var(--teal); color: white;
+      background: var(--teal); color: var(--on-teal);
       display: inline-flex; align-items: center; justify-content: center;
       font-size: 18px; font-weight: 600; flex-shrink: 0;
     }
@@ -1409,7 +1412,7 @@
       padding: max(14px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
     }
     [data-theme="roll-play"] .pin-screen { --pin-link: #22704f; }   /* --teal-dark is under 4.5:1 on the beige here and below */
-    [data-theme="teasnyou"] .pin-screen { --pin-link: #7a5a30; }
+    [data-theme="teasnyou"] .pin-screen { --pin-link: #785d26; }
     .pin-screen > * { flex-shrink: 0; }
     .pin-top { width: 100%; display: flex; align-items: center; gap: 8px; }
     .pin-top .lang-btn { min-width: 40px; min-height: 36px; }
@@ -1432,7 +1435,7 @@
     }
     .pin-logo {
       width: 64px; height: 64px; border-radius: 16px;
-      background: var(--teal); color: white;
+      background: var(--teal); color: var(--on-teal);
       display: inline-flex; align-items: center; justify-content: center;
       font-size: 32px;
     }
@@ -1497,10 +1500,9 @@
     .pin-note[hidden] { display: none; }
     .pin-cta {
       width: 100%; min-height: 50px;
-      background: var(--teal); color: white; border: none;
+      background: var(--teal); color: var(--on-teal); border: none;
       border-radius: var(--r-md); font-size: 16px; font-weight: 700;
     }
-    [data-theme="roll-play"] .pin-cta, [data-theme="teasnyou"] .pin-cta { color: #1a1a1a; }   /* white is about 2:1 on these */
     [data-theme="leid"] .pin-cta { background: var(--teal-dark); }
     .pin-cta:active { opacity: 0.8; }
     .pin-cta:disabled { opacity: 0.4; }
@@ -1548,7 +1550,7 @@
     }
     .stale-cta {
       width: 100%; max-width: 320px;
-      background: var(--teal); color: white;
+      background: var(--teal); color: var(--on-teal);
       border: none; border-radius: var(--r-md);
       padding: 14px; font-size: 15px; font-weight: 600;
       display: inline-flex; align-items: center; justify-content: center;
@@ -1675,7 +1677,7 @@
     }
     .mr-check-mark {
       fill: none;
-      stroke: white;
+      stroke: var(--on-teal);
       stroke-width: 4;
       stroke-linecap: round;
       stroke-linejoin: round;
@@ -1729,7 +1731,7 @@
     .tr-check-circle { fill: var(--teal); stroke: none; }
     .tr-check-mark {
       fill: none;
-      stroke: white;
+      stroke: var(--on-teal);
       stroke-width: 4.5;
       stroke-linecap: round;
       stroke-linejoin: round;
@@ -1768,7 +1770,7 @@
     .modal-msg { font-size: 14px; color: var(--text-2); margin: 0 0 18px; line-height: 1.4; }
     .modal-actions { display: flex; flex-direction: column; gap: 8px; }
     .modal-cta {
-      background: var(--teal); color: white;
+      background: var(--teal); color: var(--on-teal);
       border: none; border-radius: var(--r-md);
       padding: 12px; font-size: 15px; font-weight: 600;
     }
@@ -3460,12 +3462,11 @@ function parFlagCutoff_(today) {
     // when the user opens the app after midnight offline.
     return entry && entry.data && entry.data.date === todayStr_();
   }
-  function isFreshVendor_(entry, dashDate) {
-    // Vendor items are tied to the current dashboard date and only
-    // valid for 24h.
+  function isFreshVendor_(entry, day) {
+    // Vendor items are tied to the store's day and only valid for 24h.
     if (!entry || !entry.data) return false;
     if (Date.now() - (entry.fetchedAt || 0) > 24 * 3600 * 1000) return false;
-    if (dashDate && entry.date && entry.date !== dashDate) return false;
+    if (day && entry.date && entry.date !== day) return false;
     return true;
   }
   function isFreshHistory_(entry) {
@@ -3500,15 +3501,16 @@ function parFlagCutoff_(today) {
     // vendors the user may never tap.
   }
 
+  // The day is the last read's; Today can still be on the one before.
   function readVendorOfflineCache_(vendor) {
-    const dashDate = state.cache.dashboard && state.cache.dashboard.date;
+    const day = directCycleDate_() || (state.cache.dashboard && state.cache.dashboard.date);
     return readOfflineCache_(OFFLINE_SLOTS.VENDOR + vendor,
-      (entry) => isFreshVendor_(entry, dashDate));
+      (entry) => isFreshVendor_(entry, day));
   }
 
   function writeVendorOfflineCache_(vendor, data) {
-    const dashDate = (state.cache.dashboard && state.cache.dashboard.date) || todayStr_();
-    writeOfflineCache_(OFFLINE_SLOTS.VENDOR + vendor, data, { date: dashDate });
+    const day = directCycleDate_() || (state.cache.dashboard && state.cache.dashboard.date) || todayStr_();
+    writeOfflineCache_(OFFLINE_SLOTS.VENDOR + vendor, data, { date: day });
   }
 
   // Wipes this store's offline caches in localStorage (signOut). Iterates
@@ -4046,7 +4048,9 @@ function parFlagCutoff_(today) {
       qeBadPar:         { en: 'Enter a par of 0 or more.', es: 'Ingresa un par de 0 o más.' },
       qeNeedsOnline:    { en: 'Quick edits need a connection. Try again.', es: 'Los cambios rápidos necesitan conexión. Intenta de nuevo.' },
       qeChanged:        { en: 'This item changed just now. Try again.', es: 'Este artículo cambió hace un momento. Intenta de nuevo.' },
-      qeNewDay:         { en: 'A new day has started. Pull down to refresh.', es: 'Empezó un nuevo día. Desliza hacia abajo para actualizar.' },
+      qeGone:           { en: 'That item no longer exists.', es: 'Ese artículo ya no existe.' },
+      qeNewDay:         { en: 'A new day has started. Try again.', es: 'Empezó un nuevo día. Intenta de nuevo.' },
+      newDay:           { en: 'a new day has started', es: 'empezó un nuevo día' },
       liveBannerOne:    { en: 'is counting this vendor too. Their counts show up here as they save.', es: 'también está contando este proveedor. Sus conteos aparecen aquí al guardarse.' },
       liveBannerMany:   { en: 'are counting this vendor too. Their counts show up here as they save.', es: 'también están contando este proveedor. Sus conteos aparecen aquí al guardarse.' },
       itemsReviewed:    { en: 'items reviewed', es: 'artículos revisados' },
@@ -4258,6 +4262,13 @@ function parFlagCutoff_(today) {
     requestAnimationFrame(() => el.classList.add('show'));
     clearTimeout(showToast.timer_);
     showToast.timer_ = setTimeout(() => el.classList.remove('show'), ms || 2400);
+    showToast.errorUntil_ = kind === 'error' ? Date.now() + (ms || 2400) : 0;
+  }
+
+  // What the open list just took in by itself. An error still on screen stays.
+  function sayUpdated_(parts) {
+    if (Date.now() < showToast.errorUntil_) return;
+    showToast((state.lang === 'en' ? 'Updated — ' : 'Actualizado — ') + parts.join(', '), 'success');
   }
 
   // Block the entire app behind a centered loading bar. Use sparingly —
@@ -4472,6 +4483,8 @@ function parFlagCutoff_(today) {
     // from the last PIN sign-in's answer; null when there is none.
     sibling: null,
     snap: null, snapAt: 0, snapFlight: null, inputs: null, inputsFor: null,
+    taken: 0,               // snapshots taken in so far (directSnapshot_)
+    day: null,              // the snapshot's day, and that of the lists kept in state.cache
     // This phone's recent count saves, numbered, so a snapshot read that was
     // out while one landed can put it back (audit #52; savedLately_).
     saveSeq: 0, saves: [],
@@ -4780,7 +4793,15 @@ function parFlagCutoff_(today) {
       counts: data.counts || [], isManagerMode: !!data.isManagerMode
     };
     direct.snapAt = Date.now();
+    direct.taken++;
     direct.inputs = null;
+    // A new day: the lists kept for a quick open have yesterday's counts. They're
+    // made again now, from this answer, so they open with no signal too.
+    if (direct.day !== data.state.cycleDate) {
+      state.cache.vendorItems = {};
+      if (direct.day) prefetchTodaysVendors_();
+      direct.day = data.state.cycleDate;
+    }
     // Schema v7: whether Supabase owns this store's catalog ("from now on" par
     // changes need it). Older schemas leave it out: no.
     direct.editorDirect = data.editorDirect === true;
@@ -4818,11 +4839,15 @@ function parFlagCutoff_(today) {
     if (direct.snap && Date.now() - direct.snapAt < DIRECT_REUSE_MS) return Promise.resolve(direct.snap);
     if (!direct.snapFlight) {
       const have = { p_have_version: direct.catalogVersion };
-      const seq = direct.saveSeq;
+      const seq = direct.saveSeq, taken = direct.taken;
       direct.snapFlight = liveCall_('mog_snapshot2',
           Object.assign({ p_device: liveDeviceId_(), p_name: liveName_(), p_vendor: liveVendor_() }, have),
           'mog_snapshot', have)
-        .then(function (data) { const snap = adoptSnapshot_(data); savedSince_(seq); return snap; })
+        .then(function (data) {
+          // The answer of a save made since this read left is newer: it stays.
+          const snap = direct.snap && direct.taken !== taken ? direct.snap : adoptSnapshot_(data);
+          savedSince_(seq); return snap;
+        })
         .finally(function () { direct.snapFlight = null; });
     }
     return direct.snapFlight;
@@ -4844,6 +4869,31 @@ function parFlagCutoff_(today) {
 
   // Force the next read to fetch (the 10-second live refresh).
   function directExpire_() { direct.snapAt = 0; }
+
+  // The snapshot a quick edit goes on. The item sheet sends the item's par and
+  // today's as it showed them (parBefore, todayBefore; null for none): read again
+  // first, so one someone else set since is shown, not replaced without a word
+  // (audit #159).
+  // shortcut: one saved while this one is on its way is still replaced; a check
+  // in mog_quick_edit (a schema file) if that ever matters.
+  async function quickEditBase_(payload) {
+    const sheet = payload.todayBefore !== undefined;
+    if (sheet) {
+      // A read already out can have left before their save: wait it out, then
+      // read. One that ran into the 15 seconds is answer enough.
+      if (direct.snapFlight) await direct.snapFlight.catch(function (e) { if (e && e.name === 'AbortError') throw e; });
+      directExpire_();
+    }
+    const held = await directSnapshot_();
+    if (payload.cycleDate && payload.cycleDate !== held.state.cycleDate) throw new Error('STALE_CYCLE');
+    if (sheet) {
+      const p = ((held.state.todayEdits || {}).pars || {})[payload.id], it = held.catalog.items[payload.id];
+      const changed = function (now, shown) { return now !== shown && now !== payload.par; };
+      if (changed(p == null ? null : Number(p), payload.todayBefore)) throw new Error('CONFLICT');
+      if (it && changed(typeof it.par === 'number' ? it.par : null, payload.parBefore)) throw new Error('CONFLICT');   // a deleted one is the server's to refuse
+    }
+    return held;
+  }
 
   // Tell Supabase now which vendor this device has open, instead of at the
   // next live tick: called when a count screen opens or closes, and when the
@@ -4884,6 +4934,15 @@ function parFlagCutoff_(today) {
   // The cycle a save being queued belongs to (null when not in direct mode).
   function directCycleDate_() {
     return (direct.mode === 'direct' && direct.snap) ? direct.snap.state.cycleDate : null;
+  }
+
+  // The open list's rows were just read again, so it's that read's day: one left
+  // open over midnight becomes the new day's with its first refresh (audit #165).
+  // True when that moved it (one that never loaded has no day yet).
+  function takeDay_(ctx) {
+    const was = ctx.dateStr;
+    ctx.dateStr = directCycleDate_() || was;
+    return !!was && ctx.dateStr !== was;
   }
 
   // Settings' "Server" row.
@@ -4994,7 +5053,7 @@ function parFlagCutoff_(today) {
       // so one made on a closed day is refused (STALE_CYCLE), not filed on the
       // new one.
       case 'quickEdit': {
-        const held = await directSnapshot_();
+        const held = await quickEditBase_(payload);
         const snap = adoptSnapshot_(await directCall_('mog_quick_edit', {
           p_cycle_date: held.state.cycleDate, p_kind: payload.kind, p_vendor: payload.vendor || null,
           p_item_id: payload.id, p_par: (payload.par === undefined || payload.par === null) ? null : payload.par,
@@ -5004,6 +5063,7 @@ function parFlagCutoff_(today) {
         break;
       }
       case 'setPar': {
+        await quickEditBase_(payload);   // it ends a par for today too
         const snap = adoptSnapshot_(await directCall_('mog_set_par', {
           p_item_id: payload.id, p_par_before: (payload.parBefore === undefined ? null : payload.parBefore),
           p_par: payload.par, p_by: liveName_() || null, p_have_version: direct.catalogVersion }));
@@ -6790,7 +6850,8 @@ function parFlagCutoff_(today) {
       // mult (0 = no pick) marks the chosen chip and drives the note.
       state.countContext.emergencyOverride = !!data.emergencyOverride;
       state.countContext.overrideMult = Number(data.overrideMult) || 0;
-      const dateStr = (state.cache.dashboard && state.cache.dashboard.date) || todayStr_();
+      // The day of the read these items came with: Today can still be on yesterday's (#165).
+      const dateStr = directCycleDate_() || (state.cache.dashboard && state.cache.dashboard.date) || todayStr_();
       state.countContext.dateStr = dateStr;
 
       // Merge localStorage draft on top of server values (drafts win — that's
@@ -6878,13 +6939,14 @@ function parFlagCutoff_(today) {
         // approves quantities the server will never log, and the recap email
         // won't match the review screen.
         const freshById = new Map(fresh.items.map(i => [i.id, i]));
+        const newDay = !!ctx.dateStr && (directCycleDate_() || ctx.dateStr) !== ctx.dateStr;
         let mathChanged = 0;
         for (const o of ctx.items) {
           const f = freshById.get(o.id);
           if (!f) continue;
           if (!sameNum_(o.targetPar, f.targetPar) || !sameNum_(o.par, f.par)) mathChanged++;
         }
-        if (!added && !removed && !mathChanged && !ovrChanged) return;   // truly cosmetic diff
+        if (!added && !removed && !mathChanged && !ovrChanged && !newDay) return;   // truly cosmetic diff
 
         // Don't yank a focused input — defer to the next open. Scoped to the
         // active view; review has no inputs, so this never fires there.
@@ -6894,6 +6956,7 @@ function parFlagCutoff_(today) {
         // Rebuild from fresh server items, then re-overlay entered counts so
         // nothing typed is lost (dirty wins over the persisted draft).
         ctx.items = fresh.items;
+        takeDay_(ctx);
         const draft = loadDraft(ctx.dateStr, vendor);
         for (const it of ctx.items) {
           if (Object.prototype.hasOwnProperty.call(ctx.dirty, it.id)) {
@@ -6905,23 +6968,22 @@ function parFlagCutoff_(today) {
         cacheTargetPars(ctx.items);
         if (forView === 'review') renderReview(); else renderCount();
 
-        // Notify what changed — added, removed and/or re-priced, with counts. We
-        // only reach here when at least one of the three fired, so the message
-        // is never empty.
-        const parts = [];
+        // Notify what changed: a new day, added, removed and/or re-priced, with
+        // counts. We only reach here when at least one fired, so the message is
+        // never empty.
+        const parts = newDay ? [t('newDay')] : [];
         if (state.lang === 'en') {
           if (added)   parts.push(added + ' new item' + (added === 1 ? '' : 's'));
           if (removed) parts.push(removed + ' item' + (removed === 1 ? '' : 's') + ' removed');
           if (mathChanged) parts.push('pars updated');
           if (!parts.length && ovrChanged) parts.push('order sizing updated');
-          showToast('Updated — ' + parts.join(', '), 'success');
         } else {
           if (added)   parts.push(added + ' artículo' + (added === 1 ? '' : 's') + ' nuevo' + (added === 1 ? '' : 's'));
           if (removed) parts.push(removed + ' artículo' + (removed === 1 ? '' : 's') + ' eliminado' + (removed === 1 ? '' : 's'));
           if (mathChanged) parts.push('pares actualizados');
           if (!parts.length && ovrChanged) parts.push('ajuste del pedido actualizado');
-          showToast('Actualizado — ' + parts.join(', '), 'success');
         }
+        sayUpdated_(parts);
       })
       .catch(() => { /* offline or transient — keep the cached render */ });
   }
@@ -7061,6 +7123,7 @@ function parFlagCutoff_(today) {
       ctx.emergencyOverride = !!fresh.emergencyOverride;
       ctx.overrideMult = Number(fresh.overrideMult) || 0;
       ctx.items = fresh.items;
+      takeDay_(ctx);
       const draft = loadDraft(ctx.dateStr, ctx.vendor);
       for (const it of ctx.items) {
         if (Object.prototype.hasOwnProperty.call(ctx.dirty, it.id)) {
@@ -7380,16 +7443,22 @@ function parFlagCutoff_(today) {
     const ctx = state.countContext;
     const it = ctx && ctx.items.find(i => i.id === id);
     if (!it) return;
-    const today = it.normalPar !== undefined;
-    const normalTxt = today ? (it.normalPar === null ? '—' : fmtQty_(it.normalPar)) : '';
+    // The numbers of now, read once: the sheet shows them and sends the same
+    // ones as expected. The row on screen can be older (audit #159).
+    const was = catalogPar_(it.id);
+    const pars = direct.snap ? ((direct.snap.state.todayEdits || {}).pars || {}) : null;
+    const todayPar = pars ? (pars[it.id] == null ? null : Number(pars[it.id])) : (it.normalPar !== undefined ? it.par : null);
+    const today = todayPar !== null;
+    const cur = today ? todayPar : was;
+    const normalTxt = today ? (was === null ? '—' : fmtQty_(was)) : '';
     const canGood = direct.editorDirect === true;
-    const info = [it.pack, t('qePar') + ' ' + fmtQty_(it.par) + (today ? ' ' + t('qeToday') + ' · ' + t('qeNormally') + ' ' + normalTxt : '')]
+    const info = [it.pack, t('qePar') + ' ' + fmtQty_(cur) + (today ? ' ' + t('qeToday') + ' · ' + t('qeNormally') + ' ' + normalTxt : '')]
       .filter(Boolean).join(' · ');
     openQeSheet_(
       '<h3>' + escapeHtml(it.name) + '</h3>' +
       '<p class="name-help">' + escapeHtml(info) + '</p>' +
       '<label class="qe-hint" for="qe-par">' + escapeHtml(t('qeNewPar')) + '</label>' +
-      '<input class="name-input" id="qe-par" type="number" inputmode="decimal" step="any" min="0" value="' + escapeHtml(fmtQty_(it.par)) + '">' +
+      '<input class="name-input" id="qe-par" type="number" inputmode="decimal" step="any" min="0" value="' + escapeHtml(fmtQty_(cur)) + '">' +
       '<div class="qe-err" id="qe-err"></div>' +
       '<div class="qe-row">' +
         '<button class="cta" id="qe-today">' + escapeHtml(t('qeJustToday')) + '</button>' +
@@ -7412,7 +7481,7 @@ function parFlagCutoff_(today) {
       closeQeSheet_();
       if (!(await showConfirm({ title: t('qeConfirmToday'), msg: it.name + ': ' + t('qePar') + ' ' + fmtQty_(par) + '. ' + t('qeConfirmTodayMsg'),
                                 confirmLabel: t('qeJustToday'), kind: 'warn', icon: 'calendar' }))) return;
-      runQuickEdit_('quickEdit', { kind: 'par_today', vendor: ctx.vendor, id: it.id, par: par });
+      runQuickEdit_('quickEdit', { kind: 'par_today', vendor: ctx.vendor, id: it.id, parBefore: was, par: par, todayBefore: todayPar });
     });
     if ($('qe-good')) $('qe-good').addEventListener('click', async () => {
       const par = readPar();
@@ -7420,11 +7489,11 @@ function parFlagCutoff_(today) {
       closeQeSheet_();
       if (!(await showConfirm({ title: t('qeConfirmGood'), msg: it.name + ': ' + t('qePar') + ' ' + fmtQty_(par) + '. ' + t('qeConfirmGoodMsg'),
                                 confirmLabel: t('qeFromNowOn'), kind: 'warn', icon: 'pencil' }))) return;
-      runQuickEdit_('setPar', { vendor: ctx.vendor, id: it.id, parBefore: catalogPar_(it.id), par: par });
+      runQuickEdit_('setPar', { vendor: ctx.vendor, id: it.id, parBefore: was, par: par, todayBefore: todayPar });
     });
     if ($('qe-normal')) $('qe-normal').addEventListener('click', () => {
       closeQeSheet_();
-      runQuickEdit_('quickEdit', { kind: 'par_today_clear', vendor: ctx.vendor, id: it.id });
+      runQuickEdit_('quickEdit', { kind: 'par_today_clear', vendor: ctx.vendor, id: it.id, parBefore: was, par: null, todayBefore: todayPar });
     });
     if ($('qe-takeoff')) $('qe-takeoff').addEventListener('click', () => {
       closeQeSheet_();
@@ -7502,7 +7571,7 @@ function parFlagCutoff_(today) {
     if (!ctx) return;
     showBusy(t('saving'));
     try {
-      const res = await api(action, payload);
+      const res = await api(action, Object.assign({ cycleDate: ctx.dateStr }, payload));
       if (state.countContext !== ctx) { hideBusy(); return; }
       state.cache.dashboard = null;
       setDashboardFetchedAt_(null);
@@ -7510,6 +7579,7 @@ function parFlagCutoff_(today) {
       const fresh = res.itemsPayload;
       state.cache.vendorItems[ctx.vendor] = fresh;
       ctx.items = fresh.items;
+      takeDay_(ctx);
       const draft = loadDraft(ctx.dateStr, ctx.vendor);
       for (const it of ctx.items) {
         if (Object.prototype.hasOwnProperty.call(ctx.dirty, it.id)) it.onHand = ctx.dirty[it.id];
@@ -7520,13 +7590,26 @@ function parFlagCutoff_(today) {
       hideBusy();
       showToast(t('qeSaved'), 'success');
     } catch (e) {
-      hideBusy();
-      directExpire_();   // the next read fetches what Supabase has now
       const m = String((e && e.message) || '');
+      // The read that showed the new day is good for the list too.
+      if (m !== 'STALE_CYCLE' || directCycleDate_() === ctx.dateStr) directExpire_();
+      if (m === 'STALE_CYCLE') {
+        // Refused once, because the list was another day's (audit #165): it's made
+        // the new day's before the next try can start.
+        await liveRefreshCount_();
+        takeDay_(ctx);
+        hideBusy();
+        showToast(t('qeNewDay'), 'error');
+        return;
+      }
+      hideBusy();
+      // What Supabase has now, for the next try: a save whose answer was lost
+      // can have gone through.
+      directSnapshot_().catch(function () { /* offline: the next look reads it */ });
       if (isNetworkError_(e)) showToast(t('qeNeedsOnline'), 'error');
-      else if (m === 'STALE_CYCLE') showToast(t('qeNewDay'), 'error');
+      else if (m === 'Unknown item') showToast(t('qeGone'), 'error');
       else if (m === 'CONFLICT') showToast(t('qeChanged'), 'error');
-      else showToast(m || t('saveError'), 'error');
+      else if (m !== 'NOT_SIGNED_IN') showToast(m || t('saveError'), 'error');   // the PIN screen says that one
     }
   }
 
@@ -8167,10 +8250,11 @@ function parFlagCutoff_(today) {
     const structural = ids(ctx.items) !== ids(fresh.items) ||
       ctx.items.some(function (o) { const f = freshById.get(o.id); return f && (!sameNum_(o.targetPar, f.targetPar) || !sameNum_(o.par, f.par)); }) ||
       (!!fresh.emergencyOverride !== !!ctx.emergencyOverride) || ((Number(fresh.overrideMult) || 0) !== (ctx.overrideMult || 0));
-    if (structural) { revalidateOrderItems_(ctx.vendor, 'count'); return; }
+    if (structural) return revalidateOrderItems_(ctx.vendor, 'count');
     const ae = document.activeElement;
     const focusedRow = (ae && ae.classList && ae.classList.contains('step-val')) ? ae.closest('.item') : null;
     const changed = liveMergeCounts_(ctx.items, fresh.items, ctx.dirty, focusedRow ? focusedRow.getAttribute('data-id') : null);
+    if (takeDay_(ctx)) sayUpdated_([t('newDay')]);   // yesterday's counts just went
     for (const id of changed) paintItem_(id, true);
     if (changed.length) paintProgress_();
     // A backup counted on another phone joins this list (shownItems_), and one
@@ -10097,7 +10181,7 @@ function parFlagCutoff_(today) {
   function renderSettings() {
     const view = $('view-settings');
     const initials = (state.location || 'L').split(' ').map(s => s[0]).join('').slice(0, 2).toUpperCase();
-    const versionStr = '0.48.2';
+    const versionStr = '0.49.0';
     const langLabel = state.lang === 'en' ? 'English' : 'Español';
 
     view.innerHTML =
@@ -10268,8 +10352,9 @@ function parFlagCutoff_(today) {
   let appUpdateReady = false;
   // False when the page loaded with no controller (a first visit): the imminent
   // clients.claim() fires controllerchange for the FIRST install, which is not
-  // an update. The next swap on that page is (audit #137).
-  let hadController = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
+  // an update. The next swap on that page is (audit #137). Nor is it one when the
+  // hub's worker had the page, on a device new to this store (#145).
+  let hadController = !!(navigator.serviceWorker && navigator.serviceWorker.controller) && navigator.serviceWorker.controller.scriptURL === new URL('sw.js', location.href).href;
 
   function countsAreDirty_() {
     const ctx = state.countContext;
@@ -10283,6 +10368,7 @@ function parFlagCutoff_(today) {
   function safeToAutoReload_() {
     if (countsAreDirty_()) return false;
     if (state.recipientsDirty || manageGuard_()) return false;   // Manage edits can wait behind the PIN screen
+    if (state.srSigningIn) return false;   // Store Reports' one-time code is being traded (#145)
     const pinVisible = $('screen-pin') && $('screen-pin').style.display !== 'none';
     if (pinVisible) return true;
     return state.currentView === 'today';
