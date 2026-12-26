@@ -90,8 +90,8 @@ Either:
   runs it, never Claude). The new store is ticked already. **Copy from** has to be answered: a store
   of the same concept and side gives its storage areas, count order, delivery days and order
   cutoffs, and its pars only when ticked; with "Nothing" the items arrive with no par and no storage
-  area. The side set up second takes a shared vendor's days and cutoff from the first, not from the
-  store it copies.
+  area. The side set up second takes a shared vendor's days, with their cutoff, from the first and not
+  from the store it copies, "Nothing" or not.
 - **From MarginEdge:** open `https://sebheh.github.io/mog-mobile/<slug>/` on a computer, sign in with
   the store PIN, **Manage → Overview** and its checklist: Import from MarginEdge (vendors, then
   items), each vendor's delivery days, storage areas, each item's area and par, shelf order.

@@ -280,7 +280,7 @@ const SCENARIOS = {
     const o = await openSetup(src, sb);
     o.set('data-sufrom', 'rpnew', 'none');
     if (/Same days as Rosslyn/.test(o.text('su-vendors'))) bad('"Nothing" still copies days');
-    if (!/Nothing, except days and cutoffs this store's other side has/.test(o.text('su-copy-in'))) bad('"Nothing" doesn\'t say the other side\'s days still come', o.text('su-copy-in'));
+    if (!/Nothing, except the days this store's other side has, with their cutoffs/.test(o.text('su-copy-in'))) bad('"Nothing" doesn\'t say the other side\'s days still come', o.text('su-copy-in'));
     await o.press('id', 'su-next'); o.set('id', 'su-seen', true); await o.press('id', 'su-save');
     const t = sb.stores.get('rpnew').tables;
     if (t.vendors.map(v => v.name + ' ' + (v.cutoff || 'none')).join() !== 'Sysco 11:30,B&T none,Transfer (Rosslyn) none,Zed Farms none') bad('the other side\'s cutoff doesn\'t come with its days, or one is made up', JSON.stringify(t.vendors));
@@ -302,19 +302,27 @@ const SCENARIOS = {
     if (!/No delivery day: Transfer \(Rosslyn\) \(Rosslyn BOH's “Transfer” \(Thu\) only has a close name: not copied\), Zed Farms/.test(L)) bad('a day from a guessed vendor isn\'t left empty, by name', L);
     if (!/A guess by name, check it: the count order for Zed Farms comes from “Zed Farm Supply” at Rosslyn BOH/.test(L)) bad('places read from a guessed vendor aren\'t named', L);
     if (!/copied as they are: B&T \(Rosslyn BOH: ordered Mon ×1\.5, Thu ×2\.5\)/.test(L)) bad('multipliers set by hand aren\'t named', L);
-    if (!/Order cutoffs, copied along with the days: B&T \(15:00 at Rosslyn BOH\)\./.test(o.text('su-preview')) || /cutoff/i.test(L)) bad('the last step doesn\'t say which cutoffs come', o.text('su-preview'));
+    if (!/Order cutoffs, copied along with the days: B&T \(15:00 at Rosslyn BOH\)\. The store can change it on its Vendors page\./.test(o.text('su-preview')) || /cutoff/i.test(L)) bad('the last step doesn\'t say which cutoffs come', o.text('su-preview'));
     if (!/lists it twice: Rice, Zest/.test(L)) bad('a par picked by a guessed vendor', L);
     o.set('id', 'su-seen', true); await o.press('id', 'su-save');
     const t = sb.stores.get('rpnew').tables, v = n => t.vendors.find(x => x.name === n);
     if (!zero(v('Transfer (Rosslyn)')) || !zero(v('Zed Farms'))) bad('a day taken from another vendor', JSON.stringify(t.vendors));
     if (v('B&T').mults.join() !== '1.5,0,0,2.5,0,0,0') bad('multipliers set by hand', JSON.stringify(v('B&T')));
     if (v('B&T').cutoff !== '15:00' || t.vendors.some(x => x.cutoff && x.name !== 'B&T')) bad('the cutoff doesn\'t come with the days, or comes from another vendor', JSON.stringify(t.vendors));
-    // A day changed by hand: the usual multipliers for those days, and the cutoff stays.
+    // A day changed by hand: the usual multipliers for those days, and the cutoff stays, named as such.
     const late = world2(); late.stores.get('rpr').tables.vendors.find(x => x.name === 'B&T').cutoff = '15:00';
     const p = await openSetup(src, late);
     p.set('data-sufrom', 'rpnew', 'rpr'); await p.press('data-suday', 'rpnew|b&t');
     if (p.T.S.setupPlan[0].look.days.find(x => x.name === 'B&T').hand || !p.T.S.setupPlan[0].out.ops.some(x => x.t === 'vendors' && x.after.name === 'B&T' && x.after.mults.every(m => m === Math.round(m)))) bad('days changed by hand keep the copied multipliers');
     if (!p.T.S.setupPlan[0].out.ops.some(x => x.t === 'vendors' && x.after.name === 'B&T' && x.after.cutoff === '15:00') || !/Order cutoff 15:00, as at Rosslyn BOH/.test(p.text('su-vendors'))) bad('days changed by hand drop the cutoff, or nobody says it stays', p.text('su-vendors'));
+    await p.press('id', 'su-next');
+    if (!/Order cutoff copied, though the days were set here: B&T \(15:00 at Rosslyn BOH\)/.test(looks(p)) || /copied along with the days/.test(p.text('su-preview'))) bad('the last step doesn\'t say the cutoff came though the days were set here', p.text('su-preview'));
+    // Its only day taken off: no cutoff without a day.
+    const bare = world(); Object.assign(bare.stores.get('rpr').tables.vendors.find(x => x.name === 'B&T'), { mults: day(6), cutoff: '15:00' });
+    const n = await openSetup(src, bare), came = () => n.T.S.setupPlan[0].out.ops.find(x => x.t === 'vendors' && x.after.name === 'B&T').after.cutoff || '';
+    n.set('data-sufrom', 'rpnew', 'rpr');
+    const before = came(); await n.press('data-suday', 'rpnew|b&t'); await n.press('id', 'su-next');
+    if (before !== '15:00' || came() || /cutoff 15:00|15:00 at/i.test(n.text('su-vendors') + n.text('su-preview')) || !/No delivery day: B&T/.test(looks(n))) bad('a vendor with no day left still gets a cutoff', before + ' > ' + came() + ' ' + n.text('su-preview'));
     // A store that has items: the name it's guessed to have, and a next vendor.
     const q = await openSetup(src, world2());
     await q.press('data-tile', 'rpnew'); q.set('id', 'su-have', true); await q.press('data-tile', 'rpr'); await q.press('id', 'su-next');
@@ -538,6 +546,9 @@ const CONTROLS = [
   { name: 'the cutoff not copied', on: 'guess', find: "cutoff: d.cutoff || ''", replace: "cutoff: ''" },
   { name: 'a day changed by hand drops the cutoff', on: 'guess', find: "return { days: set, cutoff: got.cutoff, cutAt: got.cutAt };", replace: "return { days: set };" },
   { name: 'the copied cutoffs unsaid', on: 'guess', find: "if (cut.length) says", replace: "if (false) says" },
+  { name: 'a cutoff on days set here unsaid', on: 'guess', find: "if (cutHand.length) looks", replace: "if (false) looks" },
+  { name: 'or called copied along with the days', on: 'guess', find: "k.days.filter(x => x.cutoff && x.from)", replace: "k.days.filter(x => x.cutoff)" },
+  { name: 'a cutoff with no day left', on: 'guess', find: "(set.some(Boolean) && at(true)) || {}", replace: "at(true) || {}" },
   { name: 'a guessed vendor unnamed', on: 'guess', find: "if (c.how === 'close') guess", replace: "if (false) guess" },
   { name: 'the next vendor unnamed', on: 'guess', find: "if (k.next.length)", replace: "if (false)" },
   { name: 'items without a par unnamed', on: 'pars', find: "copied.pars && copied.noPar.length", replace: "false" },

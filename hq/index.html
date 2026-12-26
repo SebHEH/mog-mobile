@@ -910,11 +910,11 @@
     // those of the store it copies from, else none. A vendor there whose name is
     // only close is maybe another one: its days are named (near), not copied.
     // The vendor's order cutoff comes with the days, and stays when someone
-    // changes them: it's a time of day, whichever day that is.
+    // changes them: it's a time of day, whichever day that is. No day, no cutoff.
     function setupDays(su, st, v) {
       const set = su.days[st.slug + '|' + lc(v)], from = setupFrom(su, st);
       const at = sure => siblingDays(st, v, sure) || (from && copyOf(su, st).days && daysAt(from, v, sure)) || null;
-      if (set) { const got = at(true) || {}; return { days: set, cutoff: got.cutoff, cutAt: got.cutAt }; }
+      if (set) { const got = (set.some(Boolean) && at(true)) || {}; return { days: set, cutoff: got.cutoff, cutAt: got.cutAt }; }
       const near = d => (d ? d.from + '\'s “' + d.name + '” (' + dayList(d.days) + ') only has a close name: not copied' : '');
       return at(true) || { days: blankDays(), near: near(at(false)) };
     }
@@ -1721,7 +1721,7 @@
       return '<div class="vrow"><label class="field" style="max-width:420px">' + nm + ': copy from<span class="select"><select data-sufrom="' + esc(st.slug) + '">' +
         (from === undefined ? '<option value="" selected disabled>Choose</option>' : '') +
         models.map(o => '<option value="' + esc(o.slug) + '"' + (from === o ? ' selected' : '') + '>' + esc(shortName(o)) + ' (' + plural(o.tables.areas.length, 'storage area') + ')</option>').join('') +
-        '<option value="none"' + (from === null ? ' selected' : '') + '>Nothing, except days and cutoffs this store\'s other side has</option></select>' + CHEV + '</span></label>' +
+        '<option value="none"' + (from === null ? ' selected' : '') + '>Nothing, except the days this store\'s other side has, with their cutoffs</option></select>' + CHEV + '</span></label>' +
         (!models.length ? '<p class="help">No other ' + esc(libName(su.key)) + ' store has storage areas to copy.</p>' : '') +
         (from ? tick('places', 'Storage areas and the count order.', 'All its areas, in its order. An item it has too goes to the same area and place; the rest wait in Needs setup.') +
           tick('days', 'Delivery days and order cutoffs.', 'For a new vendor this store\'s other side has no days for. They\'re shown in step 3, and you can change the days there.') +
@@ -1751,8 +1751,9 @@
         const dayed = k.days.filter(x => x.days.some(Boolean)), dayless = k.days.filter(x => !x.days.some(Boolean));
         for (const src of new Set(dayed.map(x => x.from || ''))) says.push('New vendors, delivery days ' + (src ? 'from ' + esc(src) : 'set here') + ': ' +
           all(dayed.filter(x => (x.from || '') === src).map(x => x.name + ' (' + dayList(x.days) + ')'), '; '));
-        const cut = k.days.filter(x => x.cutoff);
-        if (cut.length) says.push('Order cutoffs, copied along with the days: ' + all(cut.map(x => x.name + ' (' + x.cutoff + ' at ' + x.cutAt + ')'), '; '));
+        const cuts = list => all(list.map(x => x.name + ' (' + x.cutoff + ' at ' + x.cutAt + ')'), '; ') + ' The store can change ' + (list.length === 1 ? 'it' : 'them') + ' on its Vendors page.';
+        const cut = k.days.filter(x => x.cutoff && x.from), cutHand = k.days.filter(x => x.cutoff && !x.from);
+        if (cut.length) says.push('Order cutoffs, copied along with the days: ' + cuts(cut));
         if (r.backupsAdded.length) says.push('Items it has that gain a vendor: ' + all(r.backupsAdded.map(b => b.name + ' (' + b.vendors.join(', ') + ')'), '; '));
         const here = r.skipped.filter(s => s.reason === 'already here').length, asleep = r.awake.concat(r.skipped.filter(s => s.reason === 'inactive here').map(s => s.name))
           .map(n => n + (p.st.tables.items.some(x => x.lto && x.active !== true && lc(x.name) === lc(n)) ? ' (came with an LTO)' : ''));
@@ -1768,6 +1769,7 @@
         if (k.next.length) looks.push('<b>Main vendor left out here, so ordered from another one:</b> ' + all(k.next));
         if (k.noVendor.length) looks.push('<b>Not added, no vendor left for ' + (k.noVendor.length === 1 ? 'it' : 'them') + ' here:</b> ' + all(k.noVendor));
         if (dayless.length) looks.push('<b>No delivery day:</b> ' + all(dayless.map(x => x.name + (x.near ? ' (' + x.near + ')' : ''))) + ' Each one stays off Today until someone sets its days.');
+        if (cutHand.length) looks.push('<b>Order cutoff copied, though the days were set here:</b> ' + cuts(cutHand));
         const hand = k.days.filter(x => x.hand);
         if (hand.length) looks.push('<b>Multipliers set by hand there, copied as they are:</b> ' + esc(hand.map(x => x.name + ' (' + x.from + ': ordered ' +
           DAY3.map((d, i) => (x.mults[i] > 0 ? d + ' ×' + x.mults[i] : '')).filter(Boolean).join(', ') + ')').join('; ')) + '.');
