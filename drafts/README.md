@@ -61,7 +61,7 @@ Run them like the others: `node _preview/r3/s2_overtake.js rprfo .` (`ONLY=1` in
 | #180, "weren't ordered": of both sides at once; when it isn't so; before the answer; covered by the next error; 30 seconds | `r3/s3_more`; `r4/l1`; `r4/l6`; `r4/r_two`; `r4/n2` | #1, #2; #3; #2 (printed only); every "covered after"; #6 |
 | #181, Review while someone else counts; opened with no signal over last night's number | `r3/s12_more`; `r4/n2`, `r4/n3` | #1 (its #4, the app opened anew with no signal, is as it's meant: it asks for the PIN); #5; #3, #4 |
 | #182, small ones | `r3/s3_cursor`, `r3/s9_longlist`, `r3/s8_scroll_names`, `r3/s13_mainvendor`, `r4/l4`, `r4/p3` (`CASES=gone`) | #0; #2, #3; #5; #0; #3 (printed only: the 4 is back); #0 |
-| #183, the full order list on a slow or no signal | `r4/l7` | #0, #1 |
+| #183, the full order list on a slow or no signal | `r4/l7` | #0, #1; a tried fix is `r4/fix_183.js`, both are ok with it |
 
 `s7_edges` #2 is a known limit (a look between midnight and the close). `s4_random` (counts, needs `mkfast.js` first:
 `node _preview/r3/mkfast.js .`, then `node _preview/r3/s4_random.js rprfo _preview/r3/fast 1 8`) and `r1_random`
@@ -69,3 +69,36 @@ Run them like the others: `node _preview/r3/s2_overtake.js rprfo .` (`ONLY=1` in
 are kept or sent. In `r1_random` seed 1 is #182's day picker. `r4/r_two` (last night's number and this morning's on one list, every pair of what
 happens to their two saves) and `r4/r_desk` (random evenings at a computer) want the same `mkfast.js` copy:
 `node _preview/r4/r_two.js rprfo _preview/r3/fast auto,later,back,review,card` and `node _preview/r4/r_desk.js rprfo _preview/r3/fast 1 8`.
+
+## Added 2026-12-26: `v49.patch`, a draft of schema v49 for #174
+
+A duplicate vendor removed and the other one given its name, on a day that is being counted: the number on the list
+that stays is ordered (decided 2026-12-26). **Not reviewed, not run on the real database.** In the patch:
+`supabase/schema_v49.sql`, `smoke_v49.sql` (15 rows), `plants_v49.json` (10 planted defects, all caught), one row of
+`smoke_v15.sql`, the stand-in, gate `vendor_rename`, and the lines in `check_api.sh`, the Blueprint, the file
+inventory and the migration doc. With it every smoke file passes in PGlite, and all 68 gates. Take it in Git Bash:
+
+```
+git fetch -q origin && git show origin/drafts/audit-166-173:drafts/v49.patch | git apply --3way
+python "$HOME/.claude/skills/project-logic-blueprint/scripts/render_blueprint_html.py" docs/MOG_LogicBlueprint.md
+npm ci && node supabase/tests/run_pglite.mjs && node tests/run_all.js
+```
+
+How it works: right before the rename moves the counts, the two numbers of an item counted under both names change
+places, with who counted and when. The removed one's waits under the old name, and Undo changes them back.
+
+A is the removed duplicate, typed 3. B is the one that stays, typed 7, then renamed to A.
+
+| Case | schema v48 (live) | the draft |
+|---|---|---|
+| Counted under both | ordered by the 3 | by the 7; the 3 waits under B's old name; Undo exact |
+| Only under the removed one | by the 3; Undo leaves it with B | the same |
+| Only under the renamed one | by the 7, Undo exact | the same |
+| Cleared again on A, 7 on B | not ordered at all | by the 7, Undo exact |
+| 3 on A, cleared again on B | by the 3, Undo exact | by the 3; Undo leaves it with B (the one thing that gets worse) |
+| A to B to C on the same day | by a removed one's number | by B's wherever it has one, and there every Undo is exact |
+| Only the capitals changed; the days before | right; the removed one's number | right; B's number, and none crosses days |
+| Counted under the old name after it | filed right, on the wrong list after Undo | right, also after Undo |
+| A new vendor under the old name, the same day | its list opens with the 7 and the night orders it | with the 3: #184, not part of this |
+
+A mark that makes Undo exact in every case was tried too (about 7 lines of SQL more) and left out.

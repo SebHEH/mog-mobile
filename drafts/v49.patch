@@ -1,0 +1,704 @@
+diff --git a/docs/MOG_FileInventory.md b/docs/MOG_FileInventory.md
+index c340a1954f2006363f1dc4832b046357fff3d4f2..e47e83cd1a1a69a9d9552a95e66be1469c9dd1e3 100644
+--- a/docs/MOG_FileInventory.md
++++ b/docs/MOG_FileInventory.md
+@@ -180,6 +180,7 @@ mog-mobile/
+ │   ├── schema_v46.sql           HQ audit P1: a renamed library item stays the same item (mog.library_items' id and was, worked out in mog.library_put), and HQ reads a library's saves (mog_hq_library_log)
+ │   ├── schema_v47.sql           HQ audit P1: an HQ vendor name is renamed, merged or removed in one save (mog_hq_apply's LTO action `vendor`), and a store's own vendor rename keeps HQ's remembered name in step (mog.hq_links_follow); a store is archived and brought back (mog.store_archive, mog.store_unarchive) and Edit store takes its time zone; an LTO is edited or archived (LTO actions `edit`, `archive`, `unarchive`)
+ │   ├── schema_v48.sql           Audit #166: a count for a vendor's old name goes under its name of now (mog.vendor_now, from the renames and removals in mog.change_log), and the 10-second read tells the phone when its open list's vendor was renamed or removed
++│   ├── schema_v49.sql           Audit #174: a vendor renamed to a removed one's name brings its own counts; an item counted under both had kept the removed one's number (the rename step of mog.editor_apply_ops)
+ │   ├── me_units.sql             Run once after v28: which stores each MarginEdge location covers (BOH and FOH share one).
+ │   ├── night_schedule.sql       Run once after v23 (again after v24, v31 and v33): pg_cron + pg_net, the Vault secret, mog.night_tick every 15 minutes,
+ │                                mog.night_test (a test email), mog.backup_watch_test (the watchdog's test email), mog.night_alert_test (v31's alert),
+diff --git a/docs/MOG_LogicBlueprint.md b/docs/MOG_LogicBlueprint.md
+index a4105f8c6a181af2a29b347f69c31b7595eb14fa..43dded881543999b665f12818abc86a1ee1383c0 100644
+--- a/docs/MOG_LogicBlueprint.md
++++ b/docs/MOG_LogicBlueprint.md
+@@ -443,7 +443,7 @@ naive rebuild silently loses.*
+   - HQ (the maintainers, each signed in as themselves with the hq role, R30) adds a vendor, with starting delivery days, cutoff and contact, or new items (an LTO) to any set of stores in one save. Every store gets it or none does.
+   - New items arrive with no par and no storage area: they wait in the store's Needs setup and are on no count list until the store sets them up. An item the store already has (same name) keeps its main vendor, par and area, and only gains the rollout's vendors it didn't list, as backups. A store that already has the vendor keeps it as it is.
+   - HQ names a vendor once and remembers what each store calls it ("B&T" is "B&T Distributions" at Rosslyn BOH). HQ renames, merges or removes one of its names in one save, in the concept's libraries, its running LTOs and what it remembers per store (HQ → Vendors, schema v47). A store's own vendor is renamed with it only when that store is ticked; the store can also do it itself, on its Vendors page, and HQ's remembered name follows.
+-  - A store renaming one of its vendors keeps everything that vendor had: its items' main and backup vendor, its count lists, the counts already saved today (one already under the new name keeps its place), the day's "just today" edits and day picks. Past orders keep the name they had. A name another vendor at the store has, ignoring capitals, is refused: two vendors are never merged by a rename. The store can undo it in its change log. *(Confirmed: owner 2026-11-02, schema v15.)*
++  - A store renaming one of its vendors keeps everything that vendor had: its items' main and backup vendor, its count lists, the counts already saved today (of an item counted under both names the renamed vendor's number counts; a removed vendor's only where there is no other), the day's "just today" edits and day picks. Past orders keep the name they had. A name another vendor at the store has, ignoring capitals, is refused: two vendors are never merged by a rename. The store can undo it in its change log. *(Confirmed: owner 2026-11-02, schema v15; whose number counts: owner 2026-12-26, schema v49.)*
+   - A phone can still have the vendor's old list open. What is counted there goes under the vendor's name of now, in that night's order, and so does a count that waited with no signal; the phone moves the list to the new name within about 10 seconds and says so. If the vendor was removed, the list closes and the phone says that its counts aren't ordered. An old name that a new vendor has by now is that vendor's: a phone sends the name and nothing else. *(Confirmed: owner 2026-12-25, schema v48, app v0.50.0.)*
+   - Each store sees HQ's change in its own change log, signed by the person, and can undo it there (R23).
+   - Why: a concept's stores should order the same items (R22), and an LTO has to reach every store at once, while pars, areas and cadence stay each store's. *(Confirmed: owner 2026-11-01; `docs/MOG_Warehouse_Spec.md`.)*
+diff --git a/docs/MOG_SupabaseMigration.md b/docs/MOG_SupabaseMigration.md
+index f0b6c2f490cf86b6e2ba7028d6065425adee7719..3b6b9f3ed50b4b64a5f49235095a765a3397c10f 100644
+--- a/docs/MOG_SupabaseMigration.md
++++ b/docs/MOG_SupabaseMigration.md
+@@ -209,6 +209,7 @@ Tables live in the private schema `mog`, which the Data API doesn't expose. **Th
+ | `mog_hq_apply(token, changes, links, libraries, lto)` with the LTO actions `edit`, `archive` and `unarchive` (schema v47) | HQ page (LTOs) | HQ token, hq role; `edit` ({ id, version, name, items, takenOut, stores: [{ slug, vendorsAdded, backupsAdded }] }): a running LTO's name and items, with each store's change in `changes` (worked out by catalogEdit.js `hqLtoEdit`); `CONFLICT` at another version, `REJECTED` once it's finished. An item keeps the names it had (`was`), and `takenOut` names what an edit took out: a store's row for it keeps the LTO's id, so End leaves one the store made active again. `archive` / `unarchive` ({ id, version }): a finished one out of HQ's list or back; no store change goes with it. `mog.ltos` gets `edited_at`, `edited_by`, `archived_at`, `archived_by`, `taken_out` |
+ | `mog_hq_stores` with `archivePreview`, `archive`, `unarchive`, and `edit`'s `timeZone` (schema v47) | HQ page (Stores) | HQ token, hq role; `archive` ({ slug, confirm: the store's name }): `mog.stores.archived_at` and `archived_by`; ends every session of the store; refused for a test store, while a Happy Supply order is open there, a delivery isn't checked in or a place is held at it. An archived store is in no night step, watch or alert, no email, no sign-in ("Unknown store"), and has no other side (`pairWas` names the one it had: its PIN no longer opens that one); HQ still reads it (`archivedAt`). `unarchive` ({ slug }): as it was, the cycle on today's date there, so no day in between is closed or mailed; `pair` names its other side, `skipped` the day whose counts were never closed. `timeZone`: refused when Postgres doesn't know it, or while it's another date there than at the store |
+ | (schema v48: no new public function) | `mog_save_counts2`, `mog_snapshot2` | a phone that still has a vendor's old name (audit #166). `mog.vendor_now(slug, name)` answers what the store calls that vendor now: the vendor with that name in any capitals, else where `mog.change_log` leads from the last time a vendor left that name (renamed: on to the next name; removed, and not put back with Undo: null), else null. A count save files under it and answers it (`vendor`); with no vendor it keeps the name it got, as before. The 10-second read adds `vendorNow` (the open list's vendor has another name) or `vendorGone` (the store has no such vendor; only where the catalog is in the app), each only when it's so, and "who's counting" shows the phone at the name of now. An old name that a new vendor has by now is that vendor's. The old `mog_save_counts` (v3) is unchanged |
++| (schema v49: no new public function) | every store save | a vendor renamed to the name of one removed the same day (Manage, HQ or an Undo; audit #174): in `mog.editor_apply_ops`'s rename step the two numbers of an item counted under both names change places, with who counted and when, so the renamed vendor's is the one the phones and the close read, and Undo changes them back. A number cleared again never takes the place of one |
+ | (schema v47: no new public function) | every store save | a vendor renamed at a store (Manage, HQ or an Undo): `mog.hq_links_follow` keeps HQ's remembered name of that store in step. With none there, and the old name one of HQ's for the concept (a library or a running LTO has it), it is remembered, marked `gives_way`: once the store has a vendor of HQ's name again, that one is HQ's. One picked in HQ stays. A name that is what HQ calls the vendor is dropped while a list of HQ's uses it. What an LTO added there (`mog.lto_stores`) follows the rename too, so a roll back finds it. The store's answer, change log entry and Undo are as before, and a store save never fails over it |
+ | `mog_hq_apply(token, changes, links, libraries, lto, library)` (schema v45) | HQ page (Set up stores) | HQ token; the save below, with the library a setup was made from ({ concept, side, version }): refused whole when that library has moved since HQ loaded it (`LIBRARY_CHANGED`, with who saved it) or when a store in it, or in a remembered vendor name, is of another concept or side (`REJECTED`) |
+ | `mog_hq_apply(token, changes, links, libraries, lto)` (schema v14) | HQ page (New LTO, LTOs) | HQ token; the four-argument save, plus the LTO's record in the same transaction: `send` creates it (named, one concept) before its items name it (`mog.items.lto`), `more` adds stores, `end` / `rollback` / `standard` change its status; each store's change is one undoable `mog.change_log` entry; `mog.lto_stores` keeps each store's change, the vendors and backups the LTO added there. Refused: a moved version (`CONFLICT`), an LTO that isn't running, a store of another concept, a change at a store the action isn't about |
+diff --git a/supabase/schema_v49.sql b/supabase/schema_v49.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..ceb177bccce7caf7ddd49bdf6ec3fd31d1695bb4
+--- /dev/null
++++ b/supabase/schema_v49.sql
+@@ -0,0 +1,257 @@
++-- =====================================================================
++-- MOG on Supabase — schema v49   (run AFTER schema.sql and v2 to v48)
++-- =====================================================================
++-- Audit #174 (docs/MOG_Audit_2026_12_22.md): a duplicate vendor removed and
++-- the other one given its name, on a day that is being counted. An item
++-- counted under both was ordered by the removed one's number: that one kept
++-- its place, and the renamed vendor's stayed under its old name, unread.
++--
++-- Decided 2026-12-26: the number on the list that stays, the renamed vendor's.
++--
++-- What it does: the rename step of mog.editor_apply_ops lets the two numbers of
++-- an item counted under both names change places first, with who counted and
++-- when. The removed one's then waits under the old name, and Undo changes them
++-- back. A number cleared again (null) isn't one: it never takes the place of a
++-- number. An item counted under only one of the two keeps that number, as
++-- before. Every day's counts, like the rename itself.
++--
++-- A known limit, as before: Undo of the rename also takes along a number that
++-- was counted only on the removed one's list; it ends on the renamed vendor's.
++--
++-- Replaces (same signature): mog.editor_apply_ops (from v47).
++-- Rollback: that function again from schema_v47.sql.
++-- Running this file changes no row. Re-running is safe.
++-- =====================================================================
++
++do $$
++begin
++  if to_regprocedure('mog.vendor_now(text, text)') is null then
++    raise exception 'Run schema_v48.sql (and everything before it) first.';
++  end if;
++end;
++$$;
++
++-- Apply ops to a store's tables (v16), an item's route written too (v21), and
++-- a vendor's MarginEdge name (v29).
++-- A vendor renamed: the route's vendor follows (on update cascade), as
++-- its main vendor does; a vendor removed empties it (on delete set null).
++-- v44: no change leaves a count-list row its item shouldn't have (audit
++-- #130), or deletes a vendor or an area that still has items (#129).
++-- v47: what HQ remembers of a renamed vendor (mog.hq_links_follow), and a
++-- vendor added under exactly HQ's name.
++-- v49: a vendor renamed to a removed one's name brings its own counts (#174).
++create or replace function mog.editor_apply_ops(p_slug text, p_ops jsonb)
++returns void
++language plpgsql volatile security definer
++set search_path = ''
++as $$
++declare
++  op    jsonb;
++  v_t   text;
++  v_b   jsonb;
++  v_a   jsonb;
++  v_row jsonb;
++  v_cur jsonb;
++  v_bad text;
++  v_old text[];
++begin
++  -- Items that hold such a row already stay editable: only a new one is refused.
++  v_old := array(select r.item_id from mog.pick_rows_astray(p_slug) r);
++  for op in select e from jsonb_array_elements(p_ops) e loop
++    if jsonb_typeof(op) <> 'object' then
++      raise exception 'BAD_OP: %', left(op::text, 200);
++    end if;
++    if op ? 'shift' then
++      if op ->> 'shift' is distinct from 'items' or jsonb_typeof(op -> 'from') is distinct from 'number' then
++        raise exception 'BAD_OP: %', left(op::text, 200);
++      end if;
++      update mog.items set seq = seq + 1 where slug = p_slug and seq >= (op ->> 'from')::integer;
++      continue;
++    end if;
++    -- An area renamed (schema v8): its pick rows follow (on update cascade).
++    -- A vendor renamed (schema v15): its items' main vendor, its pick rows
++    -- and HQ's remembered names follow the same way; its name in the items'
++    -- vendor lists, the store's counts, "just today" edits, override day
++    -- picks and presence are renamed here. An item counted under both names:
++    -- the renamed vendor's number counts, the other waits, unread (v49).
++    if op ? 'rename' then
++      if coalesce(op ->> 'rename', '') not in ('areas', 'vendors') or jsonb_typeof(op -> 'from') is distinct from 'string'
++         or jsonb_typeof(op -> 'to') is distinct from 'string' then
++        raise exception 'BAD_OP: %', left(op::text, 200);
++      end if;
++      if op ->> 'rename' = 'areas' then
++        if not exists (select 1 from mog.areas a where a.slug = p_slug and a.name = op ->> 'from') then
++          raise exception 'CONFLICT: areas % has changed', op ->> 'from';
++        end if;
++        if exists (select 1 from mog.areas a where a.slug = p_slug and a.name <> op ->> 'from'
++                      and lower(a.name) = lower(op ->> 'to')) then
++          raise exception 'CONFLICT: areas % is already there', op ->> 'to';
++        end if;
++        update mog.areas set name = op ->> 'to' where slug = p_slug and name = op ->> 'from';
++        continue;
++      end if;
++      if not exists (select 1 from mog.vendors v where v.slug = p_slug and v.name = op ->> 'from') then
++        raise exception 'CONFLICT: vendors % has changed', op ->> 'from';
++      end if;
++      if exists (select 1 from mog.vendors v where v.slug = p_slug and v.name <> op ->> 'from'
++                    and lower(v.name) = lower(op ->> 'to')) then
++        raise exception 'CONFLICT: vendors % is already there', op ->> 'to';
++      end if;
++      update mog.vendors set name = op ->> 'to' where slug = p_slug and name = op ->> 'from';
++      update mog.items set eligible_vendors = array_replace(eligible_vendors, op ->> 'from', op ->> 'to')
++       where slug = p_slug and (op ->> 'from') = any (eligible_vendors);
++      -- The two numbers change places, so Undo changes them back; a blank takes no number's place.
++      update mog.counts k
++         set on_hand = o.on_hand, counted_by = o.counted_by, updated_at = o.updated_at
++        from mog.counts o
++       where k.slug = p_slug and o.slug = p_slug and o.cycle_date = k.cycle_date and o.item_id = k.item_id
++         and ((k.vendor = op ->> 'from' and o.vendor = op ->> 'to' and k.on_hand is not null)
++              or (k.vendor = op ->> 'to' and o.vendor = op ->> 'from' and o.on_hand is not null));
++      update mog.counts k set vendor = op ->> 'to'
++       where k.slug = p_slug and k.vendor = op ->> 'from'
++         and not exists (select 1 from mog.counts c where c.slug = p_slug and c.cycle_date = k.cycle_date
++                            and c.vendor = op ->> 'to' and c.item_id = k.item_id);
++      update mog.quick_edits set vendor = op ->> 'to' where slug = p_slug and vendor = op ->> 'from';
++      update mog.store_state
++         set vendor_picks = (vendor_picks - (op ->> 'from')) || jsonb_build_object(op ->> 'to', vendor_picks -> (op ->> 'from'))
++       where slug = p_slug and vendor_picks ? (op ->> 'from');
++      update mog.presence set vendor = op ->> 'to' where slug = p_slug and vendor = op ->> 'from';
++      perform mog.hq_links_follow(p_slug, op ->> 'from', op ->> 'to');
++      continue;
++    end if;
++
++    v_t := op ->> 't';
++    v_b := nullif(op -> 'before', 'null'::jsonb);
++    v_a := nullif(op -> 'after',  'null'::jsonb);
++    v_row := coalesce(v_a, v_b);
++    if v_row is null or v_t is null or v_t not in ('items', 'pickRows', 'vendors', 'areas') then
++      raise exception 'BAD_OP: %', left(op::text, 200);
++    end if;
++    if v_a is not null and v_b is not null and mog.editor_ident(v_t, v_a) is distinct from mog.editor_ident(v_t, v_b) then
++      raise exception 'BAD_OP: before and after are different rows';
++    end if;
++
++    v_cur := mog.editor_current(p_slug, v_t, v_row);
++    if v_b is null then
++      if v_cur is not null then
++        raise exception 'CONFLICT: % % is already there', v_t, mog.editor_ident(v_t, v_row);
++      end if;
++    elsif v_cur is null or not mog.editor_fields_match(v_t, v_cur, v_b) then
++      raise exception 'CONFLICT: % % has changed', v_t, mog.editor_ident(v_t, v_row);
++    end if;
++
++    if v_t = 'items' then
++      if v_a is not null then
++        select x into v_bad from unnest(mog.json_text_array(v_a -> 'eligible')) x
++         where not exists (select 1 from mog.vendors v where v.slug = p_slug and v.name = x) limit 1;
++        if v_bad is not null then
++          raise exception 'Vendor "%" is not listed', v_bad;
++        end if;
++        -- v21: a route's vendor is one of the store's, and its place is a place.
++        if nullif(v_a ->> 'whVendor', '') is not null
++           and not exists (select 1 from mog.vendors v where v.slug = p_slug and v.name = v_a ->> 'whVendor') then
++          raise exception 'Vendor "%" is not listed', v_a ->> 'whVendor';
++        end if;
++        if nullif(v_a ->> 'whPlace', '') is not null
++           and not exists (select 1 from mog.wh_locations l where l.id = (v_a ->> 'whPlace')::bigint) then
++          raise exception 'REJECTED: that place isn''t in the warehouse any more';
++        end if;
++      end if;
++      if v_a is null then
++        delete from mog.items where slug = p_slug and item_id = v_b ->> 'id';
++      elsif v_b is null then
++        insert into mog.items (slug, item_id, name, primary_vendor, pack, par, active, use_mult,
++                               notes, sku, category, eligible_vendors, seq, lto, wh_product, wh_place, wh_vendor)
++        values (p_slug, v_a ->> 'id', coalesce(v_a ->> 'name', ''), nullif(v_a ->> 'primaryVendor', ''),
++                coalesce(v_a ->> 'pack', ''), (v_a ->> 'par')::numeric,
++                coalesce((v_a ->> 'active')::boolean, true), coalesce((v_a ->> 'useMult')::boolean, true),
++                coalesce(v_a ->> 'notes', ''), coalesce(v_a ->> 'sku', ''), coalesce(v_a ->> 'category', ''),
++                mog.json_text_array(v_a -> 'eligible'),
++                coalesce((v_a ->> 'seq')::integer,
++                         (select coalesce(max(i.seq), 0) + 1 from mog.items i where i.slug = p_slug)),
++                nullif(v_a ->> 'lto', ''), (v_a ->> 'whProduct')::bigint,
++                (nullif(v_a ->> 'whPlace', ''))::bigint, nullif(v_a ->> 'whVendor', ''));
++      else
++        update mog.items
++           set name = coalesce(v_a ->> 'name', ''), primary_vendor = nullif(v_a ->> 'primaryVendor', ''),
++               pack = coalesce(v_a ->> 'pack', ''), par = (v_a ->> 'par')::numeric,
++               active = coalesce((v_a ->> 'active')::boolean, true), use_mult = coalesce((v_a ->> 'useMult')::boolean, true),
++               notes = coalesce(v_a ->> 'notes', ''), sku = coalesce(v_a ->> 'sku', ''),
++               category = coalesce(v_a ->> 'category', ''), eligible_vendors = mog.json_text_array(v_a -> 'eligible'),
++               lto = nullif(v_a ->> 'lto', ''), wh_product = (v_a ->> 'whProduct')::bigint,
++               wh_place = (nullif(v_a ->> 'whPlace', ''))::bigint, wh_vendor = nullif(v_a ->> 'whVendor', '')
++         where slug = p_slug and item_id = v_a ->> 'id';
++      end if;
++
++    elsif v_t = 'pickRows' then
++      if v_a is null then
++        delete from mog.pick_rows where slug = p_slug and vendor = v_b ->> 'vendor' and item_id = v_b ->> 'id';
++      elsif v_b is null then
++        insert into mog.pick_rows (slug, vendor, item_id, area, shelf_order, seq)
++        values (p_slug, v_a ->> 'vendor', v_a ->> 'id', nullif(v_a ->> 'area', ''), (v_a ->> 'shelfOrder')::numeric,
++                coalesce((v_a ->> 'seq')::integer,
++                         (select coalesce(max(p.seq), 0) + 1 from mog.pick_rows p where p.slug = p_slug)));
++      else
++        update mog.pick_rows
++           set area = nullif(v_a ->> 'area', ''), shelf_order = (v_a ->> 'shelfOrder')::numeric,
++               seq = coalesce((v_a ->> 'seq')::integer, seq)
++         where slug = p_slug and vendor = v_a ->> 'vendor' and item_id = v_a ->> 'id';
++      end if;
++
++    elsif v_t = 'vendors' then
++      if v_a is null then
++        -- v44: its rows and its name on the cards go by their own ops first;
++        -- what's left came from someone else.
++        if exists (select 1 from mog.pick_rows p where p.slug = p_slug and p.vendor = v_b ->> 'name')
++           or exists (select 1 from mog.items i where i.slug = p_slug and (v_b ->> 'name') = any (i.eligible_vendors)) then
++          raise exception 'CONFLICT: vendors % has items on it', v_b ->> 'name';
++        end if;
++        delete from mog.vendors where slug = p_slug and name = v_b ->> 'name';
++      elsif v_b is null then
++        insert into mog.vendors (slug, name, mults, cutoff, contact, me_name)
++        values (p_slug, v_a ->> 'name',
++                array(select m.x::numeric from jsonb_array_elements_text(coalesce(v_a -> 'mults', '[0,0,0,0,0,0,0]')) with ordinality m(x, o) order by m.o),
++                nullif(v_a ->> 'cutoff', ''), mog.vendor_contact_clean(v_a -> 'contact'),
++                mog.vendor_me_name_clean(v_a ->> 'meName'));
++        delete from mog.hq_vendor_links k where k.slug = p_slug and k.gives_way and lower(k.hq_name) = lower(v_a ->> 'name');
++      else
++        update mog.vendors
++           set mults = array(select m.x::numeric from jsonb_array_elements_text(coalesce(v_a -> 'mults', '[0,0,0,0,0,0,0]')) with ordinality m(x, o) order by m.o),
++               cutoff = nullif(v_a ->> 'cutoff', ''),
++               contact = mog.vendor_contact_clean(v_a -> 'contact'),
++               me_name = mog.vendor_me_name_clean(v_a ->> 'meName')
++         where slug = p_slug and name = v_a ->> 'name';
++      end if;
++
++    else   -- areas
++      if v_a is null then
++        if exists (select 1 from mog.pick_rows p where p.slug = p_slug and p.area = v_b ->> 'name') then
++          raise exception 'CONFLICT: areas % has items in it', v_b ->> 'name';
++        end if;
++        delete from mog.areas where slug = p_slug and name = v_b ->> 'name';
++      elsif v_b is null then
++        insert into mog.areas (slug, name, ord) values (p_slug, v_a ->> 'name', (v_a ->> 'ord')::numeric);
++      else
++        update mog.areas set ord = (v_a ->> 'ord')::numeric where slug = p_slug and name = v_a ->> 'name';
++      end if;
++    end if;
++  end loop;
++
++  -- v44: another editor changed the item meanwhile, or an Undo puts a row
++  -- back after its vendor came off. The detail is the item, for Undo.
++  select 'pickRows ' || r.vendor || ' / ' || r.item_id, r.item_id into v_bad, v_t
++    from mog.pick_rows_astray(p_slug) r where r.item_id <> all (v_old) limit 1;
++  if v_bad is not null then
++    raise exception 'CONFLICT: % is not on the item any more', v_bad using detail = v_t;
++  end if;
++end;
++$$;
++
++-- ---------------------------------------------------------------------
++-- Privileges: lock the internals. No new public entry point.
++-- ---------------------------------------------------------------------
++
++revoke all on all tables    in schema mog from public, anon, authenticated;
++revoke all on all functions in schema mog from public, anon, authenticated;
++
++notify pgrst, 'reload schema';
+diff --git a/supabase/tests/check_api.sh b/supabase/tests/check_api.sh
+index 07f6e59e494d96a2250b589ea6e93ed98b49d635..6ffaefe380653b8c5df12669c836f94a761771af 100644
+--- a/supabase/tests/check_api.sh
++++ b/supabase/tests/check_api.sh
+@@ -355,6 +355,8 @@ check "v47 helper: store_unarchive not exposed"     404 ''   -X POST "${J[@]}" -
+ # schema v48 (no new entry point: a vendor's old name in a count save and in the 10-second read)
+ check "v48 helper: vendor_now not exposed"          404 ''   -X POST "${J[@]}" -d '{"p_slug":"rpr","p_name":"x"}' "$(rpc vendor_now)"
+ 
++# schema v49: no new entry point (mog.editor_apply_ops replaced, same signature: its v15 probe holds)
++
+ echo "---"
+ echo "$pass passed, $fail failed"
+ [ "$fail" -eq 0 ]
+diff --git a/supabase/tests/plants_v49.json b/supabase/tests/plants_v49.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..35c6f077b23773b9df69dc92ac8afc755bdba9c4
+--- /dev/null
++++ b/supabase/tests/plants_v49.json
+@@ -0,0 +1,85 @@
++{
++  "smoke": "smoke_v49.sql",
++  "plants": [
++    {
++      "name": "the rule before v49: the number under the new name keeps its place",
++      "file": "schema_v49.sql",
++      "old": "      update mog.counts k\n         set on_hand = o.on_hand, counted_by = o.counted_by, updated_at = o.updated_at\n        from mog.counts o\n       where k.slug = p_slug and o.slug = p_slug and o.cycle_date = k.cycle_date and o.item_id = k.item_id\n         and ((k.vendor = op ->> 'from' and o.vendor = op ->> 'to' and k.on_hand is not null)\n              or (k.vendor = op ->> 'to' and o.vendor = op ->> 'from' and o.on_hand is not null));\n",
++      "new": "",
++      "count": 1,
++      "row": "counted on both: the number of the list that stays counts"
++    },
++    {
++      "name": "a blank on the list that stays takes the place of the only number",
++      "file": "schema_v49.sql",
++      "old": "and o.vendor = op ->> 'to' and k.on_hand is not null)\n              or (k.vendor = op ->> 'to' and o.vendor = op ->> 'from' and o.on_hand is not null));",
++      "new": "and o.vendor = op ->> 'to')\n              or (k.vendor = op ->> 'to' and o.vendor = op ->> 'from'));",
++      "count": 1,
++      "row": "cleared again on the list that stays: the only number there is still counts"
++    },
++    {
++      "name": "a blank wipes the number and nothing waits",
++      "file": "schema_v49.sql",
++      "old": "and o.vendor = op ->> 'from' and o.on_hand is not null));",
++      "new": "and o.vendor = op ->> 'from'));",
++      "count": 1,
++      "row": "cleared again on the list that stays: the only number there is still counts"
++    },
++    {
++      "name": "the removed one's number is lost, not kept waiting",
++      "file": "schema_v49.sql",
++      "old": "((k.vendor = op ->> 'from' and o.vendor = op ->> 'to' and k.on_hand is not null)\n              or (k.vendor = op ->> 'to' and o.vendor = op ->> 'from' and o.on_hand is not null));",
++      "new": "(k.vendor = op ->> 'to' and o.vendor = op ->> 'from' and o.on_hand is not null);",
++      "count": 1,
++      "row": "Undo of the renames and the removals"
++    },
++    {
++      "name": "another store's number comes over",
++      "file": "schema_v49.sql",
++      "old": "where k.slug = p_slug and o.slug = p_slug and o.cycle_date",
++      "new": "where k.slug = p_slug and o.cycle_date",
++      "count": 1,
++      "row": "counted on one of the two: that number, and nothing waits"
++    },
++    {
++      "name": "another store's numbers change places too",
++      "file": "schema_v49.sql",
++      "old": "where k.slug = p_slug and o.slug = p_slug and o.cycle_date",
++      "new": "where o.slug = k.slug and o.cycle_date",
++      "count": 1,
++      "row": "another store with the same vendors: nothing changes there"
++    },
++    {
++      "name": "a number crosses days",
++      "file": "schema_v49.sql",
++      "old": "o.slug = p_slug and o.cycle_date = k.cycle_date and o.item_id",
++      "new": "o.slug = p_slug and o.item_id",
++      "count": 1,
++      "row": "the day before the same way, and no number crosses days"
++    },
++    {
++      "name": "only the newest day's numbers change places",
++      "file": "schema_v49.sql",
++      "old": "where k.slug = p_slug and o.slug = p_slug and o.cycle_date",
++      "new": "where k.cycle_date = (select max(d.cycle_date) from mog.counts d where d.slug = p_slug) and k.slug = p_slug and o.slug = p_slug and o.cycle_date",
++      "count": 1,
++      "row": "the day before the same way, and no number crosses days"
++    },
++    {
++      "name": "who counted stays behind",
++      "file": "schema_v49.sql",
++      "old": "counted_by = o.counted_by, ",
++      "new": "",
++      "count": 1,
++      "row": "counted on both: the number of the list that stays counts"
++    },
++    {
++      "name": "when it was counted stays behind",
++      "file": "schema_v49.sql",
++      "old": ", updated_at = o.updated_at",
++      "new": "",
++      "count": 1,
++      "row": "counted on both: the number of the list that stays counts"
++    }
++  ]
++}
+diff --git a/supabase/tests/smoke_v15.sql b/supabase/tests/smoke_v15.sql
+index 04c1a45e7259cc6ff45167e3782e2bc5797f6aed..926eeee6ceadff87a61561f6452ab92e6300a38f 100644
+--- a/supabase/tests/smoke_v15.sql
++++ b/supabase/tests/smoke_v15.sql
+@@ -3,8 +3,8 @@
+ -- =====================================================================
+ -- Throwaway store 'zztest15', so no real store is touched: a vendor
+ -- renamed in the editor's changes takes its items' main vendor and vendor
+--- lists, its pick rows, the store's counts (one already under the new name
+--- keeps its place), its "just today" edits, the override's day picks,
++-- lists, its pick rows, the store's counts (one counted under both
++-- names is the renamed vendor's, v49), its "just today" edits, day picks,
+ -- presence and HQ's remembered name along, and phones see the new name;
+ -- Undo renames it all back; a change of capitals is a rename; a name
+ -- another vendor has, a vendor that isn't there and an unknown rename kind
+@@ -92,9 +92,9 @@ begin
+     (select count(*) = 2 from mog.pick_rows where slug = 'zztest15' and vendor = 'B&T Distribution')
+       and not exists (select 1 from mog.pick_rows where slug = 'zztest15' and vendor = 'B&T')
+       and (select area = 'Dry Storage' and shelf_order = 30 from mog.pick_rows where slug = 'zztest15' and vendor = 'B&T Distribution' and item_id = 'ITEM-0003'), null);
+-  perform pg_temp.chk('rename: today''s counts move; one already under the new name keeps its place',
+-    pg_temp.cnt('B&T Distribution', 'ITEM-0001') = 2 and pg_temp.cnt('B&T Distribution', 'ITEM-0003') = 5
+-      and pg_temp.cnt('B&T', 'ITEM-0003') = 1 and pg_temp.cnt('B&T', 'ITEM-0001') is null and pg_temp.cnt('Sysco', 'ITEM-0001') = 4,
++  perform pg_temp.chk('rename: today''s counts move; one counted under both names is the renamed vendor''s (v49)',
++    pg_temp.cnt('B&T Distribution', 'ITEM-0001') = 2 and pg_temp.cnt('B&T Distribution', 'ITEM-0003') = 1
++      and pg_temp.cnt('B&T', 'ITEM-0003') = 5 and pg_temp.cnt('B&T', 'ITEM-0001') is null and pg_temp.cnt('Sysco', 'ITEM-0001') = 4,
+     (select jsonb_agg(jsonb_build_array(vendor, item_id, on_hand) order by vendor, item_id) from mog.counts where slug = 'zztest15'));
+   perform pg_temp.chk('rename: the "just today" edit, the override''s day pick and presence follow',
+     (select vendor = 'B&T Distribution' from mog.quick_edits where slug = 'zztest15')
+diff --git a/supabase/tests/smoke_v49.sql b/supabase/tests/smoke_v49.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..704bd82c27d6a2ba0dbe49a2f80906e8beea1582
+--- /dev/null
++++ b/supabase/tests/smoke_v49.sql
+@@ -0,0 +1,195 @@
++-- =====================================================================
++-- MOG schema v49 — smoke test (run AFTER schema_v49.sql)
++-- =====================================================================
++-- Audit #174: a duplicate vendor removed and the other one given its name, on
++-- a day that is being counted, on throwaway stores 'zztest49...' made in this
++-- run. "Elpis" is the duplicate, counted by Ana; "Elpis Foods" stays, counted
++-- by Ben. Checks:
++--   * counted on both lists: Ben's number counts, for the phone and the night
++--     too, Ana's waits under the old name, each with who counted and when;
++--   * counted on one of the two: that number. One cleared again is none, on
++--     either list; 0 is a number;
++--   * the day before the same way, and no number crosses days;
++--   * another store with the same vendors: nothing changes, nothing comes over;
++--   * a count for the old name after it leaves what waits there alone;
++--   * renamed again the same day, to another removed one's name;
++--   * Undo of all of it, last first: each number is back where it was typed;
++--   * removed and renamed in one save;
++--   * privileges: the rename step isn't open to the public key.
++--
++-- Not covered: Undo for an item counted only on the removed one's list, the
++-- known limit in schema_v49.sql.
++--
++-- Rolls itself back, as smoke_v25 on do: every write happens inside one
++-- inner block that ends by raising 'mog_smoke49_rollback', which undoes all
++-- of it; the results ride out in that error's detail.
++-- Every row should say PASS; the last row proves nothing was kept.
++-- =====================================================================
++
++select set_config('mog.smoke49', '[]', false);
++
++create or replace function pg_temp.chk(p_name text, p_ok boolean, p_detail jsonb default null)
++returns void language sql as $$
++  select set_config('mog.smoke49',
++    (current_setting('mog.smoke49')::jsonb || jsonb_build_array(jsonb_build_object(
++      'check_name', p_name, 'ok', coalesce(p_ok, false), 'detail', left(coalesce(p_detail::text, ''), 300))))::text,
++    false);
++$$;
++
++-- What Manage sends: a rename, and a vendor removed.
++create or replace function pg_temp.ren49(p_from text, p_to text)
++returns jsonb language sql as $$
++  select jsonb_build_object('rename', 'vendors', 'from', p_from, 'to', p_to);
++$$;
++create or replace function pg_temp.gone49(p_name text)
++returns jsonb language sql as $$
++  select jsonb_build_object('t', 'vendors', 'before', mog.editor_current('zztest49', 'vendors', jsonb_build_object('name', p_name)), 'after', null);
++$$;
++
++-- Where item n's counts of a day are, who counted and how long ago: 'Elpis=3 Ana 9m'.
++create or replace function pg_temp.at49(p_n int, p_day date, p_slug text default 'zztest49')
++returns text language sql as $$
++  select string_agg(k.vendor || '=' || coalesce(k.on_hand::text, 'blank') || ' ' || coalesce(k.counted_by, '-')
++                    || ' ' || round(extract(epoch from now() - k.updated_at) / 60) || 'm', ', ' order by k.vendor collate "C")
++    from mog.counts k where k.slug = p_slug and k.cycle_date = p_day and k.item_id = 'ITEM-' || lpad(p_n::text, 4, '0');
++$$;
++-- The ones Undo puts back exactly: every item counted on the list that stays.
++create or replace function pg_temp.all49(p_day date)
++returns text[] language sql as $$
++  select array[pg_temp.at49(1, p_day), pg_temp.at49(3, p_day), pg_temp.at49(5, p_day), pg_temp.at49(6, p_day),
++               pg_temp.at49(7, p_day), pg_temp.at49(8, p_day), pg_temp.at49(1, p_day - 1)];
++$$;
++create or replace function pg_temp.one49(p_n int, p_on_hand numeric)
++returns jsonb language sql as $$
++  select jsonb_build_array(jsonb_build_object('id', 'ITEM-' || lpad(p_n::text, 4, '0'), 'onHand', p_on_hand));
++$$;
++
++do $$
++declare
++  store jsonb := jsonb_build_object('concept', 'leid', 'side', 'BOH', 'site', 'ZZ Smoke 49', 'slug', 'zztest49',
++                                    'abbr', 'ZZ49B', 'timeZone', 'America/New_York', 'address', '1 Test St',
++                                    'pin', '61491', 'gmEmail', '', 'isTest', true);
++  tok   text;     -- HQ's session
++  ed    text;     -- Manage's, at zztest49
++  ph    text;     -- a phone's, there too
++  v_day date;
++  v_was text[];   -- all49 before anything is removed
++  c     bigint[]; -- the changes, first to last
++  r     jsonb;
++  r2    jsonb;
++  v_ok  boolean;
++  v_out text;
++begin
++  if exists (select 1 from mog.stores where slug like 'zztest49%')
++     or exists (select 1 from mog.hq_users where name like 'zz smoke 49%') then
++    raise exception 'smoke_v49: a zztest49 store or a zz smoke 49 HQ person already exists; this file never keeps one, so look before running';
++  end if;
++
++  begin
++    insert into mog.hq_users (name, roles) values ('zz smoke 49', '{hq}');
++    tok := mog.hq_new_session('zz smoke 49') -> 'data' ->> 'token';
++    v_ok := (public.mog_hq_stores(tok, 'create', store) ->> 'ok')::boolean
++        and (public.mog_hq_stores(tok, 'create', store || '{"site": "ZZ Smoke 49x", "slug": "zztest49x", "abbr": "ZZ49X", "pin": "61492"}') ->> 'ok')::boolean;
++    insert into mog.vendors (slug, name, mults)
++      select 'zztest49', n, array_fill(1::numeric, array[7]) from unnest(array['Elpis', 'Elpis Foods', 'Elpis Wholesale']) n;
++    insert into mog.items (slug, item_id, name, seq) select 'zztest49', 'ITEM-' || lpad(n::text, 4, '0'), 'Item ' || n, n from generate_series(1, 8) n;
++    ed := public.mog_editor_login('zztest49', '61491') -> 'data' ->> 'token';
++    ph := public.mog_login('zztest49', '61491') -> 'data' ->> 'token';
++    v_day := (select st.cycle_date from mog.store_state st where st.slug = 'zztest49');
++
++    -- Item 2 only Ana's, 3 only Ben's, 4 and 5 cleared again on one list, 8 on
++    -- one list the day before and on the other today.
++    r := public.mog_save_counts2(ph, v_day, 'Elpis', pg_temp.one49(1, 3) || pg_temp.one49(2, 3) || pg_temp.one49(4, 3)
++                                                     || pg_temp.one49(5, null) || pg_temp.one49(6, 3) || pg_temp.one49(7, 3), 'Ana');
++    r := public.mog_save_counts2(ph, v_day, 'Elpis Foods', pg_temp.one49(1, 7) || pg_temp.one49(3, 7) || pg_temp.one49(4, null)
++                                                           || pg_temp.one49(5, 7) || pg_temp.one49(6, 0) || pg_temp.one49(7, 7) || pg_temp.one49(8, 7), 'Ben');
++    r := public.mog_save_counts2(ph, v_day, 'Elpis Wholesale', pg_temp.one49(7, 5), 'Cal');
++    r := public.mog_save_counts2(ph, v_day - 1, 'Elpis', pg_temp.one49(1, 2) || pg_temp.one49(8, 2), 'Ana');
++    r := public.mog_save_counts2(ph, v_day - 1, 'Elpis Foods', pg_temp.one49(1, 6), 'Ben');
++    insert into mog.counts (slug, cycle_date, vendor, item_id, on_hand, counted_by) values
++      ('zztest49x', v_day, 'Elpis', 'ITEM-0001', 11, 'Dee'), ('zztest49x', v_day, 'Elpis Foods', 'ITEM-0001', 12, 'Dee'),
++      ('zztest49x', v_day, 'Elpis', 'ITEM-0003', 11, 'Dee');
++    update mog.counts set updated_at = now() - case counted_by when 'Ana' then interval '9 minutes' when 'Ben' then interval '5 minutes' else interval '12 minutes' end
++     where slug = 'zztest49';
++    v_was := pg_temp.all49(v_day);
++    perform pg_temp.chk('setup: two stores, a phone and Manage signed in, counted on both lists',
++      v_ok and ed is not null and v_was[1] = 'Elpis=3 Ana 9m, Elpis Foods=7 Ben 5m' and v_was[7] = 'Elpis=2 Ana 9m, Elpis Foods=6 Ben 5m', to_jsonb(v_was));
++
++    -- ---- The duplicate removed, the other one given its name ----
++    r := public.mog_editor_apply(ed, 'smoke', 'GM', jsonb_build_array(pg_temp.gone49('Elpis')));
++    c := array[(r -> 'data' ->> 'changeId')::bigint];
++    r := public.mog_editor_apply(ed, 'smoke', 'GM', jsonb_build_array(pg_temp.ren49('Elpis Foods', 'Elpis')));
++    c := c || (r -> 'data' ->> 'changeId')::bigint;
++    perform pg_temp.chk('counted on both: the number of the list that stays counts, the removed one''s waits under the old name, each with who and when',
++      pg_temp.at49(1, v_day) = 'Elpis=7 Ben 5m, Elpis Foods=3 Ana 9m', to_jsonb(pg_temp.at49(1, v_day)));
++    r := public.mog_snapshot2(ph, null, 'smoke49-phone-a', 'Ben', 'Elpis');
++    r2 := mog.snapshot_json('zztest49', 'sync', null);
++    perform pg_temp.chk('the phone''s list and the night read that number',
++      r -> 'data' -> 'counts' @> '[{"vendor": "Elpis", "id": "ITEM-0001", "onHand": 7}]' and r2 -> 'data' -> 'counts' @> '[{"vendor": "Elpis", "id": "ITEM-0001", "onHand": 7}]',
++      r2 -> 'data' -> 'counts');
++    perform pg_temp.chk('counted on one of the two: that number, and nothing waits',
++      pg_temp.at49(2, v_day) = 'Elpis=3 Ana 9m' and pg_temp.at49(3, v_day) = 'Elpis=7 Ben 5m', to_jsonb(array[pg_temp.at49(2, v_day), pg_temp.at49(3, v_day)]));
++    perform pg_temp.chk('cleared again on the list that stays: the only number there is still counts',
++      pg_temp.at49(4, v_day) = 'Elpis=3 Ana 9m, Elpis Foods=blank Ben 5m', to_jsonb(pg_temp.at49(4, v_day)));
++    perform pg_temp.chk('cleared again on the removed one''s: it doesn''t hide the other number',
++      pg_temp.at49(5, v_day) = 'Elpis=7 Ben 5m, Elpis Foods=blank Ana 9m', to_jsonb(pg_temp.at49(5, v_day)));
++    perform pg_temp.chk('0 on the list that stays is a number',
++      pg_temp.at49(6, v_day) = 'Elpis=0 Ben 5m, Elpis Foods=3 Ana 9m', to_jsonb(pg_temp.at49(6, v_day)));
++    perform pg_temp.chk('the day before the same way, and no number crosses days',
++      pg_temp.at49(1, v_day - 1) = 'Elpis=6 Ben 5m, Elpis Foods=2 Ana 9m' and pg_temp.at49(8, v_day - 1) = 'Elpis=2 Ana 9m' and pg_temp.at49(8, v_day) = 'Elpis=7 Ben 5m',
++      to_jsonb(array[pg_temp.at49(1, v_day - 1), pg_temp.at49(8, v_day - 1), pg_temp.at49(8, v_day)]));
++    perform pg_temp.chk('another store with the same vendors: nothing changes there',
++      pg_temp.at49(1, v_day, 'zztest49x') = 'Elpis=11 Dee 0m, Elpis Foods=12 Dee 0m' and pg_temp.at49(3, v_day, 'zztest49x') = 'Elpis=11 Dee 0m',
++      to_jsonb(array[pg_temp.at49(1, v_day, 'zztest49x'), pg_temp.at49(3, v_day, 'zztest49x')]));
++
++    -- ---- After it ----
++    r := public.mog_save_counts2(ph, v_day, 'Elpis Foods', pg_temp.one49(3, 8), 'Ben');
++    r := public.mog_save_counts2(ph, v_day, 'Elpis Foods', pg_temp.one49(6, 1), 'Ben');
++    perform pg_temp.chk('a count for the old name after it goes under the new one, and what waits there stays',
++      pg_temp.at49(3, v_day) = 'Elpis=8 Ben 0m' and pg_temp.at49(6, v_day) = 'Elpis=1 Ben 0m, Elpis Foods=3 Ana 9m', to_jsonb(array[pg_temp.at49(3, v_day), pg_temp.at49(6, v_day)]));
++    r := public.mog_editor_apply(ed, 'smoke', 'GM', jsonb_build_array(pg_temp.gone49('Elpis Wholesale')));
++    c := c || (r -> 'data' ->> 'changeId')::bigint;
++    r := public.mog_editor_apply(ed, 'smoke', 'GM', jsonb_build_array(pg_temp.ren49('Elpis', 'Elpis Wholesale')));
++    c := c || (r -> 'data' ->> 'changeId')::bigint;
++    perform pg_temp.chk('renamed again, to another removed one''s name: still the number of the list that stays',
++      pg_temp.at49(7, v_day) = 'Elpis=5 Cal 12m, Elpis Foods=3 Ana 9m, Elpis Wholesale=7 Ben 5m', to_jsonb(pg_temp.at49(7, v_day)));
++
++    -- ---- Undo, last first ----
++    v_ok := true;
++    for i in reverse 4 .. 1 loop
++      r := public.mog_editor_undo(ed, c[i], 'GM');
++      v_ok := v_ok and (r ->> 'ok')::boolean;
++    end loop;
++    v_was[2] := 'Elpis Foods=8 Ben 0m';                    -- the two counted since
++    v_was[4] := 'Elpis=3 Ana 9m, Elpis Foods=1 Ben 0m';
++    perform pg_temp.chk('Undo of the renames and the removals: each number is back on the list it was typed on, with who and when',
++      v_ok and pg_temp.all49(v_day) = v_was, to_jsonb(pg_temp.all49(v_day)));
++    r := public.mog_editor_apply(ed, 'smoke', 'GM', jsonb_build_array(pg_temp.gone49('Elpis'), pg_temp.ren49('Elpis Foods', 'Elpis')));
++    perform pg_temp.chk('removed and renamed in one save: the same', (r ->> 'ok')::boolean and pg_temp.at49(1, v_day) = 'Elpis=7 Ben 5m, Elpis Foods=3 Ana 9m', r);
++
++    -- ---- Privileges ----
++    perform pg_temp.chk('anon: the rename step isn''t open to the public key; Manage''s save still is',
++      not has_function_privilege('anon', 'mog.editor_apply_ops(text, jsonb)', 'execute')
++        and has_function_privilege('anon', 'public.mog_editor_apply(text, text, text, jsonb)', 'execute'), null);
++
++    -- Undo every write above; the results leave in the error's detail.
++    raise exception 'mog_smoke49_rollback' using detail = current_setting('mog.smoke49');
++  exception when raise_exception then
++    if sqlerrm <> 'mog_smoke49_rollback' then raise; end if;
++    get stacked diagnostics v_out = pg_exception_detail;
++    perform set_config('mog.smoke49', v_out, false);
++  end;
++
++  perform pg_temp.chk('rollback: nothing kept',
++    not exists (select 1 from mog.stores where slug like 'zztest49%')
++      and not exists (select 1 from mog.vendors where slug like 'zztest49%')
++      and not exists (select 1 from mog.counts where slug like 'zztest49%')
++      and not exists (select 1 from mog.change_log where slug like 'zztest49%')
++      and not exists (select 1 from mog.hq_users where name like 'zz smoke 49%'), null);
++end;
++$$;
++
++select e.n::int as n, case when (e.c ->> 'ok')::boolean then 'PASS' else 'FAIL' end as result,
++       e.c ->> 'check_name' as check_name, e.c ->> 'detail' as detail
++  from jsonb_array_elements(current_setting('mog.smoke49')::jsonb) with ordinality as e(c, n)
++ order by e.n;
+diff --git a/tests/fake_supabase.js b/tests/fake_supabase.js
+index 252b724c6f6c6d517b0088b4abb38ce2e7e51277..3bcb00d207f76b1f548203a76640b220e63055b9 100644
+--- a/tests/fake_supabase.js
++++ b/tests/fake_supabase.js
+@@ -1786,9 +1786,10 @@ function hqRolesClean(roles) {
+   return v;
+ }
+ // The rest of schema v15's vendor rename step, outside the catalog tables:
+-// the store's counts (a row already under the new name wins), its "just
+-// today" edits, the override's day picks, presence, and HQ's remembered
+-// names (on update cascade). Called once the ops have applied.
++// the store's counts (counted under both names, the two change places unless
++// the renamed vendor's is blank, v49), its "just today" edits, the override's
++// day picks, presence, and HQ's remembered names (on update cascade). Called
++// once the ops have applied.
+ FakeSupabase.prototype.followVendorRenames = function (slug, s, ops) {
+   const H = this.hqState(), low = v => String(v).toLowerCase();
+   for (const op of ops) {
+@@ -1798,9 +1799,10 @@ FakeSupabase.prototype.followVendorRenames = function (slug, s, ops) {
+     const from = op.from, to = op.to;
+     for (const m of s.counts.values()) {
+       for (const [k, row] of Array.from(m.entries())) {
+-        const k2 = to + '\u0001' + row.id;
+-        if (row.vendor !== from || m.has(k2)) continue;
++        const k2 = to + '\u0001' + row.id, there = m.get(k2);
++        if (row.vendor !== from || (there && row.onHand === null)) continue;
+         m.delete(k);
++        if (there) m.set(k, Object.assign({}, there, { vendor: from }));
+         m.set(k2, Object.assign({}, row, { vendor: to }));
+       }
+     }
+diff --git a/tests/vendor_rename.test.js b/tests/vendor_rename.test.js
+index ad3555860b4c0f1d5cb39ea8eacefe7fe45a556a..9f37dd65193f9ca99c4f38a781243ab4e05be773 100644
+--- a/tests/vendor_rename.test.js
++++ b/tests/vendor_rename.test.js
+@@ -13,9 +13,10 @@
+ //     name is no rename
+ //   - on random stores: only that vendor's name changes, and Undo is exact
+ //   - through the fake: the store's counts, "just today" edits, override day
+-//     picks, presence and HQ's remembered name follow; a count already under
+-//     the new name keeps its place; Undo renames it all back; a taken name is
+-//     a CONFLICT that changes nothing
++//     picks, presence and HQ's remembered name follow; of an item counted
++//     under both names the renamed vendor's number counts, unless it's blank
++//     (v49, smoke_v49.sql); Undo renames it all back; a taken name is a
++//     CONFLICT that changes nothing
+ // Each has a planted-defect control.
+ //
+ // Run bare: node tests/vendor_rename.test.js
+@@ -158,7 +159,8 @@ function checks(text, out) {
+   const s = sb.stores.get('zzr'), cycle = '2026-11-02';
+   s.state = { cycleDate: cycle, dayOfWeek: 'Mon', emergencyOverride: true, vendorPicks: { 'B&T': 3, Sysco: 2 }, todaysLog: [] };
+   sb.upsert(s, cycle, null, [{ vendor: 'B&T', id: 'ITEM-0001', onHand: 2 }, { vendor: 'B&T', id: 'ITEM-0003', onHand: 1 },
+-                             { vendor: 'B&T Distribution', id: 'ITEM-0003', onHand: 5 }, { vendor: 'Sysco', id: 'ITEM-0001', onHand: 4 }], 'Maria');
++                             { vendor: 'B&T Distribution', id: 'ITEM-0003', onHand: 5 }, { vendor: 'Sysco', id: 'ITEM-0001', onHand: 4 },
++                             { vendor: 'B&T', id: 'ITEM-0002', onHand: null }, { vendor: 'B&T Distribution', id: 'ITEM-0002', onHand: 6 }], 'Maria');
+   s.quickEdits = [{ qid: 1, cycle, kind: 'add_today', vendor: 'B&T', id: 'ITEM-0003', active: true, review: 'open' }];
+   s.presence.set('zzdevice01', { name: 'Maria', vendor: 'B&T', seenAt: sb.nowMs });
+   sb.hqState().links.push({ slug: 'zzr', hqName: 'B and T', vendor: 'B&T' });
+@@ -169,8 +171,9 @@ function checks(text, out) {
+   const res = sb.handle('mog_editor_apply', { p_token: ed.data.token, p_label: call.label, p_by: 'Maria', p_ops: call.ops });
+   if (!res.ok) return out.concat(['fake rename: ' + JSON.stringify(res)]);
+   if (!same(sb.handle('mog_editor_get', { p_token: ed.data.token }).data.tables, CE.applyOps(tables0, call.ops))) bad('fake: the store reads what the editor saved');
+-  if (count('B&T Distribution', 'ITEM-0001') !== 2 || count('B&T Distribution', 'ITEM-0003') !== 5 || count('B&T', 'ITEM-0003') !== 1 ||
+-      count('B&T', 'ITEM-0001') !== null || count('Sysco', 'ITEM-0001') !== 4) bad('fake: today\'s counts move; one already under the new name keeps its place', JSON.stringify(Array.from(sb.countsIn(s, cycle).keys())));
++  if (count('B&T Distribution', 'ITEM-0001') !== 2 || count('B&T Distribution', 'ITEM-0003') !== 1 || count('B&T', 'ITEM-0003') !== 5 ||
++      count('B&T Distribution', 'ITEM-0002') !== 6 || count('B&T', 'ITEM-0002') !== null ||
++      count('B&T', 'ITEM-0001') !== null || count('Sysco', 'ITEM-0001') !== 4) bad('fake: today\'s counts move; one counted under both names is the renamed vendor\'s, unless that is blank', JSON.stringify(Array.from(sb.countsIn(s, cycle).values())));
+   if (s.quickEdits[0].vendor !== 'B&T Distribution' || !same(s.state.vendorPicks, { Sysco: 2, 'B&T Distribution': 3 }) ||
+       s.presence.get('zzdevice01').vendor !== 'B&T Distribution') bad('fake: the "just today" edit, the day pick and presence follow', JSON.stringify(s.state.vendorPicks));
+   if (sb.hqLinks().find(l => l.slug === 'zzr').vendor !== 'B&T Distribution') bad('fake: HQ\'s remembered name follows');
