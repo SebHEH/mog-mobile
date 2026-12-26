@@ -47,3 +47,25 @@ Sources only; take one with `git cherry-pick -n <commit>`, then `python build.py
 - Neither has been reviewed. Both change how counts are kept and sent, so the independent review applies.
 - #166: only the server's half was tried, in the fake server. The rule and its traps are in
   `docs/MOG_SessionHandoff_2026_12_25.md` on `main`, "Where to start". #173: nothing tried yet.
+
+## Added 2026-12-26: `r3/` and `r4/`, for what app v0.50.0 left open (#178 to #183)
+
+From the reviews of v0.50.0 (`docs/MOG_Audit_2026_12_22.md`). #166, #168, #169, most of #167 and two of #170 are
+fixed since v0.50.0, so their scripts above are all right there, and the two commits below are in it in another form.
+Run them like the others: `node _preview/r3/s2_overtake.js rprfo .` (`ONLY=1` in front picks one case).
+
+| Audit | Script | wrong on v0.50.0 |
+|---|---|---|
+| #178, a slow save lands after the corrected number | `r3/s2_overtake` | #1 |
+| #179, the phone closes the app with the last save on its way; a number refused all evening, nothing pressed | `r3/s8_killed`; `r4/p2` (`CASES=closedon`) | #0, #1; printed only: the list is empty and nothing is said |
+| #180, "weren't ordered": of both sides at once; when it isn't so; before the answer; covered by the next error; 30 seconds | `r3/s3_more`; `r4/l1`; `r4/l6`; `r4/r_two`; `r4/n2` | #1, #2; #3; #2 (printed only); every "covered after"; #6 |
+| #181, Review while someone else counts; opened with no signal over last night's number | `r3/s12_more`; `r4/n2`, `r4/n3` | #1 (its #4, the app opened anew with no signal, is as it's meant: it asks for the PIN); #5; #3, #4 |
+| #182, small ones | `r3/s3_cursor`, `r3/s9_longlist`, `r3/s8_scroll_names`, `r3/s13_mainvendor`, `r4/l4`, `r4/p3` (`CASES=gone`) | #0; #2, #3; #5; #0; #3 (printed only: the 4 is back); #0 |
+| #183, the full order list on a slow or no signal | `r4/l7` | #0, #1 |
+
+`s7_edges` #2 is a known limit (a look between midnight and the close). `s4_random` (counts, needs `mkfast.js` first:
+`node _preview/r3/mkfast.js .`, then `node _preview/r3/s4_random.js rprfo _preview/r3/fast 1 8`) and `r1_random`
+(the screen against a fresh sign-in, `SEEDS=1,2,3`) play random evenings; use them again after any change to how counts
+are kept or sent. In `r1_random` seed 1 is #182's day picker. `r4/r_two` (last night's number and this morning's on one list, every pair of what
+happens to their two saves) and `r4/r_desk` (random evenings at a computer) want the same `mkfast.js` copy:
+`node _preview/r4/r_two.js rprfo _preview/r3/fast auto,later,back,review,card` and `node _preview/r4/r_desk.js rprfo _preview/r3/fast 1 8`.
