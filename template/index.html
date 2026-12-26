@@ -2742,16 +2742,27 @@
     }
   }
 
-  function enqueueSave_(vendor, items) {
+  // The day a count typed now is for: the one this phone holds, or its own date
+  // once that went past it with no look since (typed the next day with no
+  // signal, it's that day's: audit #167; sendDay_). Known to be over (readOn
+  // null, directOnce_) while this phone's clock is behind: the day after it.
+  function queueDay_() {
+    const held = directCycleDate_();
+    if (held && direct.readOn === null && todayStr_() <= held) return new Date(Date.parse(held) + 864e5).toISOString().slice(0, 10);
+    return held && (todayStr_() <= held || direct.readOn === todayStr_()) ? held : todayStr_();
+  }
+
+  // Answers the id of the entry it's in. day: when these were typed, so a drain
+  // after the nightly close lands in that day. A newer count never waits for an
+  // earlier day than one that waits already: they go in that order.
+  function enqueueSave_(vendor, items, day) {
     const queue = readSaveQueue_();
-    // A queued save remembers its cycle, so a drain after the nightly close
-    // lands in its own day (null before sign-in: the drain saves to the
-    // current cycle).
-    const cycleDate = directCycleDate_();
+    const cycleDate = queue.reduce((d, e) => (e.vendor === vendor && e.cycleDate > d ? e.cycleDate : d), day || queueDay_());
     // Coalesce: if an entry for this vendor (and cycle) already exists,
     // merge by item ID (later wins). This handles the "save fails, KM keeps
     // typing, save fails again" pattern without unbounded growth.
     const existingIdx = queue.findIndex(e => e.vendor === vendor && (e.cycleDate || null) === cycleDate);
+    const id = existingIdx >= 0 ? queue[existingIdx].id : 'save_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
     if (existingIdx >= 0) {
       const merged = {};
       for (const it of queue[existingIdx].items) merged[it.id] = it.onHand;
@@ -2765,7 +2776,7 @@
       delete queue[existingIdx].failed;
     } else {
       queue.push({
-        id: 'save_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
+        id: id,
         vendor: vendor,
         items: items,
         cycleDate: cycleDate,
@@ -2774,6 +2785,7 @@
     }
     writeSaveQueue_(queue);
     refreshBanner_();
+    return id;
   }
 
   // In-flight drain promise. A second caller JOINS the running drain (awaits
@@ -2846,7 +2858,7 @@
         const entry = pendingSaves_(key)[0];
         if (!entry) break;
         if (!toastShown) {
-          showToast(t('syncing'), 'success');
+          showToast(t('syncing'), 'news');
           toastShown = true;
         }
         try {
@@ -2888,14 +2900,12 @@
         // Counts that missed their order: say so instead of "synced".
         showToast(t('syncedLate') + late.join(', '), 'error', 9000);
       } else if (drained > 0) {
-        showToast(other ? t('syncedOther').replace('{side}', other.side) : t('synced'), 'success');
+        showToast(other ? t('syncedOther').replace('{side}', other.side) : t('synced'), 'news');
       }
       if (drained > 0 && !other) {
         // Drained saves may have changed dashboard / vendor item /
-        // recap state on the server. Drop those caches so the next
-        // open reads fresh — same invalidation pattern as a normal
-        // successful save.
-        state.cache.dashboard = null;
+        // recap state on the server, so the next open reads fresh. Today's
+        // cards stay meanwhile: the signal can be gone again (audit #168).
         setDashboardFetchedAt_(null);
         state.cache.recap = null;
         // Don't touch state.cache.vendorItems[vendor] here — the
@@ -2914,10 +2924,9 @@
   // true when it's still queued (no signal: "saved offline"), false when it
   // went through; a refusal, or a failure that stopped the queue, throws like
   // a direct save.
-  async function saveBehindQueue_(vendor, items) {
-    const cycle = directCycleDate_();
-    enqueueSave_(vendor, items);
-    const mine = () => readSaveQueue_().find(e => e.vendor === vendor && (e.cycleDate || null) === cycle);
+  async function saveBehindQueue_(vendor, items, day) {
+    const id = enqueueSave_(vendor, items, day);
+    const mine = () => readSaveQueue_().find(e => e.id === id);
     // Twice at most: a drain that was just finishing when this joined it
     // never saw the new entry.
     for (let pass = 0; pass < 2; pass++) {
@@ -3149,6 +3158,8 @@
       qeGone:           { en: 'That item no longer exists.', es: 'Ese artículo ya no existe.' },
       qeNewDay:         { en: 'A new day has started. Try again.', es: 'Empezó un nuevo día. Intenta de nuevo.' },
       newDay:           { en: 'a new day has started', es: 'empezó un nuevo día' },
+      vendorNow:        { en: '{old} is now {new}', es: '{old} ahora se llama {new}' },
+      vendorGone:       { en: "{v} was removed. Counts on its list aren't ordered.", es: '{v} se eliminó. Lo contado en su lista no se pide.' },
       liveBannerOne:    { en: 'is counting this vendor too. Their counts show up here as they save.', es: 'también está contando este proveedor. Sus conteos aparecen aquí al guardarse.' },
       liveBannerMany:   { en: 'are counting this vendor too. Their counts show up here as they save.', es: 'también están contando este proveedor. Sus conteos aparecen aquí al guardarse.' },
       itemsReviewed:    { en: 'items reviewed', es: 'artículos revisados' },
@@ -3323,6 +3334,7 @@
       syncing:          { en: 'Syncing offline changes…', es: 'Sincronizando cambios…' },
       synced:           { en: 'Offline changes synced', es: 'Cambios sincronizados' },
       syncedOther:      { en: 'Offline counts from {side} synced', es: 'Conteos sin conexión de {side} sincronizados' },
+      savedLate:        { en: 'These counts arrived after their day’s order closed, so they weren’t ordered. They’re on today’s list now.', es: 'Estos conteos llegaron después del cierre de su pedido, así que no se pidieron. Ahora están en la lista de hoy.' },
       syncedLate:       { en: 'These offline counts arrived after their day’s order closed, so they weren’t ordered: ', es: 'Estos conteos sin conexión llegaron después del cierre de su pedido, así que no se pidieron: ' },
       syncRefused:      { en: 'The server refused these saved counts; they stay on this phone and are tried again when the app opens: ', es: 'El servidor rechazó estos conteos guardados; se quedan en este teléfono y se vuelven a intentar al abrir la app: ' },
       refusedBanner:    { en: ' saved count list(s) refused: ', es: ' lista(s) de conteo rechazada(s): ' }
@@ -3353,7 +3365,12 @@
   }
 
   // ms: how long it stays up (default 2.4s; longer for something to read).
+  // kind 'news': nobody waits for it, so an error still on screen stays.
   function showToast(msg, kind, ms) {
+    if (kind === 'news') {
+      if (Date.now() < showToast.errorUntil_) return;
+      kind = 'success';
+    }
     const el = $('toast');
     el.textContent = msg;
     el.className = 'toast' + (kind ? ' ' + kind : '');
@@ -3363,10 +3380,9 @@
     showToast.errorUntil_ = kind === 'error' ? Date.now() + (ms || 2400) : 0;
   }
 
-  // What the open list just took in by itself. An error still on screen stays.
+  // What the open list just took in by itself.
   function sayUpdated_(parts) {
-    if (Date.now() < showToast.errorUntil_) return;
-    showToast((state.lang === 'en' ? 'Updated — ' : 'Actualizado — ') + parts.join(', '), 'success');
+    showToast((state.lang === 'en' ? 'Updated — ' : 'Actualizado — ') + parts.join(', '), 'news');
   }
 
   // Block the entire app behind a centered loading bar. Use sparingly —
@@ -3385,6 +3401,7 @@
   // CONFIRM MODAL
   // ============================================================
   function showConfirm(opts) {
+    state._leaving = null;   // leaveAppScreen_
     return new Promise((resolve) => {
       $('modal-icon').className = 'modal-icon ' + (opts.kind || 'success');
       $('modal-icon').innerHTML = '<i class="ti ti-' + (opts.icon || 'check') + '" aria-hidden="true"></i>';
@@ -3577,12 +3594,16 @@
     // onSrEnd (the PIN screen, set at BOOT) instead; so does a PIN that was
     // changed in HQ (audit #128).
     sr: false, onSrEnd: null, loginFlight: null,
+    // The open list's vendor was renamed (its name then, its name now) or
+    // removed (schema v48, audit #166); set at BOOT.
+    onVendorNow: null, onVendorGone: null,
     // The location's other side (schema v41: { slug, side, vendorsToday }),
     // from the last PIN sign-in's answer; null when there is none.
     sibling: null,
     snap: null, snapAt: 0, snapFlight: null, inputs: null, inputsFor: null,
     taken: 0,               // snapshots taken in so far (directSnapshot_)
     day: null,              // the snapshot's day, and that of the lists kept in state.cache
+    readOn: null,           // this phone's own date when that look left (queueDay_)
     // This phone's recent count saves, numbered, so a snapshot read that was
     // out while one landed can put it back (audit #52; savedLately_).
     saveSeq: 0, saves: [],
@@ -3667,7 +3688,7 @@
       if (!save.rows.length) return {};
       const res = await call('mog_save_counts2', {
         p_token: login.token, p_by: localStorage.getItem('mog_name_' + sib.slug) || null,
-        p_cycle_date: payload.cycleDate || login.state.cycleDate, p_vendor: save.vendor,
+        p_cycle_date: sendDay_(payload.cycleDate, login.state.cycleDate), p_vendor: save.vendor,
         p_items: save.rows.map(r => ({ id: r.id, onHand: r.onHand })) });
       return { late: !!res.stale };
     };
@@ -3737,6 +3758,10 @@
     const v = (typeof state !== 'undefined' && state) ? state.currentView : null;
     return ((v === 'count' || v === 'review') && state.countContext) ? state.countContext.vendor : null;
   }
+  // The open list if it's this vendor's, else just the name. Taken before a
+  // read: that can bring the list another name (audit #166), and another list
+  // can be open by the time it's back.
+  function openList_(vendor) { return liveVendor_() === vendor ? state.countContext : { vendor: vendor }; }
   // A v5 call, falling back to its v1 twin for the rest of the session when
   // Supabase answers 404 (schema v5 not installed yet).
   async function liveCall_(fnV5, paramsV5, fnV1, paramsV1) {
@@ -3879,7 +3904,7 @@
 
   // A snapshot answer becomes the current one. The catalog travels only when
   // it changed since the version we hold.
-  function adoptSnapshot_(data) {
+  function adoptSnapshot_(data, leftOn) {
     if (data.catalog) {
       direct.catalog = data.catalog;
       direct.catalogVersion = data.catalogVersion;
@@ -3891,6 +3916,7 @@
       counts: data.counts || [], isManagerMode: !!data.isManagerMode
     };
     direct.snapAt = Date.now();
+    direct.readOn = leftOn || todayStr_();
     direct.taken++;
     direct.inputs = null;
     // A new day: the lists kept for a quick open have yesterday's counts. They're
@@ -3919,7 +3945,22 @@
       try { localStorage.removeItem(liveNameKey_()); } catch (e) { /* asks again next start */ }
       direct.live.askName = true;
     }
+    // What still waits on this phone isn't in this answer yet: it stays on
+    // screen (audit #169), on the day it will be sent to.
+    for (const e of pendingSaves_()) {
+      applySavedCounts_(sendDay_(e.cycleDate, direct.snap.state.cycleDate),
+        e.items.map(function (i) { return { vendor: e.vendor, id: i.id, onHand: i.onHand }; }));
+    }
     return direct.snap;
+  }
+
+  // A change whose answer is the new snapshot. A count saved while it was out
+  // can be missing from that (audit #170).
+  async function directWrite_(fn, params) {
+    const seq = direct.saveSeq;
+    const snap = adoptSnapshot_(await directCall_(fn, params));
+    savedSince_(seq);
+    return snap;
   }
 
   // The order log for a date range (schema v9, T1), as history rows.
@@ -3937,14 +3978,18 @@
     if (direct.snap && Date.now() - direct.snapAt < DIRECT_REUSE_MS) return Promise.resolve(direct.snap);
     if (!direct.snapFlight) {
       const have = { p_have_version: direct.catalogVersion };
-      const seq = direct.saveSeq, taken = direct.taken;
+      const seq = direct.saveSeq, taken = direct.taken, open = liveVendor_(), leftOn = todayStr_();
       direct.snapFlight = liveCall_('mog_snapshot2',
-          Object.assign({ p_device: liveDeviceId_(), p_name: liveName_(), p_vendor: liveVendor_() }, have),
+          Object.assign({ p_device: liveDeviceId_(), p_name: liveName_(), p_vendor: open }, have),
           'mog_snapshot', have)
         .then(function (data) {
+          // Before the answer is taken in: counts that wait here go over it by name.
+          if (data.vendorNow && typeof direct.onVendorNow === 'function') direct.onVendorNow(open, data.vendorNow);
           // The answer of a save made since this read left is newer: it stays.
-          const snap = direct.snap && direct.taken !== taken ? direct.snap : adoptSnapshot_(data);
-          savedSince_(seq); return snap;
+          const snap = direct.snap && direct.taken !== taken ? direct.snap : adoptSnapshot_(data, leftOn);
+          savedSince_(seq);
+          if (data.vendorGone && typeof direct.onVendorGone === 'function') direct.onVendorGone(open);
+          return snap;
         })
         .finally(function () { direct.snapFlight = null; });
     }
@@ -3975,7 +4020,7 @@
   // shortcut: one saved while this one is on its way is still replaced; a check
   // in mog_quick_edit (a schema file) if that ever matters.
   async function quickEditBase_(payload) {
-    const sheet = payload.todayBefore !== undefined;
+    const sheet = payload.todayBefore !== undefined, list = openList_(payload.vendor);
     if (sheet) {
       // A read already out can have left before their save: wait it out, then
       // read. One that ran into the 15 seconds is answer enough.
@@ -3983,6 +4028,7 @@
       directExpire_();
     }
     const held = await directSnapshot_();
+    payload.vendor = list.vendor;   // its name of now (audit #166)
     if (payload.cycleDate && payload.cycleDate !== held.state.cycleDate) throw new Error('STALE_CYCLE');
     if (sheet) {
       const p = ((held.state.todayEdits || {}).pars || {})[payload.id], it = held.catalog.items[payload.id];
@@ -4034,14 +4080,17 @@
     return (direct.mode === 'direct' && direct.snap) ? direct.snap.state.cycleDate : null;
   }
 
-  // The open list's rows were just read again, so it's that read's day: one left
-  // open over midnight becomes the new day's with its first refresh (audit #165).
-  // True when that moved it (one that never loaded has no day yet).
-  function takeDay_(ctx) {
-    const was = ctx.dateStr;
-    ctx.dateStr = directCycleDate_() || was;
-    return !!was && ctx.dateStr !== was;
-  }
+  // The day a waiting save goes to: its own, or the store's now when its own
+  // hasn't begun there (the phone's date changes at midnight, the store's with
+  // the close), or when an older app kept none.
+  function sendDay_(typed, now) { return typed && typed < now ? typed : now; }
+
+  // The open list is another day's than the one this phone holds now: left open
+  // over midnight, it becomes the new day's with its first refresh (audit #165).
+  function dayOver_(ctx) { return !!ctx.dateStr && (directCycleDate_() || ctx.dateStr) !== ctx.dateStr; }
+
+  // The open list's rows were just read again, so it's that read's day.
+  function takeDay_(ctx) { ctx.dateStr = directCycleDate_() || ctx.dateStr; }
 
   // Settings' "Server" row.
   function directStatusText_() {
@@ -4100,8 +4149,9 @@
         data = dashboardFromSnapshot_(await directInputs_());
         break;
       case 'getVendorItems': {
+        const list = openList_(payload.vendor);
         const inputs = await directInputs_();
-        data = vendorItemsFromSnapshot_(inputs, vendorNameFromInputs_(inputs, payload.vendor));
+        data = vendorItemsFromSnapshot_(inputs, vendorNameFromInputs_(inputs, list.vendor));
         break;
       }
       case 'getVendorItemsBulk':
@@ -4116,7 +4166,8 @@
         // Saved under the cycle the counts were made in: a queued save that
         // drains after the 3:30 AM close lands in its own day (stale:true)
         // and can never pollute the new one.
-        const cycle = payload.cycleDate || (await directSnapshot_()).state.cycleDate;
+        const cycle = payload.cycleDate && payload.cycleDate <= directCycleDate_() ? payload.cycleDate
+          : sendDay_(payload.cycleDate, (await directSnapshot_()).state.cycleDate);
         const saveParams = {
           p_cycle_date: cycle, p_vendor: save.vendor,
           p_items: save.rows.map(function (r) { return { id: r.id, onHand: r.onHand }; })
@@ -4124,8 +4175,25 @@
         // v5 also records who saved (null when this device skipped its name).
         const res = await liveCall_('mog_save_counts2',
           Object.assign({ p_by: liveName_() || null }, saveParams), 'mog_save_counts', saveParams);
-        if (res.stale) directInvalidate_();   // the next read fetches the new cycle
-        else { applySavedCounts_(cycle, save.rows); savedLately_(cycle, save.rows); }
+        if (res.stale) {
+          if (direct.snapFlight) await direct.snapFlight.catch(function () {});   // it can have left before the close
+          // The next read fetches the new cycle. With no signal until then this
+          // phone goes on with what it holds: that can be the new cycle already.
+          // If not, that day is over: what's typed is for a later one (queueDay_),
+          // and the read leaves now, while there is a signal.
+          directExpire_();
+          if (cycle === directCycleDate_()) {
+            direct.readOn = null;
+            directSnapshot_().catch(function () {});
+          }
+        } else {
+          // Renamed since: filed under the name of now (audit #166), while the
+          // snapshot held here, or a read on its way, can still have the old one.
+          const rows = !res.vendor || res.vendor === save.vendor ? save.rows
+            : save.rows.concat(save.rows.map(function (r) { return Object.assign({}, r, { vendor: res.vendor }); }));
+          applySavedCounts_(cycle, rows);
+          savedLately_(cycle, rows);
+        }
         // late: the counts went into a day whose order already closed, so
         // they were never ordered (the queue drain tells the KM).
         data = { saved: res.saved, vendor: save.vendor, late: !!res.stale };
@@ -4133,15 +4201,15 @@
       }
       case 'setEmergencyOverride': {
         const on = !!payload.on;
-        const snap = adoptSnapshot_(await directCall_('mog_set_override',
-          { p_on: on, p_have_version: direct.catalogVersion }));
+        const snap = await directWrite_('mog_set_override',
+          { p_on: on, p_have_version: direct.catalogVersion });
         data = overrideAnswerFromSnapshot_(snap, on);
         break;
       }
       case 'setVendorOverride': {
         const pick = vendorPickFromPayload_(await directInputs_(), payload);
-        const snap = adoptSnapshot_(await directCall_('mog_set_vendor_pick',
-          { p_vendor: pick.vendor, p_mult: pick.mult, p_have_version: direct.catalogVersion }));
+        const snap = await directWrite_('mog_set_vendor_pick',
+          { p_vendor: pick.vendor, p_mult: pick.mult, p_have_version: direct.catalogVersion });
         data = vendorPickAnswerFromSnapshot_(snap, pick.vendor, pick.mult);
         break;
       }
@@ -4152,19 +4220,19 @@
       // new one.
       case 'quickEdit': {
         const held = await quickEditBase_(payload);
-        const snap = adoptSnapshot_(await directCall_('mog_quick_edit', {
+        const snap = await directWrite_('mog_quick_edit', {
           p_cycle_date: held.state.cycleDate, p_kind: payload.kind, p_vendor: payload.vendor || null,
           p_item_id: payload.id, p_par: (payload.par === undefined || payload.par === null) ? null : payload.par,
-          p_by: liveName_() || null, p_have_version: direct.catalogVersion }));
+          p_by: liveName_() || null, p_have_version: direct.catalogVersion });
         const inputs = await directInputs_();
         data = { itemsPayload: vendorItemsFromSnapshot_(inputs, vendorNameFromInputs_(inputs, payload.vendor)), cycleDate: snap.state.cycleDate };
         break;
       }
       case 'setPar': {
         await quickEditBase_(payload);   // it ends a par for today too
-        const snap = adoptSnapshot_(await directCall_('mog_set_par', {
+        const snap = await directWrite_('mog_set_par', {
           p_item_id: payload.id, p_par_before: (payload.parBefore === undefined ? null : payload.parBefore),
-          p_par: payload.par, p_by: liveName_() || null, p_have_version: direct.catalogVersion }));
+          p_par: payload.par, p_by: liveName_() || null, p_have_version: direct.catalogVersion });
         const inputs = await directInputs_();
         data = { itemsPayload: vendorItemsFromSnapshot_(inputs, vendorNameFromInputs_(inputs, payload.vendor)), cycleDate: snap.state.cycleDate };
         break;
@@ -4982,7 +5050,7 @@
           escapeHtml(t('retry')) +
         '</button>' +
       '</div>';
-    $('retry-btn').addEventListener('click', retryFn);
+    $('retry-btn').addEventListener('click', () => retryFn());   // loadToday took the tap for its data
   }
 
   // ============================================================
@@ -5159,6 +5227,7 @@
         // On a computer the list stays beside the open vendor: its own card
         // brings its count back (from the review) and opens nothing new.
         if (vendorOpen_(vendor)) {
+          state._leaving = null;
           if (state.currentView === 'review') reopenCountFromContext_();
           return;
         }
@@ -5214,7 +5283,8 @@
         await onBulkMarkReviewedClick_(data);
       });
     }
-    if ($('view-full-btn'))      $('view-full-btn').addEventListener('click', openRecap);
+    // A computer has a list open beside it: what is typed there saves first.
+    if ($('view-full-btn'))      $('view-full-btn').addEventListener('click', async () => { if (await leaveAppScreen_()) openRecap(); });
     if ($('override-on-btn'))    $('override-on-btn').addEventListener('click', () => onOverrideToggle_(true));
     if ($('override-off-btn'))   $('override-off-btn').addEventListener('click', () => onOverrideToggle_(false));
   }
@@ -5559,14 +5629,26 @@
     return scrollArea.scrollTop > 100;
   }
 
+  // Today drawn again from the cards it has, where it's scrolled to. Only
+  // while it's showing.
+  function repaintToday_() {
+    if (state.currentTab !== 'today' || !todayOnScreen_() || !state.cache.dashboard) return;
+    const scroller = todayScroller_();
+    const top = scroller ? scroller.scrollTop : 0;
+    renderToday(state.cache.dashboard);
+    if (scroller) scroller.scrollTop = top;
+  }
+
   // The fire-and-forget refresh itself. Returns nothing useful; all
   // side effects are silent UI updates or noop's.
   async function maybeBackgroundRefreshDashboard_(reason) {
     // Single-flight: don't pile up concurrent refreshes if the user
     // is e.g. backgrounding/foregrounding rapidly.
     if (state._bgRefreshInFlight) return;
-    if (!state.cache.dashboard) return;
-    if (state.currentTab !== 'today') return;
+    // An edit drops the cards. While Today is on screen (on a computer also
+    // beside an open list) they load again here: nothing else would (audit #168).
+    const noCards = () => !state.cache.dashboard && !(directSignedIn_() && todayOnScreen_());
+    if (noCards() || state.currentTab !== 'today') return;
     state._bgRefreshInFlight = true;
     try {
       const data = await api('getDashboard');
@@ -5577,14 +5659,14 @@
       // The 10-second live refresh repaints even when scrolled, keeping the
       // scroll position (below); other refreshes still wait for the top.
       if (reason !== 'tick' && userScrolledAway_()) return;
-      if (!state.cache.dashboard) return; // got invalidated mid-fetch
+      if (noCards()) return; // got invalidated mid-fetch
       // A new day: the nightly close ran since the cached list (an app left
       // open overnight, resumed in the morning). Nothing else notices it
       // since the phone reset went (v0.34.0), so take the new day here: the
       // vendors' items are yesterday's too, and loadToday's fresh path does
       // the rest (drafts and reviewed flags of the old day, the cache).
       // Dropping it showed yesterday's vendors all morning (audit #44).
-      if (data.date !== state.cache.dashboard.date) {
+      if (!state.cache.dashboard || data.date !== state.cache.dashboard.date) {
         state.cache.vendorItems = {};
         await loadToday(data);
         return;
@@ -5611,14 +5693,7 @@
         }
       }
       if (mutated) localStorage.setItem(reviewedKey(data.date), JSON.stringify(reviewed));
-      // Only re-render if Today is still showing (gates above checked
-      // this, but the renderToday call itself is no-op-safe if not).
-      if (todayOnScreen_()) {
-        const scroller = todayScroller_();
-        const top = scroller ? scroller.scrollTop : 0;
-        renderToday(data);
-        if (scroller) scroller.scrollTop = top;
-      }
+      repaintToday_();
     } catch (err) {
       // Offline, server error, anything — silent.
       console.warn('[bgRefresh ' + reason + '] non-fatal:', err);
@@ -5914,7 +5989,7 @@
     // Straight from one vendor to another (the list beside it on a computer):
     // showView sees the new vendor on both sides, so the heartbeat is sent here.
     const switchingFrom = liveVendor_();
-    state.countContext = { vendor: vendor, items: [], dirty: {} };
+    const ctx = state.countContext = { vendor: vendor, items: [], dirty: {}, typedOn: {} };
     showView('count');
     if (switchingFrom && switchingFrom !== vendor) liveBeat_();
     // Drill-down breadcrumb set synchronously (vendor is known before the
@@ -5943,6 +6018,8 @@
       // when available. On a cache hit this resolves on the same tick
       // and we render the count screen directly with no loading flash.
       const data = await fetchVendorItems_(vendor);
+      if (state.countContext !== ctx) return;   // another list was opened meanwhile
+      vendor = ctx.vendor;   // its name of now (vendorRenamed_)
       state.countContext.items = data.items;
       // Override picker context: the flag gates the day-picker card, the
       // mult (0 = no pick) marks the chosen chip and drives the note.
@@ -5972,6 +6049,7 @@
         item.onHand = draft[id];
         if (!sameNum_(serverVal, draft[id])) {
           state.countContext.dirty[id] = draft[id];
+          state.countContext.typedOn[id] = dateStr;
         }
       }
       // Cache target pars from the API's onHand+suggestedQty pairing so
@@ -5981,7 +6059,7 @@
       if (servedFromCache) revalidateCountItems_(vendor);
     } catch (err) {
       console.error('openCount error:', err);
-      renderError($('view-count'), () => openCount(vendor));
+      if (state.countContext === ctx) renderError($('view-count'), () => openCount(ctx.vendor));
     }
   }
 
@@ -6009,11 +6087,11 @@
   // in a .catch, so this never rejects.
   function revalidateOrderItems_(vendor, forView) {
     if (navigator.onLine === false) return Promise.resolve();
+    const ctx = state.countContext;
     return fetchVendorItems_(vendor, { force: true })
       .then(fresh => {
-        const ctx = state.countContext;
         // Bail if the user navigated away or switched vendors mid-fetch.
-        if (state.currentView !== forView || !ctx || ctx.vendor !== vendor) return;
+        if (state.currentView !== forView || !ctx || state.countContext !== ctx) return;
         if (!fresh || !Array.isArray(fresh.items)) return;
 
         // Sync the override picker state — another manager may have picked a
@@ -6037,25 +6115,27 @@
         // approves quantities the server will never log, and the recap email
         // won't match the review screen.
         const freshById = new Map(fresh.items.map(i => [i.id, i]));
-        const newDay = !!ctx.dateStr && (directCycleDate_() || ctx.dateStr) !== ctx.dateStr;
+        const newDay = dayOver_(ctx);
         let mathChanged = 0;
         for (const o of ctx.items) {
           const f = freshById.get(o.id);
           if (!f) continue;
-          if (!sameNum_(o.targetPar, f.targetPar) || !sameNum_(o.par, f.par)) mathChanged++;
+          if (!sameNum_(o.targetPar, f.targetPar) || !sameNum_(o.par, f.par) || !sameNum_(o.normalPar, f.normalPar)) mathChanged++;
         }
         if (!added && !removed && !mathChanged && !ovrChanged && !newDay) return;   // truly cosmetic diff
 
         // Don't yank a focused input — defer to the next open. Scoped to the
-        // active view; review has no inputs, so this never fires there.
+        // active view; review has no inputs, so this never fires there. A new
+        // day waits only for what is typed and not saved yet: until the list
+        // turns, Review counts yesterday's other items (audit #167).
         const ae = document.activeElement;
-        if (ae && ae.tagName === 'INPUT' && $('view-' + forView).contains(ae)) return;
+        if (ae && ae.tagName === 'INPUT' && $('view-' + forView).contains(ae) && (!newDay || Object.keys(ctx.dirty).length)) return;
 
         // Rebuild from fresh server items, then re-overlay entered counts so
         // nothing typed is lost (dirty wins over the persisted draft).
         ctx.items = fresh.items;
         takeDay_(ctx);
-        const draft = loadDraft(ctx.dateStr, vendor);
+        const draft = loadDraft(ctx.dateStr, ctx.vendor);
         for (const it of ctx.items) {
           if (Object.prototype.hasOwnProperty.call(ctx.dirty, it.id)) {
             it.onHand = ctx.dirty[it.id];
@@ -6065,6 +6145,10 @@
         }
         cacheTargetPars(ctx.items);
         if (forView === 'review') renderReview(); else renderCount();
+        // The cursor goes back in its box: the next digits are for that item.
+        const box = ae && ae.classList.contains('step-val') && $('view-' + forView).querySelector(
+          '.item[data-id="' + cssEscape(ae.closest('.item').getAttribute('data-id')) + '"] .step-val');
+        if (box) box.focus({ preventScroll: true });
 
         // Notify what changed: a new day, added, removed and/or re-priced, with
         // counts. We only reach here when at least one fired, so the message is
@@ -6196,6 +6280,17 @@
     if (mult === (ctx.overrideMult || 0)) { ctx._pickerOpen = false; renderCount(); return; }
     showBusy(t('refreshing'));
     try {
+      // Picked on yesterday's list, it isn't the new day's (audit #167): read
+      // the day again first, and ask once more on the new list.
+      directExpire_();
+      await directSnapshot_();
+      if (dayOver_(ctx)) {
+        await liveRefreshCount_();
+        takeDay_(ctx);
+        hideBusy();
+        if (ctx.emergencyOverride) showToast(t('qeNewDay'), 'error');   // the close turns it off: nothing left to pick
+        return;
+      }
       const res = await api('setVendorOverride', { vendor: ctx.vendor, mult: mult });
       ctx._pickerOpen = false;
       // Server bumped its mutation ts — drop the local dashboard cache so the
@@ -6236,7 +6331,7 @@
       showToast(t('ovrPickSaved'), 'success');
     } catch (e) {
       hideBusy();
-      if (isNetworkError_(e)) showToast(t('offlineRetry'), 'error');
+      if (isNetworkError_(e)) { setOffline_(); showToast(t('offlineRetry'), 'error'); }
       else showToast(String((e && e.message) || t('errGeneric')), 'error');
       renderCount();
     }
@@ -6310,6 +6405,7 @@
   function closeQeSheet_() { const w = $('qe-backdrop'); if (w) w.remove(); }
 
   function openQeSheet_(innerHtml) {
+    state._leaving = null;   // leaveAppScreen_
     closeQeSheet_();
     const wrap = document.createElement('div');
     wrap.className = 'name-backdrop';
@@ -6706,7 +6802,7 @@
       directSnapshot_().catch(function () { /* offline: the next look reads it */ });
       if (isNetworkError_(e)) showToast(t('qeNeedsOnline'), 'error');
       else if (m === 'Unknown item') showToast(t('qeGone'), 'error');
-      else if (m === 'CONFLICT') showToast(t('qeChanged'), 'error');
+      else if (m === 'CONFLICT' || /^Vendor .*not /.test(m)) showToast(t('qeChanged'), 'error');   // its vendor renamed or removed: that look says so
       else if (m !== 'NOT_SIGNED_IN') showToast(m || t('saveError'), 'error');   // the PIN screen says that one
     }
   }
@@ -6871,7 +6967,7 @@
 
   // What the backup section shows, to tell when a live refresh changed it.
   function bkSig_(backups) {
-    return backups.map(b => b.item.id + '\u0002' + (b.other ? b.other.vendor + '\u0002' + b.other.onHand : '')).join('\u0001');
+    return backups.map(b => b.item.id + '\u0002' + b.home + '\u0002' + (b.other ? b.other.vendor + '\u0002' + b.other.onHand : '')).join('\u0001');
   }
 
   // Each item's lists (the store's vendors whose count list has it), in the
@@ -6897,10 +6993,18 @@
     return lists;
   }
 
+  // An item's main vendor by the catalog this phone holds, like its lists
+  // (itemLists_): an open or a kept list still has the name it was made with
+  // (audit #166).
+  function mainVendor_(it) {
+    const items = direct.catalog && direct.catalog.items;
+    return String(((items && items[it.id]) || it).primaryVendor || '');
+  }
+
   // The one list an item shows on (shownItems_). Without the catalog, its
   // main vendor's, or null when it has none (every list shows it, as before).
   function homeList_(it) {
-    const main = String(it.primaryVendor || '');
+    const main = mainVendor_(it);
     const lists = itemLists_();
     if (!lists) return main || null;
     const mine = lists.get(it.id) || [];
@@ -6924,7 +7028,7 @@
     const lists = itemLists_();
     if (!lists) return '';
     const here = String(vendor || '').toLowerCase();
-    const main = String(it.primaryVendor || '');
+    const main = mainVendor_(it);
     const mainLow = main.toLowerCase();
     const others = (lists.get(it.id) || []).filter(v => v.toLowerCase() !== here && v.toLowerCase() !== mainLow);
     const parts = [];
@@ -7144,11 +7248,13 @@
   }
 
   function updateItem(id, val) {
+    state._leaving = null;   // counting on (leaveAppScreen_)
     const ctx = state.countContext;
     const item = ctx.items.find(i => i.id === id);
     if (!item) return;
     item.onHand = val;
     ctx.dirty[id] = val;
+    ctx.typedOn[id] = queueDay_();
     bkKept_(ctx.vendor).add(id);   // a row typed into stays on this list (shownItems_)
     paintItem_(id, false);
     paintProgress_();
@@ -7241,8 +7347,8 @@
     autosaveTimer_ = setTimeout(function () { autosaveNow_(ctx); }, AUTOSAVE_MS);
   }
   async function autosaveNow_(ctx) {
-    if (state.countContext !== ctx || state.currentView !== 'count') return;
-    if (state._autosaving || !Object.keys(ctx.dirty).length) return;
+    if (state.countContext !== ctx || state.currentView !== 'count' || !Object.keys(ctx.dirty).length) return;
+    if (state._autosaving) { scheduleAutosave_(); return; }   // the list open before this one is still saving
     state._autosaving = true;
     try {
       await flushDirtyToServer({ quiet: true });
@@ -7335,8 +7441,8 @@
   }
 
   // The open count screen, refreshed: other people's counts fill in (P1). A
-  // change to the list itself (items added or removed, pars, override sizing)
-  // goes through revalidateOrderItems_, which re-renders safely.
+  // change to the list itself (a new day, items added or removed, pars,
+  // override sizing) goes through revalidateOrderItems_, which re-renders safely.
   async function liveRefreshCount_() {
     const ctx = state.countContext;
     if (!ctx || !ctx.vendor || state.currentView !== 'count') return;
@@ -7345,14 +7451,20 @@
     if (state.countContext !== ctx || state.currentView !== 'count' || !fresh || !Array.isArray(fresh.items)) return;
     const ids = function (list) { return list.map(function (i) { return i.id; }).join('\u0001'); };
     const freshById = new Map(fresh.items.map(function (i) { return [i.id, i]; }));
-    const structural = ids(ctx.items) !== ids(fresh.items) ||
-      ctx.items.some(function (o) { const f = freshById.get(o.id); return f && (!sameNum_(o.targetPar, f.targetPar) || !sameNum_(o.par, f.par)); }) ||
+    const newDay = dayOver_(ctx);
+    const structural = newDay || ids(ctx.items) !== ids(fresh.items) ||
+      ctx.items.some(function (o) { const f = freshById.get(o.id); return f && (!sameNum_(o.targetPar, f.targetPar) || !sameNum_(o.par, f.par) || !sameNum_(o.normalPar, f.normalPar)); }) ||
       (!!fresh.emergencyOverride !== !!ctx.emergencyOverride) || ((Number(fresh.overrideMult) || 0) !== (ctx.overrideMult || 0));
-    if (structural) return revalidateOrderItems_(ctx.vendor, 'count');
+    if (structural) {
+      // Not drawn again while the cursor is in a box: other people's counts fill
+      // in all the same, but not a new day's (the rest is still yesterday's).
+      const was = ctx.items;
+      await revalidateOrderItems_(ctx.vendor, 'count');
+      if (newDay || ctx.items !== was || state.countContext !== ctx || state.currentView !== 'count') return;
+    }
     const ae = document.activeElement;
     const focusedRow = (ae && ae.classList && ae.classList.contains('step-val')) ? ae.closest('.item') : null;
     const changed = liveMergeCounts_(ctx.items, fresh.items, ctx.dirty, focusedRow ? focusedRow.getAttribute('data-id') : null);
-    if (takeDay_(ctx)) sayUpdated_([t('newDay')]);   // yesterday's counts just went
     for (const id of changed) paintItem_(id, true);
     if (changed.length) paintProgress_();
     // A backup counted on another phone joins this list (shownItems_), and one
@@ -7390,7 +7502,54 @@
   }
   setInterval(liveTick_, LIVE_TICK_MS);
 
-  async function flushDirtyToServer(opts) {
+  // The open list's vendor has another name now (direct.onVendorNow, audit
+  // #166). What this phone keeps under the old one moves, and the list goes on
+  // under the new one: the numbers typed and the cursor stay.
+  function vendorRenamed_(from, to) {
+    const queue = readSaveQueue_();
+    queue.forEach(function (e) { if (e.vendor === from) e.vendor = to; });
+    writeSaveQueue_(queue);
+    bkKept_(from).forEach(function (id) { bkKept_(to).add(id); });
+    // Its card and its kept list too, so both still open once the signal is gone.
+    if (state.cache.dashboard) state.cache.dashboard.vendors.forEach(function (v) { if (v.name === from) v.name = to; });
+    const kept = state.cache.vendorItems[from] || readVendorOfflineCache_(from);   // a save drops the first
+    if (kept) state.cache.vendorItems[to] = kept;
+    setDashboardFetchedAt_(null);
+    setTimeout(repaintToday_, 0);   // from the answer that is being taken in now
+    const ctx = state.countContext;
+    if (!ctx || ctx.vendor !== from) return;
+    saveDraft(ctx.dateStr, to, loadDraft(ctx.dateStr, from));
+    clearDraft(ctx.dateStr, from);
+    ctx.vendor = to;
+    setTimeout(async function () {
+      if (liveVendor_() !== to) return;
+      if (state.currentView === 'review') openReview();
+      else { setTitle('count', to); setCountBreadcrumb_(to); }
+      await drainSaveQueue_();
+      // After a dialog, a save, and what is being said already (that is on
+      // screen a frame after it's said, so wait first).
+      do await new Promise(function (r) { setTimeout(r, 500); });
+      while (uiIsInteractive_() || $('toast').classList.contains('show'));
+      showToast(t('vendorNow').replace('{old}', function () { return from; }).replace('{new}', function () { return to; }), 'success', 6000);
+    }, 0);
+  }
+
+  // The open list's vendor was removed (direct.onVendorGone): the list closes
+  // and says why. Every look says it again, so a dialog or a save on screen
+  // finishes first.
+  function vendorRemoved_(vendor) {
+    setTimeout(async function () {
+      if (liveVendor_() !== vendor || uiIsInteractive_()) return;
+      state.cache.dashboard = null;
+      setDashboardFetchedAt_(null);
+      await switchTab('today');
+      await drainSaveQueue_();   // its "synced" would hide this
+      while (Date.now() < showToast.errorUntil_) await new Promise(function (r) { setTimeout(r, 500); });   // "weren't ordered" stays its time
+      showToast(t('vendorGone').replace('{v}', function () { return vendor; }), 'error', 9000);
+    }, 0);
+  }
+
+  async function flushDirtyToServer(opts, list) {
     // opts.refetch: if true, after a successful save (or even with no dirty
     // items), pull fresh vendor items from the API. Used before the review
     // screen so it shows accurate, formula-resolved suggestions — including
@@ -7398,23 +7557,38 @@
     // opts.quiet: the live-counting autosave; no "saved offline" toast.
     const refetch = !!(opts && opts.refetch);
     const quiet = !!(opts && opts.quiet);
-    const ctx = state.countContext;
+    const ctx = list || state.countContext;
     if (!ctx) return { saved: 0, ok: true };
-    const dirtyIds = Object.keys(ctx.dirty);
+    // The day they were typed on: on a phone that was locked a save can leave,
+    // or be reported as failed, the next morning. Last night's numbers and this
+    // morning's are two saves, the older one first.
+    const all = Object.keys(ctx.dirty), dayOf = id => ctx.typedOn[id] || queueDay_();
+    let day = all.map(dayOf).sort()[0];
+    const dirtyIds = all.filter(id => dayOf(id) === day);
     const sent = {};
     dirtyIds.forEach(id => { sent[id] = ctx.dirty[id]; });
 
     try {
       if (dirtyIds.length) {
         const items = dirtyIds.map(id => ({ id: id, onHand: sent[id] }));
+        // Its numbers that nobody changed or saved again since it left.
+        const current = () => items.filter(it => ctx.dirty[it.id] === it.onHand);
         let queuedOffline = false;
         if (pendingSaves_().length || drainPromise_) {
           // Counts saved offline are still waiting: this one goes behind
           // them (audit #45).
-          queuedOffline = await saveBehindQueue_(ctx.vendor, items);
+          queuedOffline = await saveBehindQueue_(ctx.vendor, items, day);
         } else {
           try {
-            await api('saveOnHand', { vendor: ctx.vendor, items: items });
+            const res = await api('saveOnHand', { vendor: ctx.vendor, items: items, cycleDate: day });
+            // The day closed since the last look, too late for its order: on the
+            // new day's list too, as what isn't saved yet goes there (audit #167).
+            if (res && res.late) {
+              showToast(t('savedLate'), 'error', 9000);
+              day = queueDay_();
+              dirtyIds.forEach(id => { ctx.typedOn[id] = day; });
+              if (current().length) await api('saveOnHand', { vendor: ctx.vendor, items: current() });
+            }
             // Newer than any refused entry for these items: those values must
             // never be sent over these later (audit #45, #46).
             dropRefusedItems_(ctx.vendor, directCycleDate_(), items);
@@ -7424,8 +7598,9 @@
             // from the caller's perspective. Server errors fall
             // through to the outer catch and surface to the user.
             if (!isNetworkError_(saveErr)) throw saveErr;
-            enqueueSave_(ctx.vendor, items);
-            queuedOffline = true;
+            const left = current();
+            if (left.length) enqueueSave_(ctx.vendor, left, day);
+            queuedOffline = left.length > 0 || pendingSaves_().length > 0;   // or the save before this one queued them
           }
         }
         // Patch the vendor's localStorage cache so reopening the vendor
@@ -7436,14 +7611,15 @@
           (state.cache.vendorItems[ctx.vendor] ? JSON.parse(JSON.stringify(state.cache.vendorItems[ctx.vendor])) : null);
         if (vCacheData && vCacheData.items) {
           const byId = {};
-          for (const it of items) byId[it.id] = it.onHand;
+          for (const it of current()) byId[it.id] = it.onHand;
           for (const it of vCacheData.items) {
             if (Object.prototype.hasOwnProperty.call(byId, it.id)) it.onHand = byId[it.id];
           }
           writeVendorOfflineCache_(ctx.vendor, vCacheData);
           state.cache.vendorItems[ctx.vendor] = vCacheData;
         }
-        if (queuedOffline && !quiet) showToast(t('savedOffline'), 'success');
+        // The answer to a press: only an error with more to read ("weren't ordered") stays over it.
+        if (queuedOffline && !quiet) showToast(t('savedOffline'), showToast.errorUntil_ > Date.now() + 2400 ? 'news' : 'success');
         // Only what was sent, unchanged since, stops being unsaved: a count
         // typed while this save was in flight stays dirty for the next one.
         ctx.dirty = clearSentDirty_(ctx.dirty, sent);
@@ -7511,6 +7687,7 @@
         // recap cache so the next "View full order list" tap fetches
         // fresh numbers instead of showing stale suggestions.
         state.cache.recap = null;
+        if (dirtyIds.length < all.length) return flushDirtyToServer(opts, ctx);
       }
       if (refetch) {
         const fresh = await fetchVendorItems_(ctx.vendor, { force: true });
@@ -7534,6 +7711,7 @@
   // so a quick second tap on the other button can't fire a parallel save
   // and double-flush the dirty buffer.
   function setCountActionsDisabled(disabled) {
+    state._leaving = null;   // leaveAppScreen_
     const a = $('save-continue-btn');
     const b = $('review-btn');
     if (a) a.disabled = disabled;
@@ -7603,7 +7781,7 @@
   // ============================================================
   function openReview() {
     const ctx = state.countContext;
-    showView('review');
+    if (state.currentView !== 'review') showView('review');   // renamed while it's open (vendorRenamed_): it stays where it's scrolled to
     // Topbar shows the vendor name (matches the count screen); the "Review
     // order" step is the breadcrumb's current crumb. Falls back to
     // titles.review if vendor empty.
@@ -7618,6 +7796,7 @@
       { html: escapeHtml(t('reviewOrder')) }
     ]);
     renderReview();
+    revalidateOrderItems_(ctx.vendor, 'review');   // a new day, or a par or pick changed since the list was read
   }
 
   function renderReview() {
@@ -8435,18 +8614,22 @@
     if (!dash || !dash.vendors) return null;
     const sections = [];
     let totalItems = 0;
+    // No signal: a list that isn't in memory comes from the phone's own copy, which has every save.
+    const offline = navigator.onLine === false || pendingSaves_().length;
     for (const v of dash.vendors) {
       if (v.status === 'sent') continue;
-      const vData = state.cache.vendorItems[v.name];
+      const vData = state.cache.vendorItems[v.name] || (offline && readVendorOfflineCache_(v.name));
       if (!vData || !vData.items) return null;  // cache gap → bail
       const lines = [];
       for (const it of vData.items) {
-        if (it.suggestedQty != null && it.suggestedQty > 0) {
+        // Not it.suggestedQty: a count saved with no signal is newer than that.
+        const qty = computeSuggested(it);
+        if (qty > 0) {
           lines.push({
             name:   it.name,
             pack:   it.pack,
             onHand: it.onHand,
-            qty:    it.suggestedQty,
+            qty:    qty,
             area:   it.storageArea
           });
         }
@@ -8492,6 +8675,7 @@
       state.cache.recap = local;
       writeOfflineCache_(OFFLINE_SLOTS.RECAP, local, { date: todayStr_() });
       renderRecap(local);
+      revalidateRecapInBackground_();   // what others counted isn't in the kept lists
       return;
     }
 
@@ -8501,6 +8685,7 @@
     // got a server recap.
     if (state.cache.recap) {
       renderRecap(state.cache.recap);
+      revalidateRecapInBackground_();
       return;
     }
 
@@ -9143,11 +9328,15 @@
     return s ? '&' + s : '';
   }
 
-  // Leaving an app screen for a Manage page: counts not yet saved save
-  // first, and unsaved recipient edits ask, as leaving either screen does.
+  // Leaving an app screen (a Manage page, the full order list): counts not yet saved save
+  // first, and unsaved recipient edits ask, as leaving either screen does. The save can take
+  // long, and what is done meanwhile wins: counting on, another press or screen, a question
+  // or a sheet ends the wait (state._leaving).
   async function leaveAppScreen_() {
+    const press = state._leaving = {};
     if (countsAreDirty_()) {
       const result = await flushDirtyToServer({ quiet: true });
+      if (state._leaving !== press) return false;
       if (!result || !result.ok) { showToast(t('saveError'), 'error'); return false; }
     }
     if (state.currentView === 'recipients' && state.recipientsDirty) {
@@ -9279,7 +9468,7 @@
   function renderSettings() {
     const view = $('view-settings');
     const initials = (state.location || 'L').split(' ').map(s => s[0]).join('').slice(0, 2).toUpperCase();
-    const versionStr = '0.49.0';
+    const versionStr = '0.50.0';
     const langLabel = state.lang === 'en' ? 'English' : 'Español';
 
     view.innerHTML =
@@ -9737,11 +9926,7 @@
   // save keeps it open. On a phone the list is only on screen when nothing
   // is open, so this is just openCount.
   async function openVendorFromList_(vendor) {
-    if (state.currentView === 'count' && countsAreDirty_()) {
-      const result = await flushDirtyToServer({ quiet: true });
-      if (!result || !result.ok) { showToast(t('saveError'), 'error'); return; }
-    }
-    openCount(vendor);
+    if (state.currentView !== 'count' || await leaveAppScreen_()) openCount(vendor);
   }
 
   // The sidebar's top: the concept's circular logo (spec U6; initials where a
@@ -9798,6 +9983,7 @@
   function showView(viewName) {
     const liveVendorBefore = liveVendor_();
     state.currentView = viewName;
+    state._leaving = null;   // a press still waiting for its save (leaveAppScreen_)
     layoutViews_();
     // Opening or leaving a vendor shows on other devices at their next tick,
     // not after this device's next one too.
@@ -9842,16 +10028,7 @@
   let cutoffTickInterval = null;
   function startCutoffTick_() {
     if (cutoffTickInterval) return;
-    cutoffTickInterval = setInterval(() => {
-      // Only re-render if we're still on today AND the dashboard cache
-      // exists. Otherwise no-op until conditions are right again.
-      if (state.currentTab === 'today' && todayOnScreen_() && state.cache.dashboard) {
-        const scroller = todayScroller_();
-        const top = scroller ? scroller.scrollTop : 0;
-        renderToday(state.cache.dashboard);
-        if (scroller) scroller.scrollTop = top;
-      }
-    }, 60000);
+    cutoffTickInterval = setInterval(repaintToday_, 60000);
   }
   function stopCutoffTick_() {
     if (cutoffTickInterval) {
@@ -10222,6 +10399,8 @@
   const srCode = srTakeCode_();
   // A Store Reports session that ends goes to the PIN screen (directLogin_).
   direct.onSrEnd = srSessionEnded_;
+  direct.onVendorNow = vendorRenamed_;
+  direct.onVendorGone = vendorRemoved_;
   // The same link opened in a tab already on this page changes only the
   // address's #, which loads nothing: the code leaves the address at once,
   // and the page loads again to sign in with it as a fresh start does.

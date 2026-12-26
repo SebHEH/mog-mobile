@@ -1,0 +1,221 @@
+{
+  "smoke": "smoke_v48.sql",
+  "plants": [
+    {
+      "name": "a count stays under the name it was sent with",
+      "file": "schema_v48.sql",
+      "old": "  v_vendor := coalesce(mog.vendor_now(v_sess.slug, v_vendor), v_vendor);\n",
+      "new": "",
+      "count": 1,
+      "row": "renamed: a count for the old name is filed under the new one"
+    },
+    {
+      "name": "a vendor's count with no vendor left is lost",
+      "file": "schema_v48.sql",
+      "old": "coalesce(mog.vendor_now(v_sess.slug, v_vendor), v_vendor);",
+      "new": "coalesce(mog.vendor_now(v_sess.slug, v_vendor), '');",
+      "count": 1,
+      "row": "removed: the count is taken as it was sent"
+    },
+    {
+      "name": "the first time a vendor left the name counts, not the last",
+      "file": "schema_v48.sql",
+      "old": "where r.was = p_name order by r.n desc limit 1",
+      "new": "where r.was = p_name order by r.n limit 1",
+      "count": 1,
+      "row": "and one for B is D's, the vendor that had the name last"
+    },
+    {
+      "name": "for the next name the last time counts, not the first after",
+      "file": "schema_v48.sql",
+      "old": "r.n > s.n order by r.n limit 1",
+      "new": "r.n > s.n order by r.n desc limit 1",
+      "count": 1,
+      "row": "A became B, B became C, a new B became D"
+    },
+    {
+      "name": "only one rename is followed",
+      "file": "schema_v48.sql",
+      "old": "(select s.became from steps s order by s.n desc limit 1)",
+      "new": "(select s.became from steps s order by s.n limit 1)",
+      "count": 1,
+      "row": "A became B, B became C, a new B became D"
+    },
+    {
+      "name": "the renames of one save in the wrong order",
+      "file": "schema_v48.sql",
+      "old": "order by l.id, o.ord)",
+      "new": "order by l.id, o.ord desc)",
+      "count": 1,
+      "row": "two renames in one save, in their order"
+    },
+    {
+      "name": "capitals have to match",
+      "file": "schema_v48.sql",
+      "old": "v.slug = p_slug and lower(v.name) = lower(p_name))",
+      "new": "v.slug = p_slug and v.name = p_name)",
+      "count": 1,
+      "row": "the same name in other capitals with no rename in the log"
+    },
+    {
+      "name": "the log comes before a vendor that has the name",
+      "file": "schema_v48.sql",
+      "old": "    (select v.name from mog.vendors v where v.slug = p_slug and lower(v.name) = lower(p_name)),\n    (select v.name from mog.vendors v where v.slug = p_slug\n        and lower(v.name) = lower((select s.became from steps s order by s.n desc limit 1))));",
+      "new": "    (select v.name from mog.vendors v where v.slug = p_slug\n        and lower(v.name) = lower((select s.became from steps s order by s.n desc limit 1))),\n    (select v.name from mog.vendors v where v.slug = p_slug and lower(v.name) = lower(p_name)));",
+      "count": 1,
+      "row": "an old name a new vendor has"
+    },
+    {
+      "name": "every store's renames count",
+      "file": "schema_v48.sql",
+      "old": "where l.slug = p_slug and (l.ops @>",
+      "new": "where (l.ops @>",
+      "count": 1,
+      "row": "another store's rename changes nothing here"
+    },
+    {
+      "name": "an area's rename counts as a vendor's",
+      "file": "schema_v48.sql",
+      "old": "(o.op ->> 'rename' = 'vendors'\n",
+      "new": "(o.op ? 'rename'\n",
+      "count": 1,
+      "row": "nor does an area's, in the same save as a vendor's"
+    },
+    {
+      "name": "the read never names the vendor's name of now",
+      "file": "schema_v48.sql",
+      "old": "case when v_vendor <> p_vendor then",
+      "new": "case when false then",
+      "count": 1,
+      "row": "renamed: the read tells the phone on the old list the name of now"
+    },
+    {
+      "name": "the read names it even when it's the same",
+      "file": "schema_v48.sql",
+      "old": "case when v_vendor <> p_vendor then",
+      "new": "case when v_vendor is not null then",
+      "count": 1,
+      "row": "a vendor the store has: filed there, and the read says nothing about it"
+    },
+    {
+      "name": "the read never says a vendor is gone",
+      "file": "schema_v48.sql",
+      "old": "when v_vendor is null and p_vendor is not null and",
+      "new": "when false and",
+      "count": 1,
+      "row": "removed: the count is taken as it was sent, and the read says the vendor is gone"
+    },
+    {
+      "name": "a phone with no list open is told its vendor is gone",
+      "file": "schema_v48.sql",
+      "old": "when v_vendor is null and p_vendor is not null and",
+      "new": "when v_vendor is null and",
+      "count": 1,
+      "row": "a phone with no list open hears nothing"
+    },
+    {
+      "name": "a store whose catalog isn't in the app hears gone",
+      "file": "schema_v48.sql",
+      "old": " and (v_snap -> 'data' ->> 'editorDirect')::boolean",
+      "new": "",
+      "count": 1,
+      "row": "a store whose catalog isn't in the app"
+    },
+    {
+      "name": "the others see the phone at the old name",
+      "file": "schema_v48.sql",
+      "old": "p_name, coalesce(v_vendor, p_vendor));",
+      "new": "p_name, p_vendor);",
+      "count": 1,
+      "row": "the others see that phone at the new name"
+    },
+    {
+      "name": "the new helper is open to everyone",
+      "file": "schema_v48.sql",
+      "old": "\nnotify pgrst, 'reload schema';",
+      "new": "\ngrant usage on schema mog to anon; grant execute on function mog.vendor_now(text, text) to anon;\nnotify pgrst, 'reload schema';",
+      "count": 1,
+      "row": "anon: the new helper isn't open to the public key"
+    },
+    {
+      "name": "a removal doesn't end it: an older rename away from the name counts",
+      "file": "schema_v48.sql",
+      "old": "\n            or (o.op ->> 't' = 'vendors' and o.op ->> 'after' is null and l.undone_by is null)",
+      "new": "",
+      "count": 1,
+      "row": "an old name used again, and that vendor removed"
+    },
+    {
+      "name": "a removal of the next name isn't seen",
+      "file": "schema_v48.sql",
+      "old": "where r.was = s.became and r.n > s.n",
+      "new": "where r.was = s.became and r.became is not null and r.n > s.n",
+      "count": 1,
+      "row": "renamed, removed, and a new vendor has that name since"
+    },
+    {
+      "name": "a removal ends it even when Undo took it back",
+      "file": "schema_v48.sql",
+      "old": " and l.undone_by is null",
+      "new": "",
+      "count": 1,
+      "row": "a removal taken back with Undo"
+    },
+    {
+      "name": "the name it has: looked up at every store",
+      "file": "schema_v48.sql",
+      "old": "where v.slug = p_slug and lower(v.name) = lower(p_name)",
+      "new": "where lower(v.name) = lower(p_name)",
+      "count": 1,
+      "row": "another store with the same vendor names"
+    },
+    {
+      "name": "its name of now: looked up at every store",
+      "file": "schema_v48.sql",
+      "old": "where v.slug = p_slug\n        and lower(v.name) = lower((select",
+      "new": "where\n        lower(v.name) = lower((select",
+      "count": 1,
+      "row": "another store with the same vendor names"
+    },
+    {
+      "name": "a save doesn't wait for a rename at work",
+      "file": "schema_v48.sql",
+      "old": "  perform 1 from mog.stores s where s.slug = v_sess.slug for key share;\n",
+      "new": "",
+      "count": 1,
+      "row": "a save waits for a rename at work"
+    },
+    {
+      "name": "it waits after the name is looked up",
+      "file": "schema_v48.sql",
+      "old": "  perform 1 from mog.stores s where s.slug = v_sess.slug for key share;\n  v_vendor := coalesce(mog.vendor_now(v_sess.slug, v_vendor), v_vendor);\n",
+      "new": "  v_vendor := coalesce(mog.vendor_now(v_sess.slug, v_vendor), v_vendor);\n  perform 1 from mog.stores s where s.slug = v_sess.slug for key share;\n",
+      "count": 1,
+      "row": "a save waits for a rename at work"
+    },
+    {
+      "name": "every save takes the store's whole row",
+      "file": "schema_v48.sql",
+      "old": "for key share;",
+      "new": "for update;",
+      "count": 1,
+      "row": "a save waits for a rename at work"
+    },
+    {
+      "name": "any number of items in one save",
+      "file": "schema_v48.sql",
+      "old": "  if jsonb_array_length(p_items) > 1000 then",
+      "new": "  if false then",
+      "count": 1,
+      "row": "over 1,000 items in one save"
+    },
+    {
+      "name": "an old session still works",
+      "file": "schema_v48.sql",
+      "old": " and expires_at > now();",
+      "new": ";",
+      "count": 2,
+      "row": "an old session: neither saved nor read"
+    }
+  ]
+}

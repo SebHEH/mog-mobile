@@ -63,6 +63,7 @@ Facts and gotchas every Claude session in this repo needs, whoever is running it
     - It reaches the database through the session pooler as `mog_backup.mnfwqmrstdeuczveyykv` at `aws-1-us-west-2.pooler.supabase.com:5432`. The direct host is IPv6 only, and GitHub's runners have no IPv6.
   - **SQL that creates or alters a role is tested as a non-superuser.** Supabase's `postgres` isn't a superuser and PGlite's is; `nosuperuser` failed live on 2026-11-11 (`mog-supabase-schema`).
   - **A value copied from the SQL Editor's result grid can carry a trailing newline** (the backup's secret did, 2026-11-11).
+- **A vendor's old name (schema v48):** counts, lists, drafts and the save queue know a vendor by its name only. `mog.vendor_now(slug, name)` answers the name of now from the renames and removals in `mog.change_log`, so a rename that isn't logged as a `rename` step there (a hand-written `update`, say) reads as a removed vendor, and phones with its list open close it. `mog_save_counts2` files under that name; the 10-second read answers `vendorNow` or `vendorGone` for the open list.
 - **The nightly close in Supabase (Sheet retirement step 2, live 2026-11-11; `docs/MOG_SheetRetirement_Spec.md`, "Step 2").**
   - **What runs:** `pg_cron` job `mog-night` every 15 minutes runs `mog.night_tick()`. When `mog.night_due()` names a close, a recap, a shadow, the backup or night alert, or (schema v33) a store's Sunday unscanned-invoices email, it posts once to the Edge Function `close` with Vault's secret `mog_night_secret`.
   - **Where to look:**

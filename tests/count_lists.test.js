@@ -88,7 +88,7 @@ function load(html) {
   vm.createContext(ctx);
   vm.runInContext(SRC(ORDER_MATH), ctx, { filename: 'orderMath.js' });
   vm.runInContext(slices(html, ['shownItems_', 'listSplit_', 'listDay_', 'elsewhereHtml_', 'elseSig_', 'fmtQty_',
-                                'itemLists_', 'homeList_', 'bkKept_', 'backupLineFor_', 'shownCountFor_',
+                                'itemLists_', 'mainVendor_', 'homeList_', 'bkKept_', 'backupLineFor_', 'shownCountFor_',
                                 'backupSectionHtml_', 'bkSig_']), ctx);
   return ctx;
 }
@@ -341,6 +341,28 @@ function problems(html) {
       if (orderedToday(day, v) && n !== shown.length) bad("the Today card's number isn't the count screen's", 'seed ' + seed + ', ' + v + ': ' + n + ' vs ' + shown.length);
     }
 
+    // A vendor renamed while its list, or another, is open (audit #166): the rows, still
+    // with the old name in them, stay where a fresh read would put them.
+    const from = day.catalog.vendorList[seed % day.catalog.vendorList.length], to = from + ' Foods';
+    const now = JSON.parse(JSON.stringify(day)), named = v => (same(v, from) ? to : v);
+    now.catalog.vendorList = now.catalog.vendorList.map(named);
+    now.catalog.vendorMults[to] = now.catalog.vendorMults[from];
+    for (const it of Object.values(now.catalog.items)) it.primaryVendor = it.primaryVendor && named(it.primaryVendor);
+    now.catalog.pickRows.forEach(r => { r[0] = named(r[0]); });
+    now.state.todayEdits.adds.forEach(a => { a[0] = named(a[0]); });
+    now.counts.forEach(c => { c.vendor = named(c.vendor); });
+    now.drafts = Object.fromEntries(Object.entries(now.drafts).map(([v, d]) => [named(v), d]));
+    for (const v of day.catalog.vendorList) {
+      use(day, true);
+      const old = listFor(day, v);
+      use(now, true);
+      const open = ctx.listSplit_({ vendor: named(v), items: old.items }), fresh = listFor(now, named(v)), at = 'seed ' + seed + ', ' + v + ', ' + from + ' renamed';
+      const sig = s => idsOf(s.shown) + ' / ' + elseOf(s.elsewhere) + ' / ' + s.backups.map(b => b.item.id + '<' + b.home).join(',');
+      if (sig(open) !== sig(fresh)) bad('an open list changes when a vendor is renamed (#166)', at + ': ' + sig(open) + ' vs ' + sig(fresh));
+      if (old.items.some((it, i) => ctx.backupLineFor_(it, named(v)) !== ctx.backupLineFor_(fresh.items[i], named(v)))) bad('a row of an open list names the old vendor (#166)', at);
+      if (old.backups.some(b => same(b.home, from)) && ctx.bkSig_(old.backups) === ctx.bkSig_(open.backups)) bad('the backup section keeps the old name: no live redraw (#166)', at);
+    }
+
     // Without this phone's copy of the day (Apps Script): the main vendor's
     // list, or every list for an item with none; nothing at the bottom.
     use(day, false);
@@ -557,8 +579,10 @@ const CONTROLS = [
     find: '      if (home !== null && home.toLowerCase() !== here && (day === null || day.ordered(home))) away.add(it.id);',
     replace: '      if (home !== null && home.toLowerCase() !== here) away.add(it.id);' },
   { name: 'a count on the main list never redraws the backup section',
-    find: "    return backups.map(b => b.item.id + '\\u0002' + (b.other ? b.other.vendor + '\\u0002' + b.other.onHand : '')).join('\\u0001');",
-    replace: "    return backups.map(b => b.item.id).join('\\u0001');" },
+    find: "b.item.id + '\\u0002' + b.home + '\\u0002' + (b.other ? b.other.vendor + '\\u0002' + b.other.onHand : '')).join(",
+    replace: "b.item.id + '\\u0002' + b.home).join(" },
+  { name: 'nor does its main vendor\'s new name (#166)', find: "b.item.id + '\\u0002' + b.home + '\\u0002' + (b.other", replace: "b.item.id + '\\u0002' + (b.other" },
+  { name: 'a renamed vendor\'s items leave its open list (#166)', find: '(items && items[it.id]) || it).primaryVendor', replace: 'it).primaryVendor' },
   { name: '"Add an item" offers the backups again',
     find: '  function openAddItemSheet_() {\n',
     replace: '  function openAddItemSheet_() {\n    if (false) showBackupHere_();\n' }

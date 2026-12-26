@@ -72,9 +72,9 @@ const PRELUDE = [
   'var API_TIMEOUT_MS = 30000; var offlineState = false; var drainPromise_ = null;',
   "var OFFLINE_SLOTS = { QUEUE: 'save_queue' }; function nsKey_(s) { return 'mog_t_' + s; }",
   'function setOffline_() { offlineState = true; } function setOnline_() { offlineState = false; }',
-  'function refreshBanner_() {} function showToast() {} function t(k) { return k; } function setDashboardFetchedAt_() {}'
+  'function refreshBanner_() {} function showToast() {} function t(k) { return k; } function setDashboardFetchedAt_() {} function todayStr_() { return ""; }'
 ].join('\n');
-const PHONE_FNS = ['api', 'isNetworkError_', 'readSaveQueue_', 'writeSaveQueue_', 'enqueueSave_',
+const PHONE_FNS = ['api', 'isNetworkError_', 'readSaveQueue_', 'writeSaveQueue_', 'queueDay_', 'enqueueSave_',
   'drainSaveQueue_', 'drainSaveQueueRun_', 'pendingSaves_', 'isSaveRefusal_'];
 // api()'s retry backoff (700 ms, then 1400 ms) runs at once here; every other
 // timer (the fetch abort among them) keeps its delay.
@@ -637,8 +637,8 @@ function placeholderProblems(html) {
       find: "        data = { itemsPayload: vendorItemsFromSnapshot_(inputs, vendorNameFromInputs_(inputs, payload.vendor)), cycleDate: snap.state.cycleDate };" + NL + "        break;" + NL + "      }" + NL + "      case 'setPar': {",
       replace: "        data = { itemsPayload: vendorItemsFromSnapshot_(orderInputsFromSnapshot_(held), vendorNameFromInputs_(inputs, payload.vendor)), cycleDate: snap.state.cycleDate };" + NL + "        break;" + NL + "      }" + NL + "      case 'setPar': {" },
     { name: 'a queued save sent to the current cycle', scenario: 'stale drain',
-      find: 'const cycle = payload.cycleDate || (await directSnapshot_()).state.cycleDate;',
-      replace: 'const cycle = (await directSnapshot_()).state.cycleDate;' },
+      find: 'const cycle = payload.cycleDate && payload.cycleDate <= directCycleDate_() ? payload.cycleDate' + NL + '          : sendDay_(payload.cycleDate, ',
+      replace: 'const cycle = sendDay_(null, ' },
     { name: 'saves not applied to the held snapshot', scenario: 'writes',
       find: '    const snap = direct.snap;' + NL + '    if (!snap || snap.state.cycleDate !== cycle) return;',
       replace: '    return;' },
@@ -725,7 +725,7 @@ function placeholderProblems(html) {
   }
   const LIVE_CONTROLS = [
     { name: 'the refresh does not say which vendor is open', scenario: 'live',
-      find: 'p_vendor: liveVendor_() }', replace: 'p_vendor: null }' },
+      find: 'p_vendor: open }', replace: 'p_vendor: null }' },
     { name: 'saves do not say who', scenario: 'live',
       find: "Object.assign({ p_by: liveName_() || null }, saveParams)", replace: "Object.assign({ p_by: null }, saveParams)" },
     { name: 'presence from the snapshot dropped', scenario: 'live',

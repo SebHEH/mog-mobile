@@ -308,6 +308,24 @@ class FakeSupabase {
     return latest.size;
   }
 
+  // mog.vendor_now (schema_v48.sql, audit #166): what the store calls that
+  // vendor now; null, no vendor.
+  vendorNow(s, name) {
+    const has = n => { const v = ((s.tables && s.tables.vendors) || []).find(x => x.name.toLowerCase() === String(n).toLowerCase()); return v ? v.name : null; };
+    if (name == null) return null;
+    const left = [];   // each time a vendor left a name; removed, and not put back by Undo: to nothing
+    for (const c of (s.changeLog || [])) for (const op of c.ops) {
+      if (op.rename === 'vendors') left.push(op);
+      else if (op.t === 'vendors' && !op.after && !c.undoneBy) left.push({ from: op.before.name, to: null });
+    }
+    let at = left.map(o => o.from).lastIndexOf(name), now = name;
+    while (at >= 0) {
+      now = left[at].to;
+      const after = at, from = now;
+      at = left.findIndex((o, i) => i > after && o.from === from);
+    }
+    return has(name) || (now === null ? null : has(now));
+  }
   // mog.person_now (schema_v9.sql): what a name stands for now.
   personNow(s, name) {
     const v = String(name == null ? '' : name).trim().slice(0, 40);
@@ -924,9 +942,12 @@ class FakeSupabase {
         const snap = this.snapshot(slug, s, p.p_have_version, sess.authType);
         if (!snap.ok) return snap;
         const now = this.personNow(s, p.p_name);
-        if (p.p_device != null) this.touch(s, p.p_device, p.p_name, p.p_vendor);
+        const vendor = this.vendorNow(s, p.p_vendor);   // v48
+        if (p.p_device != null) this.touch(s, p.p_device, p.p_name, vendor || p.p_vendor);
         return ok(Object.assign(snap.data, this.live(s, p.p_device, slug),
-          { nameNow: now.status === 'renamed' ? now.name : null, nameGone: now.status === 'removed' }));
+          { nameNow: now.status === 'renamed' ? now.name : null, nameGone: now.status === 'removed' },
+          vendor && vendor !== p.p_vendor ? { vendorNow: vendor }
+            : !vendor && p.p_vendor != null && s.editorDirect ? { vendorGone: true } : {}));
       }
       // schema_v16.sql: Happy Supply store orders (Send, Mark received).
       case 'mog_wh_send':
@@ -997,12 +1018,13 @@ class FakeSupabase {
       }
       case 'mog_save_counts':
       case 'mog_save_counts2': {
-        const vendor = String(p.p_vendor || '').trim();
+        let vendor = String(p.p_vendor || '').trim();
         if (!vendor || vendor.length > 100) return err('Vendor is required.');
         if (!p.p_cycle_date) return err('Cycle date is required.');
         if (!Array.isArray(p.p_items)) return err('items must be an array');
         if (p.p_items.length > 1000) return err('Too many items in one save');
         const by = fn === 'mog_save_counts2' ? (String(p.p_by == null ? '' : p.p_by).trim().slice(0, 40) || null) : undefined;
+        if (fn === 'mog_save_counts2') vendor = this.vendorNow(s, vendor) || vendor;   // v48
         const n = this.upsert(s, p.p_cycle_date, vendor, p.p_items, by);
         const cycle = s.state && s.state.cycleDate;
         return ok({ saved: n, vendor, cycleDate: cycle, stale: cycle !== p.p_cycle_date });

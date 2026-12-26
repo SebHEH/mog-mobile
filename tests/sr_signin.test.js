@@ -214,9 +214,9 @@ const PRELUDE = [
   'var API_TIMEOUT_MS = 30000; var offlineState = false; var drainPromise_ = null;',
   "var OFFLINE_SLOTS = { QUEUE: 'save_queue' }; function nsKey_(s) { return 'mog_t_' + s; }",
   'function setOffline_() { offlineState = true; } function setOnline_() { offlineState = false; }',
-  'function refreshBanner_() {} function showToast() {} function t(k) { return k; } function setDashboardFetchedAt_() {}'
+  'function refreshBanner_() {} function showToast() {} function t(k) { return k; } function setDashboardFetchedAt_() {} function todayStr_() { return ""; }'
 ].join('\n');
-const PHONE_FNS = ['api', 'isNetworkError_', 'readSaveQueue_', 'writeSaveQueue_', 'enqueueSave_',
+const PHONE_FNS = ['api', 'isNetworkError_', 'readSaveQueue_', 'writeSaveQueue_', 'queueDay_', 'enqueueSave_',
   'drainSaveQueue_', 'drainSaveQueueRun_', 'pendingSaves_', 'isSaveRefusal_'];
 const UI_FNS = ['srTakeCode_', 'srSessionHere_', 'srForget_', 'srLetGo_', 'srSignedIn_', 'srSignIn_', 'srResume_',
   'srSessionEnded_', 'setCountingName_', 'tryPin', 'signOut', 'liveTick_', 'showPinScreen', 'wireSwBusyProtocol_', 'manageGuard_',

@@ -13,7 +13,9 @@
 //     session token (and its language); #120: Exit manager does as well;
 //   - #44: a background refresh that brings a new day loads Today with it
 //     (and drops the vendors' cached items) instead of keeping yesterday's
-//     list; the same day still repaints as before.
+//     list; the same day still repaints as before;
+//   - #168: on a computer Today stays beside an open list, whose edits drop
+//     the cached list: the next refresh loads it. On a phone nothing does.
 // Each has a planted-defect control.
 //
 // Run bare: node tests/signout_newday.test.js. A passing run ends with "signout_newday: ALL PASS".
@@ -38,7 +40,7 @@ function store() {
 }
 
 function app(template, answer) {
-  const calls = { pin: 0, confirm: [], loadToday: [], rendered: [] };
+  const calls = { pin: 0, api: 0, confirm: [], loadToday: [], rendered: [] };
   const ctx = {
     console, calls,
     window: { MOG_STORE: { ns: 'abc123' } },
@@ -54,12 +56,13 @@ function app(template, answer) {
     confirmAnswer: true,
     directInvalidate_() {}, setDashboardFetchedAt_() {}, stopCutoffTick_() {}, resetManage_() {},
     showPinScreen() { calls.pin++; },
-    api: async () => answer,
+    api: async () => { calls.api++; return answer; },
     uiIsInteractive_: () => false, userScrolledAway_: () => false,
     dashboardsDiffer_: () => true, liveSignature_: () => '', contactsSignature_: () => '',
     writeOfflineCache_() {}, getReviewedSet: () => ({}), reviewedKey: d => 'r_' + d,
-    todayOnScreen_: () => true, todayScroller_: () => null,
-    renderToday(d) { calls.rendered.push(d); },
+    todayOnScreen_: () => ctx.state.currentView !== 'count' || !!ctx.desk, todayScroller_: () => ctx.scroller || null,
+    directSignedIn_: () => ctx.direct.mode === 'direct',
+    renderToday(d) { calls.rendered.push(d); if (ctx.scroller) ctx.scroller.scrollTop = 0; },   // drawn anew, it starts at the top
     loadToday: async d => { calls.loadToday.push(d); }
   };
   vm.createContext(ctx);
@@ -68,7 +71,7 @@ function app(template, answer) {
   if (!slots) throw new Error('OFFLINE_SLOTS not found');
   vm.runInContext(slots[0] + '\n' +
     slices(template, ['storeNs_', 'nsKey_', 'siblingSide_', 'otherQueueKey_', 'readSaveQueue_', 'clearAllOfflineState_', 'onSignOutClick_', 'signOut', 'exitManagerMode',
-                      'maybeBackgroundRefreshDashboard_']), ctx);
+                      'maybeBackgroundRefreshDashboard_', 'repaintToday_']), ctx);
   return ctx;
 }
 
@@ -153,8 +156,19 @@ async function problems(template) {
   const same = { date: '2026-12-02', vendors: [{ name: 'Sysco', status: 'counting' }] };
   ctx = app(template, same);
   ctx.state.cache.dashboard = { date: '2026-12-02', vendors: [{ name: 'Sysco', status: 'not_started' }] };
+  ctx.scroller = { scrollTop: 240 };
   await ctx.maybeBackgroundRefreshDashboard_('tick');
-  if (ctx.calls.loadToday.length !== 0 || ctx.calls.rendered[0] !== same) bad('the same day no longer repaints in place');
+  if (ctx.calls.loadToday.length !== 0 || ctx.calls.rendered[0] !== same || ctx.scroller.scrollTop !== 240) bad('the same day no longer repaints in place');
+  // #168: an edit dropped the cards. Today on screen loads them again by itself; under a phone's
+  // open list, or behind the PIN screen, nothing is even asked for.
+  for (const [what, view, desk, signedIn, loads] of [['a computer: Today beside an open list', 'count', true, true, 1], ['Today itself', 'today', false, true, 1],
+                                                     ['a phone: Today under an open list', 'count', false, true, 0], ['the PIN screen', 'today', false, false, 0]]) {
+    ctx = app(template, same);
+    ctx.desk = desk; ctx.state.currentView = view;
+    if (!signedIn) ctx.direct.mode = null;
+    await ctx.maybeBackgroundRefreshDashboard_('tick');
+    if (ctx.calls.loadToday.length !== loads || ctx.calls.api !== loads) bad(what + ' (#168): loaded ' + ctx.calls.loadToday.length + ' times, asked ' + ctx.calls.api + ', not ' + loads);
+  }
   return out;
 }
 
@@ -180,6 +194,11 @@ const CONTROLS = [
   { name: 'a new day is dropped again',
     find: '        state.cache.vendorItems = {};\n        await loadToday(data);\n        return;',
     replace: '        return;' },
+  { name: 'Today jumps to the top when it is drawn again', find: '    if (scroller) scroller.scrollTop = top;', replace: '    ' },
+  { name: 'Today beside an open list never loads again (#168)', find: '    if (noCards() || state.currentTab', replace: '    if (!state.cache.dashboard || state.currentTab' },
+  { name: 'nor when its answer is there (#168)', find: 'if (noCards()) return; // got', replace: 'if (!state.cache.dashboard) return; // got' },
+  { name: 'a phone loads Today under its open list (#168)', find: '(directSignedIn_() && todayOnScreen_());', replace: 'directSignedIn_();' },
+  { name: 'the PIN screen asks for Today (#168)', find: '(directSignedIn_() && todayOnScreen_());', replace: 'todayOnScreen_();' },
   { name: "a new day keeps yesterday's vendor items",
     find: '        state.cache.vendorItems = {};\n        await loadToday(data);',
     replace: '        await loadToday(data);' }

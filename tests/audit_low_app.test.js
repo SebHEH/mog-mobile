@@ -181,33 +181,77 @@ async function sheetCase(code, cat, today, button, refusal) {
 }
 // A list left open over midnight, read again by the 10-second look or a pull: its day, the count
 // it shows (3 yesterday, none yet on the new day) and what is said. "first": it never loaded.
-async function newDayCase(code, how, par, typing, error) {
-  const said = [], none = () => {}, box = { tagName: 'INPUT' }, first = how === 'first';
+// The cursor is in the item's own box (typing). sameDay: no new day; B, then, is someone else's count.
+// change: only the usual par changed; the vendor is renamed, or another list is opened, while the read is out.
+async function newDayCase(code, how, par, typing, error, sameDay, change) {
+  const said = [], none = () => {}, first = how === 'first'; let drawn = 0, cursor = '';
+  const box = { tagName: 'INPUT', classList: { contains: () => true }, closest: () => ({ getAttribute: () => 'A' }) };
   const ctx = {
-    state: { lang: 'en', currentView: 'count', countContext: Object.assign({ vendor: 'Sysco', dirty: {}, items: [] },
-      first ? {} : { dateStr: '2026-12-24', emergencyOverride: false, overrideMult: 0, items: [{ id: 'A', onHand: 3, par: 4, targetPar: 4 }] }) },
-    navigator: {}, document: { activeElement: typing ? box : null }, $: () => ({ contains: e => e === box }),
-    t: k => (k === 'newDay' ? 'a new day has started' : k), fetchVendorItems_: async () => { await new Promise(r => setImmediate(r)); return { items: [{ id: 'A', onHand: null, par: par, targetPar: par }] }; }, directCycleDate_: () => '2026-12-25',
-    loadDraft: () => ({}), cacheTargetPars: none, renderCount: none, paintItem_: none, paintProgress_: none, renderLiveBanner_: none,
-    listSplit_: () => ({ shown: [], elsewhere: [], backups: [] }), drawnItemIds_: () => '', elseSig_: none, bkSig_: none, showToast: Object.assign(m => { said.push(m); }, { errorUntil_: error ? Infinity : 0 })
+    state: { lang: 'en', currentView: 'count', countContext: Object.assign({ vendor: 'Sysco', dirty: typing === 'unsaved' ? { A: 3 } : {}, items: [] },
+      first ? {} : { dateStr: '2026-12-24', emergencyOverride: false, overrideMult: 0, items: [{ id: 'A', onHand: 3, par: 4, targetPar: 4 }].concat(sameDay ? [{ id: 'B', onHand: null, par: 4, targetPar: 4 }] : []) }) },
+    navigator: {}, document: { activeElement: typing ? box : null }, $: () => ({ contains: e => e === box, querySelector: q => ({ focus() { cursor = drawn + q; } }) }), cssEscape: x => x,
+    t: k => (k === 'newDay' ? 'a new day has started' : k), fetchVendorItems_: async () => { await new Promise(r => setImmediate(r)); if (change === 'renamed') ctx.state.countContext.vendor = 'Cisco'; if (change === 'left') ctx.state.countContext = { vendor: 'Other', dirty: {}, items: [] };
+      return { items: [{ id: 'A', onHand: null, par: par, targetPar: par, normalPar: change === 'usual' ? 9 : undefined }].concat(sameDay ? [{ id: 'B', onHand: 6, par: 4, targetPar: 4 }] : []) }; }, directCycleDate_: () => (sameDay ? '2026-12-24' : '2026-12-25'),
+    loadDraft: (d, v) => (v === 'Cisco' ? { A: 5 } : {}), cacheTargetPars: none, renderCount() { drawn++; }, paintItem_: none, paintProgress_: none, renderLiveBanner_: none,
+    listSplit_: () => ({ shown: [], elsewhere: [], backups: [] }), drawnItemIds_: () => '', elseSig_: none, bkSig_: none, showToast: (m, kind) => { if (kind !== 'news' || !error) said.push(m); }
   };
   vm.createContext(ctx);
   vm.runInContext(code, ctx);
   await (how === 'pull' ? ctx.revalidateOrderItems_('Sysco', 'count') : ctx.liveRefreshCount_());
   const c = ctx.state.countContext;
-  return [c.dateStr, c.items[0].onHand, said.join()].map(String).join(' | ');
+  return [c.dateStr, c.items.map(i => String(i.onHand)).join('+'), said.join()].concat(change ? [drawn] : [], cursor || []).join(' | ');
 }
-// The day a list opens on: from the read its items came with, or Today's, or this phone's clock.
+// A day picked under Override (3 days) on a list of 12-24, tapped twice: after each tap, what was sent and
+// said, the list's day, and whether the screen is free again. nowDay: the store's day by then (null:
+// no signal). ended: Override is off by then, as after a close.
+async function pickCase(code, nowDay, ended) {
+  const sent = [], said = [], none = () => {}; let now = '2026-12-24', busy = false;
+  const ctx = {
+    state: { cache: { vendorItems: {} }, countContext: { vendor: 'Sysco', dateStr: '2026-12-24', emergencyOverride: true, dirty: {}, items: [] } }, t: k => k,
+    showBusy() { busy = true; }, hideBusy() { busy = false; }, showToast: m => { said.push(m); }, isNetworkError_: () => !nowDay, setOffline_: () => { said.push('the strip'); },
+    directExpire_: none, directSnapshot_: async () => { if (!nowDay) throw new Error('Failed to fetch'); now = nowDay; }, directCycleDate_: () => now,
+    liveRefreshCount_: async () => { if (ended) ctx.state.countContext.emergencyOverride = false; },
+    api: async (a, p) => { sent.push(p.mult); return { itemsPayload: { items: [] } }; },
+    setDashboardFetchedAt_: none, loadDraft: () => ({}), cacheTargetPars: none, renderCount: none
+  };
+  vm.createContext(ctx);
+  vm.runInContext(code, ctx);
+  const out = [];
+  for (let i = 0; i < 2; i++) { await ctx.onOverridePickTap_(3); out.push('sent ' + sent.join() + ' ' + said.join() + ' ' + ctx.state.countContext.dateStr + (busy ? ' busy' : '')); }
+  return out.join(' | ');
+}
+// The day a list opens on: from the read its items came with, or Today's, or this phone's clock. And the day of the number its draft brings back.
 async function listDayCase(code, snapDay, todayDay) {
   const none = () => {}, ctx = {
     console, state: { cache: { vendorItems: {}, dashboard: todayDay ? { date: todayDay } : null } }, $: none, liveVendor_: none, showView: none, liveBeat_: none, setCountBreadcrumb_: none,
-    readVendorOfflineCache_: none, renderSkeleton_: none, fetchVendorItems_: async () => ({ items: [] }), directCycleDate_: () => snapDay, todayStr_: () => 'the phone\'s clock',
-    loadDraft: () => ({}), cacheTargetPars: none, renderCount: none, renderError: none
+    readVendorOfflineCache_: none, renderSkeleton_: none, fetchVendorItems_: async () => ({ items: [{ id: 'A', onHand: null }] }), directCycleDate_: () => snapDay, todayStr_: () => 'the phone\'s clock',
+    loadDraft: () => ({ A: 5 }), sameNum_: (a, b) => a === b, cacheTargetPars: none, renderCount: none, renderError: none
   };
   vm.createContext(ctx);
   vm.runInContext(code, ctx);
   await ctx.openCount('Sysco');
-  return ctx.state.countContext.dateStr;
+  return ctx.state.countContext.dateStr + '/' + ctx.state.countContext.typedOn.A;
+}
+// Two lists opened one after the other, the first one's read back, or failed, last: the open list, and what was
+// drawn. Then a list renamed while it's being read: whose draft it takes.
+async function twoListsCase(code) {
+  const out = [], none = () => {};
+  for (const how of ['back', 'failed', 'renamed']) {
+    let slow; const drawn = [];
+    const ctx = {
+      console: { error: none }, state: { cache: { vendorItems: {}, dashboard: null } }, $: none, liveVendor_: none, showView: none, liveBeat_: none, setCountBreadcrumb_: none,
+      readVendorOfflineCache_: none, renderSkeleton_: none, directCycleDate_: () => 'thu', loadDraft: (d, v) => ({ slow: v }), sameNum_: (a, b) => a === b, cacheTargetPars: none,
+      fetchVendorItems_: v => (v !== 'Slow' ? Promise.resolve({ items: [{ id: 'open' }] }) : new Promise((y, n) => { slow = () => (how === 'failed' ? n(new Error('x')) : y({ items: [{ id: 'slow' }] })); })),
+      renderCount: () => { drawn.push(ctx.state.countContext.items.map(i => i.id + (i.onHand ? ' ' + i.onHand : '')).join()); }, renderError: () => { drawn.push('an error'); }
+    };
+    vm.createContext(ctx);
+    vm.runInContext(code, ctx);
+    const first = ctx.openCount('Slow');
+    if (how === 'renamed') ctx.state.countContext.vendor = 'Slower'; else await ctx.openCount('Sysco');
+    slow(); await first;
+    out.push(ctx.state.countContext.vendor + ' ' + ctx.state.countContext.items.map(i => i.id).join() + ', drawn ' + drawn.join('+'));
+  }
+  return out.join(' | ');
 }
 // The message at the bottom: news after an error, after a plain message, and once the error is gone.
 function toastCase(template) {
@@ -216,7 +260,7 @@ function toastCase(template) {
   const ctx = { state: { lang: 'es' }, $: () => el, requestAnimationFrame() {}, setTimeout() {}, clearTimeout() {}, Date: { now: () => now } };
   vm.createContext(ctx);
   vm.runInContext(slices(template, ['showToast', 'sayUpdated_']), ctx);
-  const news = () => { ctx.sayUpdated_(['x', 'y']); shown.push(el.textContent); };
+  const news = () => { ctx.sayUpdated_(['x', 'y']); shown.push(el.className + ' ' + el.textContent); };
   ctx.showToast('late', 'error', 9000); now += 8900; news(); now += 101; news();
   ctx.showToast('late', 'error', 9000); ctx.showToast('synced', 'success'); news();
   return shown.join(' | ');
@@ -227,7 +271,7 @@ function keptCase(template) {
   const kept = store(), made = [], read = day => ctx.adoptSnapshot_({ catalogVersion: 'c1', state: { cycleDate: day } });
   const ctx = {
     console, localStorage: kept, nsKey_: k => k, OFFLINE_SLOTS: { VENDOR: 'v_' }, todayStr_: () => 'the phone\'s clock', direct: null,
-    state: { cache: { vendorItems: { Sysco: 'before the first read' }, dashboard: { date: 'mon' } } }, liveName_: () => '', setLiveName_() {}, liveNameKey_: () => 'n',
+    state: { cache: { vendorItems: { Sysco: 'before the first read' }, dashboard: { date: 'mon' } } }, liveName_: () => '', setLiveName_() {}, liveNameKey_: () => 'n', pendingSaves_: () => [],
     prefetchTodaysVendors_() { made.push(ctx.direct.snap.state.cycleDate + (Date.now() - ctx.direct.snapAt < 3000 ? '' : ', by another read')); ctx.state.cache.vendorItems.Sysco = 'made'; }
   };
   vm.createContext(ctx);
@@ -239,7 +283,77 @@ function keptCase(template) {
   ctx.state.cache.vendorItems.Sysco = 'mon'; ctx.writeVendorOfflineCache_('Sysco', 'mon'); read('mon'); out.push(has());
   read('tue'); out.push(has());                                                   // Today still says mon
   ctx.writeVendorOfflineCache_('Sysco', 'tue'); out.push(has());
-  return out.join(' ') + ' ' + made.join();
+  return out.join(' ') + ' ' + made.join() + ' ' + ctx.direct.readOn;
+}
+
+// The full order list, made on the phone from the kept lists (4 counted of 10 with no signal; the kept 9 is
+// from before), or from the phone's own copy with no signal, else from the last one shown: what it orders, and
+// that the server's is asked for after it.
+async function fullListCase(template) {
+  const out = [];
+  const kept = { items: [{ name: 'Chopsticks', onHand: 4, targetPar: 10, suggestedQty: 9 }, { name: 'Not counted', onHand: null, targetPar: 10, suggestedQty: null }, { name: 'Enough', onHand: 10, targetPar: 10, suggestedQty: 1 }] };
+  for (const [memory, waits, onLine] of [[true, 0, true], [false, 0, true], [false, 1, true], [false, 0, false]]) {
+    const ctx = {
+      navigator: { onLine }, pendingSaves_: () => Array(waits).fill({}), readVendorOfflineCache_: () => kept,
+      $: () => ({}), showView() {}, writeOfflineCache_() {}, readOfflineCache_: () => null, isFreshRecap_() {}, OFFLINE_SLOTS: {}, todayStr_: () => '', renderLoading() { out.push('waits'); },
+      renderRecap: d => { out.push(d.sections.map(s => s.lines.map(l => l.onHand + ' on hand, ' + l.qty)).join() || 'nothing'); }, revalidateRecapInBackground_: () => { out.push('asks'); },
+      state: { cache: { dashboard: { vendors: [{ name: 'Elpis' }] }, vendorItems: memory ? { Elpis: kept } : {},
+                        recap: { sections: [{ lines: [{ onHand: 'the last one shown', qty: 7 }] }] } } }
+    };
+    vm.createContext(ctx);
+    vm.runInContext(slices(SRC('apps-script/OrderMath.gs'), ['computeSuggestedQty_']) + '\n' + slices(template, ['computeSuggested', 'orderForTarget_', 'buildRecapLocally_', 'openRecap']), ctx);
+    await ctx.openRecap();
+  }
+  return out.join(' | ');
+}
+// On a computer, the open list's save takes its time while its card, others' and "View full order list" are
+// pressed, and more is done (counting on, a question, a sheet, Save for later or Review): what opened or was
+// said, and what was saved.
+async function lastPressCase(template, steps) {
+  const seen = [], ends = [], tap = {};
+  const ctx = {
+    state: { currentView: 'count', currentTab: 'today', countContext: { vendor: 'Adams', dirty: { a: 1 }, typedOn: {}, items: [{ id: 'b' }] } }, data: {}, t: k => k,
+    queueDay_() {}, bkKept_: () => new Set(), paintItem_() {}, paintProgress_() {}, saveDraft() {}, scheduleAutosave_() {}, escapeHtml: x => x, closeQeSheet_() {},
+    document: { querySelector: () => ({}), createElement: () => ({ addEventListener() {} }), body: { appendChild() {} } },
+    view: { querySelectorAll: () => ['Adams', 'Baldor', 'Capital'].map(v => ({ getAttribute: () => v, addEventListener: (type, f) => { tap[v] = f; } })) }, getReviewedSet: () => ({}),
+    $: () => ({ style: {}, classList: { add() {} }, addEventListener: (type, f) => { tap.full = f; } }), liveVendor_() {}, layoutViews_() {}, setTitle() {}, setBreadcrumb_() {}, showToast: m => { seen.push(m); },
+    flushDirtyToServer: () => { const dirty = ctx.state.countContext.dirty, sent = Object.keys(dirty);
+      return new Promise(y => { ends.push(ok => { if (ok) { seen.push('saved ' + sent); sent.forEach(k => { delete dirty[k]; }); } y({ ok }); }); }); },
+    openCount: v => { ctx.state.countContext = { vendor: v, dirty: {} }; ctx.showView('count'); seen.push(v); }, openRecap: () => { seen.push('the full list'); }
+  };
+  vm.createContext(ctx);
+  vm.runInContext(slices(template, ['leaveAppScreen_', 'countsAreDirty_', 'openVendorFromList_', 'vendorOpen_', 'showView', 'updateItem', 'showConfirm', 'openQeSheet_', 'setCountActionsDisabled']) +
+    /\n {4}view\.querySelectorAll\('\.vendor-card\.tappable'\)[\s\S]*?\n {4}\}\);/.exec(template)[0] + /\n.*\$\('view-full-btn'\)\.addEventListener\('click', .*/.exec(template)[0], ctx);
+  const then = { types: () => ctx.updateItem('b', 2), asks: () => ctx.showConfirm({}), sheet: () => ctx.openQeSheet_(''), later: () => ctx.setCountActionsDisabled(true) };
+  for (const s of steps.split(' ')) {
+    if (then[s]) then[s]();
+    else if (s === 'leaves') ctx.showView('today');
+    else if (s === 'saved' || s === 'refused') ends.shift()(s === 'saved');
+    else tap[s]({ type: 'click', target: { closest: () => null } });
+    await new Promise(r => setImmediate(r));
+  }
+  return seen.join(', ');
+}
+// "Couldn't load", then Retry: what the screen's own loader is given (the tap was Today's data, and cleared the drafts).
+function retryCase(template) {
+  let tap = null; const given = [];
+  const ctx = { escapeHtml: x => x, t: k => k, $: () => ({ addEventListener: (type, f) => { tap = f; } }) };
+  vm.createContext(ctx);
+  vm.runInContext(slices(template, ['renderError']), ctx);
+  ctx.renderError({}, function () { given.push(arguments.length); });
+  tap({ type: 'click' });
+  return given.join();
+}
+// Review drawn under a vendor's new name: from the count screen it opens, on Review it stays where it's scrolled to.
+function reviewCase(template) {
+  const out = [];
+  for (const from of ['count', 'review']) {
+    const ctx = { state: { currentView: from, countContext: { vendor: 'Elpis' } }, showView: v => { out.push('opens ' + v); }, setTitle() {}, setBreadcrumb_() {}, escapeHtml: x => x, t: k => k, reopenCountFromContext_() {}, renderReview: () => { out.push('drawn'); }, revalidateOrderItems_: (v, on) => { out.push('read again for ' + on); } };
+    vm.createContext(ctx);
+    vm.runInContext(slices(template, ['openReview']), ctx);
+    ctx.openReview();
+  }
+  return out.join();
 }
 
 // ---- #119 ---- what the box shows and what was kept after typing raw over a saved 5
@@ -340,20 +454,21 @@ const answer = (status, type) => ({ ok: status >= 200 && status < 300 && type !=
 
 // ---- #52 ----
 async function snapCase(template) {
-  let release;
+  let release, waits = [], today = 'last night';
   const ctx = {
     console, window: {}, localStorage: store(),
     direct: null, state: { cache: {} }, prefetchTodaysVendors_() {},
     DIRECT_REUSE_MS: 5000,
     liveDeviceId_: () => 'd', liveName_: () => '', liveVendor_: () => '',
-    setLiveName_() {}, liveNameKey_: () => 'n',
-    liveCall_: () => new Promise(r => { release = r; })
+    setLiveName_() {}, liveNameKey_: () => 'n', pendingSaves_: () => waits, todayStr_: () => today,
+    liveCall_: () => new Promise(r => { release = r; }), directCall_: () => new Promise(r => { release = r; }),
+    countRowsFromSave_: p => ({ vendor: p.vendor, rows: [{ id: 'A', onHand: 5 }] }), offlineState: false, drainSaveQueue_() {}, drainOtherSide_() {}
   };
   vm.createContext(ctx);
   const dir = /\n {2}const direct = \{[\s\S]*?\n {2}\};/.exec(template);
   if (!dir) throw new Error('const direct not found');
   vm.runInContext(dir[0].replace('const direct', 'direct') + '\n' +
-    slices(template, ['adoptSnapshot_', 'directSnapshot_', 'applySavedCounts_', 'savedLately_', 'savedSince_']), ctx);
+    slices(template, ['adoptSnapshot_', 'directSnapshot_', 'directWrite_', 'sendDay_', 'applySavedCounts_', 'savedLately_', 'savedSince_', 'directOnce_', 'directExpire_', 'directInvalidate_', 'directCycleDate_', 'queueDay_']), ctx);
   const d = ctx.direct;
   d.catalogVersion = 'c1'; d.catalog = { v: 1 };
   const counts = [{ vendor: 'Sysco', id: 'A', onHand: 5 }, { vendor: 'Sysco', id: 'B', onHand: 2 }];
@@ -362,9 +477,11 @@ async function snapCase(template) {
   const read = ctx.directSnapshot_();
   ctx.applySavedCounts_('2026-12-02', [{ vendor: 'Sysco', id: 'A', onHand: 6 }]);
   ctx.savedLately_('2026-12-02', [{ vendor: 'Sysco', id: 'A', onHand: 6 }]);
-  // ...and the read's answer, from before the save, comes back with A = 5.
+  // ...and the read's answer, from before the save, comes back with A = 5 (the phone slept meanwhile).
+  today = 'this morning';
   release({ catalogVersion: 'c1', state: { cycleDate: '2026-12-02' }, counts: JSON.parse(JSON.stringify(counts)) });
   await read;
+  const readOn = d.readOn;
   const a = d.snap.counts.find(c => c.id === 'A');
   const b = d.snap.counts.find(c => c.id === 'B');
   // A read that starts after the save takes the server's answer as it is.
@@ -381,7 +498,28 @@ async function snapCase(template) {
   ctx.savedLately_('2026-12-02', [{ vendor: 'Sysco', id: 'A', onHand: 7 }]);
   release({ catalogVersion: 'c1', state: { cycleDate: '2026-12-02', par: 1 }, counts: [{ vendor: 'Sysco', id: 'A', onHand: 9 }] });
   const got = await read3, late = [d.snap.state.par, got.state.par, d.snap.counts[0].onHand].join();
-  return { a: a && a.onHand, b: b && b.onHand, after, late, kept: d.saves.length };
+  // A quick edit is out, a count is saved, then the edit's answer, from before that count (#170).
+  const write = ctx.directWrite_('mog_quick_edit', {});
+  ctx.savedLately_('2026-12-02', [{ vendor: 'Sysco', id: 'A', onHand: 8 }]);
+  release({ catalogVersion: 'c1', state: { cycleDate: '2026-12-02' }, counts: [{ vendor: 'Sysco', id: 'A', onHand: 7 }] });
+  const wrote = (await write).counts[0].onHand;
+  // What waits on the phone (#169): typed after midnight while the store's day is still open, kept by an
+  // older app with no day, and of a day that closed. The first two go to the open day, so they show on it.
+  waits = [['2026-12-03', 'A', 4], [null, 'B', 3], ['2026-12-01', 'C', 1]].map(w => ({ vendor: 'Sysco', cycleDate: w[0], items: [{ id: w[1], onHand: w[2] }] }));
+  ctx.adoptSnapshot_({ catalogVersion: 'c1', state: { cycleDate: '2026-12-02' }, counts: [] });
+  const waiting = d.snap.counts.map(c => c.id + c.onHand).join();
+  // A save too late for its order: the day the phone holds then, the day of what is typed next, and whether a look
+  // leaves at once. Held: 12-03 already; still 12-02 (looked just before the close); the same on a phone whose own
+  // clock is behind; and 12-02 with a save of the day before.
+  waits = []; d.mode = 'direct'; const tooLate = [];
+  for (const [date, held, of] of [['2026-12-03', '2026-12-03', '2026-12-02'], ['2026-12-03', '2026-12-02', '2026-12-02'], ['2026-12-02', '2026-12-02', '2026-12-02'], ['2026-12-02', '2026-12-02', '2026-12-01']]) {
+    today = date;
+    ctx.adoptSnapshot_({ catalogVersion: 'c1', state: { cycleDate: held }, counts: [] });
+    const save = ctx.directOnce_('saveOnHand', { vendor: 'Sysco', cycleDate: of }); release({ stale: true }); await save;
+    tooLate.push([ctx.directCycleDate_(), ctx.queueDay_()].map(x => String(x).slice(5)).join(' ') + (d.snapFlight ? ' looks' : d.snapAt ? ' no look' : ''));
+    if (d.snapFlight) { release({ catalogVersion: 'c1', state: { cycleDate: '2026-12-03' }, counts: [] }); await d.snapFlight; }
+  }
+  return { readOn, a: a && a.onHand, b: b && b.onHand, after, late, wrote, waiting, tooLate: tooLate.join(', '), kept: d.saves.length };
 }
 
 // ---- #54 ----
@@ -554,23 +692,50 @@ async function suite(src) {
     }
     const gone = await sheetCase(sheet, 8, null, 'qe-today', 'Unknown item'), pin = await sheetCase(sheet, 8, null, 'qe-today', 'NOT_SIGNED_IN');
     if (gone.said !== 'qeGone') bad('#165 an item deleted meanwhile is said in the page\'s language', gone);
+    for (const raw of ['Vendor is not listed', 'Vendor "Sysco" is not in SETUP vendor table (column R).']) {
+      const r = await sheetCase(sheet, 8, null, 'qe-today', raw);
+      if (r.said !== 'qeChanged' || r.reads !== 1) bad('#166 the vendor renamed or removed that moment: says that it changed, never "' + raw + '"', r);
+    }
     if (pin.said || pin.busy) bad('#159 the PIN was changed: the PIN screen says so, nothing else does', pin);
     const saved = await sheetCase(sheet, 8, null, 'qe-good', 'none');
     if (saved.said !== 'qeSaved' || saved.day !== '2026-12-25') bad('#165 "From now on" after midnight brings the new day\'s list', saved);
-    const again = slices(template, ['liveRefreshCount_', 'revalidateOrderItems_', 'liveMergeCounts_', 'sameNum_', 'takeDay_', 'sayUpdated_']);
-    for (const [how, par, typing, want, error] of [['look', 4, false, '2026-12-25 | null | Updated — a new day has started'], ['look', 6, false, '2026-12-25 | null | Updated — a new day has started, pars updated'],
-                                            ['pull', 4, false, '2026-12-25 | null | Updated — a new day has started'], ['pull', 6, true, '2026-12-24 | 3 | '],
-                                            ['look', 4, false, '2026-12-25 | null | ', true], ['pull', 6, false, '2026-12-25 | null | ', true], ['first', 4, false, '2026-12-25 | null | Updated — 1 new item']]) {
-      const got = await newDayCase(again, how, par, typing, error);
-      if (got !== want) bad('#165 a list left open over midnight, then the ' + how + ', par ' + par + (typing ? ', the cursor in a box' : '') + (error ? ', an error on screen' : '') + ': ' + want, got);
+    const CURSOR = ' | 1.item[data-id="A"] .step-val';   // drawn once, then back in its box
+    const again = slices(template, ['liveRefreshCount_', 'revalidateOrderItems_', 'liveMergeCounts_', 'sameNum_', 'dayOver_', 'takeDay_', 'sayUpdated_']);
+    for (const [how, par, typing, want, error, sameDay] of [['look', 4, false, '2026-12-25 | null | Updated — a new day has started'], ['look', 6, false, '2026-12-25 | null | Updated — a new day has started, pars updated'],
+                                            ['pull', 4, false, '2026-12-25 | null | Updated — a new day has started'], ['pull', 6, true, '2026-12-25 | null | Updated — a new day has started, pars updated' + CURSOR], ['pull', 6, 'unsaved', '2026-12-24 | 3 | '],
+                                            ['look', 4, true, '2026-12-25 | null | Updated — a new day has started' + CURSOR], ['look', 4, 'unsaved', '2026-12-24 | 3 | '],
+                                            ['look', 4, false, '2026-12-25 | null | ', true], ['pull', 6, false, '2026-12-25 | null | ', true], ['first', 4, false, '2026-12-25 | null | Updated — 1 new item'],
+                                            ['look', 6, true, '2026-12-24 | 3+6 | ', false, true], ['look', 6, false, '2026-12-24 | null+6 | Updated — pars updated', false, true]]) {
+      const got = await newDayCase(again, how, par, typing, error, sameDay);
+      if (got !== want) bad('#165 a list ' + (sameDay ? 'with someone else\'s count and a new par' : 'left open over midnight') + ', then the ' + how + ', par ' + par + (typing ? ', the cursor in a box' + (typing === true ? '' : ', typed and not saved') : '') + (error ? ', an error on screen' : '') + ': ' + want, got);
     }
-    const never = {}; vm.runInNewContext(slices(template, ['takeDay_']), Object.assign(never, { directCycleDate_: () => 'new' }));
-    if (never.takeDay_({}) !== false) bad('#165 a list that never loaded has no day to move from');
+    for (const [how, par, change, want] of [['look', 4, 'usual', '2026-12-24 | null+6 | Updated — pars updated | 1'], ['pull', 4, 'usual', '2026-12-24 | null+6 | Updated — pars updated | 1'],
+                                          ['pull', 6, 'renamed', '2026-12-24 | 5+6 | Updated — pars updated | 1'], ['pull', 6, 'left', ' |  |  | 0']]) {
+      const got = await newDayCase(again, how, par, false, false, true, change);
+      if (got !== want) bad('#166, #170 a list refreshed by the ' + how + ' (' + change + '): ' + want, got);
+    }
+    const pick = slices(template, ['onOverridePickTap_', 'dayOver_', 'takeDay_']);
+    for (const [day, want, ended] of [['2026-12-24', 'sent 3 ovrPickSaved 2026-12-24 | sent 3,3 ovrPickSaved,ovrPickSaved 2026-12-24'], ['2026-12-25', 'sent  qeNewDay 2026-12-25 | sent 3 qeNewDay,ovrPickSaved 2026-12-25'],
+                                    ['2026-12-25', 'sent   2026-12-25 | sent 3 ovrPickSaved 2026-12-25', true], [null, 'sent  the strip,offlineRetry 2026-12-24 | sent  the strip,offlineRetry,the strip,offlineRetry 2026-12-24']]) {
+      const got = await pickCase(pick, day, ended);
+      if (got !== want) bad('#167 a day picked under Override on the list of 12-24, on ' + day + ': ' + want, got);
+    }
+    const full = await fullListCase(template), retry = retryCase(template), review = reviewCase(template);
+    if (full !== '4 on hand, 6 | asks | the last one shown on hand, 7 | asks | 4 on hand, 6 | asks | 4 on hand, 6 | asks') bad('the full order list: the quantity is the count\'s own, the server\'s list is asked for, and with no signal (a count waits, or the phone says so) a list not in memory comes from the phone\'s copy', full);
+    for (const [steps, want] of [['full saved', 'saved a, the full list'], ['full types saved', 'saved a'], ['full asks saved', 'saved a'], ['Baldor sheet saved', 'saved a'], ['Baldor later saved', 'saved a'], ['full refused', 'saveError'], ['Baldor refused', 'saveError'], ['full Baldor saved saved', 'saved a, saved a, Baldor'],
+                                 ['Baldor Capital saved saved', 'saved a, saved a, Capital'], ['full Adams saved', 'saved a'], ['full leaves saved', 'saved a'], ['leaves Baldor', 'Baldor']]) {
+      const got = await lastPressCase(template, steps);
+      if (got !== want) bad('a list open on a computer saves before what is pressed opens, and the last thing pressed is where it goes (' + steps + '): ' + want, got);
+    }
+    if (retry !== '0') bad('Retry gives the tap to the screen\'s loader as its data', retry);
+    if (review !== 'opens review,drawn,read again for review,drawn,read again for review') bad('#166 Review under a new name is drawn where it\'s scrolled to, and read again', review);
     const toasts = toastCase(template), keeps = keptCase(template);
-    if (toasts !== 'late | Actualizado — x, y | Actualizado — x, y') bad('#165 news doesn\'t cover an error still on screen, and comes again after it', toasts);
-    if (keeps !== 'undefined/null mon/mon made/null made/tue tue') bad('#165 the lists kept on the phone are the last read\'s day\'s, and made again on a new one', keeps);
+    if (toasts !== 'toast error late | toast success Actualizado — x, y | toast success Actualizado — x, y') bad('#165 news doesn\'t cover an error still on screen, and comes again after it', toasts);
+    if (keeps !== 'undefined/null mon/mon made/null made/tue tue the phone\'s clock') bad('#165 the lists kept on the phone are the last read\'s day\'s, and made again on a new one; #167 the phone\'s own date at the read', keeps);
     const days = [await listDayCase(list, 'new', 'old'), await listDayCase(list, null, 'old'), await listDayCase(list, null, null)].join();
-    if (days !== 'new,old,the phone\'s clock') bad('#165 a list has the day its items were read on', days);
+    if (days !== 'new/new,old/old,the phone\'s clock/the phone\'s clock') bad('#165 a list has the day its items were read on, and so does a number back from its draft', days);
+    const two = await twoListsCase(list);
+    if (two !== 'Sysco open, drawn open | Sysco open, drawn open | Slower slow, drawn slow Slower') bad('#166 a read that comes back, or fails, after another list was opened changes nothing there; a list renamed while it\'s read takes its new name\'s draft', two);
   } catch (e) { bad('#159 threw: ' + e.stack); }
 
   // No function twice
@@ -658,10 +823,16 @@ async function suite(src) {
     const r = await snapCase(template);
     if (r.a !== 6) bad('#52 a read that was out during a save keeps the saved count', r.a);
     if (r.b !== 2) bad('#52 the other counts are the read\'s', r.b);
+    if (r.readOn !== 'last night') bad('#167 a look counts for the date it left on, not the one its answer came on', r.readOn);
     if (r.after !== 9) bad('#52 a read that starts after the save takes the server\'s answer', r.after);
     if (r.late !== '3,3,7') bad('#159 a read that left before a save\'s answer doesn\'t replace it', r.late);
+    if (r.wrote !== 8) bad('#170 a count saved while a quick edit is out stays on screen', r.wrote);
+    if (r.waiting !== 'A4,B3') bad('#169 what waits on the phone shows on the day it goes to', r.waiting);
+    if (r.tooLate !== '12-03 12-03, 12-02 12-03 looks, 12-02 12-03 looks, 12-02 12-02') bad('#167 a save too late for its order: the phone keeps the day it holds; has that day closed, what is typed next is for a later one, whatever the phone\'s clock says, and a look leaves at once', r.tooLate);
   } catch (e) { bad('#52 threw: ' + e.message); }
-  if (!/applySavedCounts_\(cycle, save\.rows\); savedLately_\(cycle, save\.rows\);/.test(template)) bad('#52 a save that went through is kept (savedLately_)');
+  if (!/applySavedCounts_\(cycle, rows\);\s+savedLately_\(cycle, rows\);/.test(template)) bad('#52 a save that went through is kept (savedLately_)');
+  const direct = (template.match(/adoptSnapshot_\(await directCall_\(/g) || []).length, writes = (template.match(/await directWrite_\('mog_\w+'/g) || []).map(w => w.slice(24, -1)).sort().join();
+  if (direct !== 1 || writes !== 'quick_edit,set_override,set_par,set_vendor_pick') bad('#170 every change takes its answer in through directWrite_', direct + ', ' + writes);
 
   // #54
   try {
@@ -722,30 +893,39 @@ const CONTROLS = [
   { name: '#159 "From now on" sends the par of now as the one it showed', file: T, find: "runQuickEdit_('setPar', { vendor: ctx.vendor, id: it.id, parBefore: was,", replace: "runQuickEdit_('setPar', { vendor: ctx.vendor, id: it.id, parBefore: 1," },
   { name: '#159 "Just today" doesn\'t send the normal par', file: T, find: "{ kind: 'par_today', vendor: ctx.vendor, id: it.id, parBefore: was,", replace: "{ kind: 'par_today', vendor: ctx.vendor, id: it.id," },
   { name: '#159 "Back to normal" doesn\'t send the normal par', file: T, find: "{ kind: 'par_today_clear', vendor: ctx.vendor, id: it.id, parBefore: was,", replace: "{ kind: 'par_today_clear', vendor: ctx.vendor, id: it.id," },
-  { name: '#159 a late read replaces a save\'s answer', file: T, find: 'direct.snap && direct.taken !== taken ? direct.snap : adoptSnapshot_(data);', replace: 'adoptSnapshot_(data);' },
+  { name: '#159 a late read replaces a save\'s answer', file: T, find: 'direct.snap && direct.taken !== taken ? direct.snap : adoptSnapshot_(data, leftOn);', replace: 'adoptSnapshot_(data, leftOn);' },
+  { name: '#167 a look counts for the date its answer came on', file: T, find: 'adoptSnapshot_(data, leftOn);', replace: 'adoptSnapshot_(data);' },
   { name: '#159 NOT_SIGNED_IN over the PIN screen', file: T, find: "      else if (m !== 'NOT_SIGNED_IN') showToast(", replace: '      else showToast(' },
   { name: '#159 "Back to normal" doesn\'t send today\'s par', file: T, find: 'par: null, todayBefore: todayPar }', replace: 'par: null }' },
   { name: '#159 refused or not answered, and the next try opens on the old par', file: T, find: '      directSnapshot_().catch(function () { /* offline: the next look reads it */ });\n', replace: '' },
   { name: '#165 a quick edit doesn\'t say which day its list is', file: T, find: 'api(action, Object.assign({ cycleDate: ctx.dateStr }, payload));', replace: 'api(action, payload);' },
-  { name: '#165 every try after a new day began is refused', file: T, find: '        await liveRefreshCount_();\n        takeDay_(ctx);\n', replace: '        await liveRefreshCount_();\n' },
-  { name: '#165 the next try can start before the list is the new day\'s', file: T, find: '        await liveRefreshCount_();\n        takeDay_(ctx);\n        hideBusy();\n', replace: '        hideBusy();\n        await liveRefreshCount_();\n        takeDay_(ctx);\n' },
+  { name: '#165 every try after a new day began is refused', file: T, find: '        // the new day\'s before the next try can start.\n        await liveRefreshCount_();\n        takeDay_(ctx);\n', replace: '        await liveRefreshCount_();\n' },
+  { name: '#165 the next try can start before the list is the new day\'s', file: T, find: '        // the new day\'s before the next try can start.\n        await liveRefreshCount_();\n        takeDay_(ctx);\n        hideBusy();\n', replace: '        hideBusy();\n        await liveRefreshCount_();\n        takeDay_(ctx);\n' },
   { name: '#165 refused by the server, and the list is made from the read before it', file: T, find: " || directCycleDate_() === ctx.dateStr) directExpire_();", replace: ') directExpire_();' },
   { name: '#165 refused by this phone\'s own read, and one more is waited for', file: T, find: "      if (m !== 'STALE_CYCLE' || directCycleDate_() === ctx.dateStr) directExpire_();", replace: '      directExpire_();' },
-  { name: '#165 the look is done before its list is read again, so "Updated" comes over the refusal', file: T, find: "    if (structural) return revalidateOrderItems_(ctx.vendor, 'count');", replace: "    if (structural) { revalidateOrderItems_(ctx.vendor, 'count'); return; }" },
-  { name: '#165 refused, and only "Updated" is left on screen', file: T, find: "        showToast(t('qeNewDay'), 'error');\n", replace: '' },
-  { name: '#165 the news covers an error still on screen', file: T, find: '    if (Date.now() < showToast.errorUntil_) return;\n', replace: '' },
+  { name: '#165 the look is done before its list is read again, so "Updated" comes over the refusal', file: T, find: "      await revalidateOrderItems_(ctx.vendor, 'count');\n      if (newDay", replace: "      revalidateOrderItems_(ctx.vendor, 'count'); return;\n      if (newDay" },
+  { name: '#165 a par changed under the cursor stops other people\'s counts', file: T, find: '      if (newDay || ctx.items !== was ||', replace: '      if (true || ctx.items !== was ||' },
+  { name: '#167 the cursor in a box over midnight keeps its count of yesterday, and the list turns without a redraw', file: T, find: 'const structural = newDay || ids(', replace: 'const structural = ids(' },
+  { name: '#165 refused, and only "Updated" is left on screen', file: T, find: "        hideBusy();\n        showToast(t('qeNewDay'), 'error');\n        return;", replace: '        hideBusy();\n        return;' },
+  { name: '#165 the news covers an error still on screen', file: T, find: '      if (Date.now() < showToast.errorUntil_) return;\n', replace: '' },
+  { name: '#165 the news has no colour', file: T, find: "      kind = 'success';\n", replace: '' },
   { name: '#165 no news after an error is gone', file: T, find: "kind === 'error' ? Date.now() + (ms || 2400) : 0;", replace: "kind === 'error' ? Infinity : 0;" },
-  { name: '#165 a list that never loaded says a new day has started', file: T, find: 'const newDay = !!ctx.dateStr && (', replace: 'const newDay = (' },
-  { name: '#165 so does an empty one', file: T, find: '    return !!was && ctx.dateStr', replace: '    return ctx.dateStr' },
+  { name: '#165 a list that never loaded says a new day has started', file: T, find: 'return !!ctx.dateStr && (', replace: 'return (' },
   { name: '#165 yesterday\'s lists stay in memory', file: T, find: "      state.cache.vendorItems = {};\n      if (direct.day)", replace: '      if (direct.day)' },
   { name: '#165 dropped, and not made again: no list opens with no signal', file: T, find: '      if (direct.day) prefetchTodaysVendors_();\n', replace: '' },
   { name: '#165 dropped with every read', file: T, find: '    if (direct.day !== data.state.cycleDate) {', replace: '    if (true) {' },
   { name: '#165 yesterday\'s list kept on the phone opens while Today is on it', file: T, find: 'const day = directCycleDate_() || (state.cache.dashboard && state.cache.dashboard.date);', replace: 'const day = state.cache.dashboard && state.cache.dashboard.date;' },
   { name: '#165 the new day\'s list is kept as yesterday\'s', file: T, find: 'const day = directCycleDate_() || (state.cache.dashboard && state.cache.dashboard.date) || todayStr_();', replace: 'const day = (state.cache.dashboard && state.cache.dashboard.date) || todayStr_();' },
   { name: '#165 "Unknown item" in English', file: T, find: "      else if (m === 'Unknown item') showToast(t('qeGone'), 'error');\n", replace: '' },
-  { name: '#165 the look draws the new day and the list stays on the old one, or nobody says so', file: T, find: '    if (takeDay_(ctx)) sayUpdated_(', replace: '    if (false) sayUpdated_(' },
+  { name: '#165 the look draws the new day and the list stays on the old one, or nobody says so', file: T, find: 'const newDay = dayOver_(ctx);\n    const', replace: 'const newDay = false;\n    const' },
   { name: '#165 so does a pull', file: T, find: '        takeDay_(ctx);\n        const draft', replace: '        const draft' },
   { name: '#165 a pull leaves yesterday\'s counts when no par changed', file: T, find: ' && !ovrChanged && !newDay) return;', replace: ' && !ovrChanged) return;' },
+  { name: '#167 a day picked on yesterday\'s list goes to the new day', file: T, find: '      if (dayOver_(ctx)) {\n        await', replace: '      if (false) {\n        await' },
+  { name: '#167 a pick after Override is over asks to try again', file: T, find: "        if (ctx.emergencyOverride) showToast(t('qeNewDay')", replace: "        showToast(t('qeNewDay')" },
+  { name: '#167 a pick with no signal leaves the strip off', file: T, find: "{ setOffline_(); showToast(t('offlineRetry'), 'error'); }\n      else showToast(String((e && e.message) || t('errGeneric')), 'error');\n      renderCount();", replace: "showToast(t('offlineRetry'), 'error');\n      else showToast(String((e && e.message) || t('errGeneric')), 'error');\n      renderCount();" },
+  { name: '#167 a day picked over midnight is refused every time', file: T, find: '        await liveRefreshCount_();\n        takeDay_(ctx);\n        hideBusy();\n        if (ctx.emergencyOverride)', replace: '        hideBusy();\n        if (ctx.emergencyOverride)' },
+  { name: '#167 the cursor in a box keeps yesterday\'s list', file: T, find: ' && (!newDay || Object.keys(ctx.dirty).length)) return;', replace: ') return;' },
+  { name: '#167 a count typed and not saved goes with yesterday\'s list', file: T, find: ' && (!newDay || Object.keys(ctx.dirty).length)) return;', replace: ' && !newDay) return;' },
   { name: '#165 so does "From now on"', file: T, find: 'fresh;\n      ctx.items = fresh.items;\n      takeDay_(ctx);', replace: 'fresh;\n      ctx.items = fresh.items;' },
   { name: 'a function declared twice', file: T, find: '  function takeDay_(ctx) {', replace: '  function listDay_(ctx) {' },
   { name: '#165 a list opened before Today has the new day', file: T, find: 'const dateStr = directCycleDate_() || ', replace: 'const dateStr = ' },
@@ -769,7 +949,46 @@ const CONTROLS = [
   { name: '#73 F5 drops an unsaved Manage edit', file: ES, find: 'if (MGE_LEAVE_GUARD) e.preventDefault();', replace: '' },
   { name: '#73 F5 drops recipients not saved', file: T, find: 'if (state.recipientsDirty) e.preventDefault();', replace: '' },
   { name: '#73 the browser asks with nothing unsaved', file: ES, find: 'if (MGE_LEAVE_GUARD) e.preventDefault();', replace: 'e.preventDefault();' },
-  { name: '#52 the read drops the saves made while it was out', file: T, find: '          savedSince_(seq); return snap;', replace: '          return snap;' },
+  { name: '#52 the read drops the saves made while it was out', file: T, find: '          savedSince_(seq);\n          if (data.vendorGone', replace: '          if (data.vendorGone' },
+  { name: '#170 a quick edit\'s answer drops them', file: T, find: '    savedSince_(seq);\n    return snap;', replace: '    return snap;' },
+  { name: '#170 Override\'s answer drops them', file: T, find: "await directWrite_('mog_set_override',", replace: "adoptSnapshot_(await directCall_('mog_set_override'," },
+  { name: '#166 a list left behind draws over the open one', file: T, find: '      if (state.countContext !== ctx) return;   // another list was opened meanwhile\n', replace: '' },
+  { name: '#166 a refresh goes by the list\'s name', file: T, find: 'if (state.currentView !== forView || !ctx || state.countContext !== ctx) return;', replace: 'if (state.currentView !== forView || !ctx || ctx.vendor !== vendor) return;' },
+  { name: '#170 a refresh doesn\'t see the usual par', file: T, find: ' || !sameNum_(o.normalPar, f.normalPar)) mathChanged++;', replace: ') mathChanged++;' },
+  { name: '#170 nor does the 10-second look', file: T, find: ' || !sameNum_(o.normalPar, f.normalPar)); }) ||', replace: '); }) ||' },
+  { name: '#166 a refresh takes the old name\'s draft', file: T, find: '        takeDay_(ctx);\n        const draft = loadDraft(ctx.dateStr, ctx.vendor);\n        for', replace: '        takeDay_(ctx);\n        const draft = loadDraft(ctx.dateStr, vendor);\n        for' },
+  { name: '#166 the server\'s raw text when the vendor is gone', file: T, find: "else if (m === 'CONFLICT' || /^Vendor .*not /.test(m)) showToast(", replace: "else if (m === 'CONFLICT') showToast(" },
+  { name: '#166 its error does', file: T, find: "if (state.countContext === ctx) renderError($('view-count')", replace: "renderError($('view-count')" },
+  { name: '#166 a list renamed while it\'s read takes the old name\'s draft', file: T, find: '      vendor = ctx.vendor;   // its name of now (vendorRenamed_)\n', replace: '' },
+  { name: 'the cursor is lost when the new day turns the list', file: T, find: '        if (box) box.focus({ preventScroll: true });\n', replace: '' },
+  { name: '#167 after a save too late for its order the phone forgets which day it is', file: T, find: '          directExpire_();\n          if (cycle ===', replace: '          directInvalidate_();\n          if (cycle ===' },
+  { name: '#167 no look asks for the new day', file: T, find: '          directExpire_();\n          if (cycle ===', replace: '          if (cycle ===' },
+  { name: '#167 what is typed after the close goes to the closed day', file: T, find: '            direct.readOn = null;\n            directSnapshot_()', replace: '            directSnapshot_()' },
+  { name: '#167 so it does on a phone whose clock is behind', file: T, find: '    if (held && direct.readOn === null && todayStr_() <= held) return new Date(Date.parse(held) + 864e5).toISOString().slice(0, 10);\n', replace: '' },
+  { name: '#167 the new day is only asked for at the next look', file: T, find: '            directSnapshot_().catch(function () {});\n', replace: '' },
+  { name: '#167 an older save that is late moves today\'s counts too', file: T, find: '          if (cycle === directCycleDate_()) {\n            direct.readOn', replace: '          {\n            direct.readOn' },
+  { name: 'a number back from the draft is the next morning\'s', file: T, find: '          state.countContext.typedOn[id] = dateStr;\n', replace: '' },
+  { name: 'the screen changes under a number being typed', file: T, find: '  function updateItem(id, val) {\n    state._leaving = null;', replace: '  function updateItem(id, val) {\n' },
+  { name: 'under a question', file: T, find: '  function showConfirm(opts) {\n    state._leaving = null;', replace: '  function showConfirm(opts) {\n' },
+  { name: 'under an item\'s sheet', file: T, find: '  function openQeSheet_(innerHtml) {\n    state._leaving = null;', replace: '  function openQeSheet_(innerHtml) {\n' },
+  { name: 'under Save for later and Review', file: T, find: '  function setCountActionsDisabled(disabled) {\n    state._leaving = null;', replace: '  function setCountActionsDisabled(disabled) {\n' },
+  { name: 'a press that waited comes back over a later one', file: T, find: '      if (state._leaving !== press) return false;\n', replace: '' },
+  { name: 'or over another screen', file: T, find: '    state._leaving = null;   // a press still', replace: '    // a press still' },
+  { name: 'or over the open list, its own card pressed', file: T, find: '          state._leaving = null;\n', replace: '' },
+  { name: 'a number the server refused keeps every card on Today shut', file: T, find: "if (state.currentView !== 'count' || await leaveAppScreen_()) openCount(vendor);", replace: 'if (await leaveAppScreen_()) openCount(vendor);' },
+  { name: 'another list opens over a number not saved', file: T, find: "if (state.currentView !== 'count' || await leaveAppScreen_()) openCount(vendor);", replace: 'openCount(vendor);' },
+  { name: 'the full order list opens over a number not saved', file: T, find: 'async () => { if (await leaveAppScreen_()) openRecap(); }', replace: 'openRecap' },
+  { name: 'the full order list doesn\'t open with no signal', file: T, find: ' || (offline && readVendorOfflineCache_(v.name));', replace: ';' },
+  { name: 'it starts from an old copy with the signal there', file: T, find: ' || (offline && readVendorOfflineCache_(v.name));', replace: ' || readVendorOfflineCache_(v.name);' },
+  { name: 'it looks only at what the phone says about the signal', file: T, find: 'const offline = navigator.onLine === false || pendingSaves_().length;', replace: 'const offline = navigator.onLine === false;' },
+  { name: 'it looks only at what waits', file: T, find: 'const offline = navigator.onLine === false || pendingSaves_().length;', replace: 'const offline = pendingSaves_().length;' },
+  { name: 'the full order list takes the kept quantity', file: T, find: '        const qty = computeSuggested(it);', replace: '        const qty = it.suggestedQty;' },
+  { name: 'it never asks the server', file: T, find: "      revalidateRecapInBackground_();   // what others counted isn't in the kept lists\n", replace: '' },
+  { name: 'nor does the last one shown', file: T, find: '      renderRecap(state.cache.recap);\n      revalidateRecapInBackground_();\n', replace: '      renderRecap(state.cache.recap);\n' },
+  { name: 'Retry hands the tap over', file: T, find: "'click', () => retryFn());", replace: "'click', retryFn);" },
+  { name: '#166 Review jumps to the top at a rename', file: T, find: "if (state.currentView !== 'review') showView('review');", replace: "showView('review');" },
+  { name: '#167 Review keeps yesterday\'s other counts', file: T, find: "    revalidateOrderItems_(ctx.vendor, 'review');   // a new day", replace: '    // a new day' },
+  { name: '#169 what waits shows on the day it was typed', file: T, find: 'applySavedCounts_(sendDay_(e.cycleDate, direct.snap.state.cycleDate),', replace: 'applySavedCounts_(e.cycleDate,' },
   { name: '#52 the saves aren\'t numbered', file: T, find: '    direct.saveSeq++;\n', replace: '' },
   { name: '#54 Sign out keeps the name', file: T, find: '      localStorage.removeItem(liveNameKey_());\n      const sib', replace: '      const sib' },
   { name: '#118 Sign out keeps the other side\'s name', file: T, find: "      if (sib) localStorage.removeItem('mog_name_' + sib.slug);\n", replace: '' },

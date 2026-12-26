@@ -256,6 +256,12 @@ async function queueProblems(template, fakeSrc) {
   await p.answer('ping'); await settle();
   if (p.at('rpr', '2026-12-23') !== 'Baldor B=2 Ana' || p.toasts.indexOf('syncedLateBOH Baldor (12/23)') < 0) bad('a late count: ' + p.at('rpr', '2026-12-23') + ', notices ' + p.toasts.join('|'));
 
+  // Typed after midnight with BOH's close still to come, or on a phone whose clock is ahead: that
+  // day hasn't begun at BOH, so it goes on the one that is open (#167).
+  p = start([entry('Baldor', [{ id: 'B', onHand: 2 }], '2026-12-25')]);
+  await p.answer('ping'); await settle();
+  if (p.at('rpr', '2026-12-24') !== 'Baldor B=2 Ana' || p.toasts.join('|') !== 'syncing|syncedOther') bad('a count for a day BOH hasn\'t begun: ' + p.at('rpr', '2026-12-24') + ', notices ' + p.toasts.join('|'));
+
   // The page leaves its own key for the other side at start.
   if (template.indexOf("localStorage.setItem('mog_ns_' + storeSlug_(), storeNs_())") < 0) bad('the page does not leave its storage key for the other side');
   return out;
@@ -307,6 +313,8 @@ const CONTROLS = [
     find: "? Infinity : Date.now() + 60000;", replace: '? 0 : Date.now() + 60000;' },
   { name: 'another failure signs in on every answer (#111)', where: 'app',
     find: "? Infinity : Date.now() + 60000;", replace: '? Infinity : 0;' },
+  { name: 'a count goes on a day BOH hasn\'t begun (#167)', where: 'app',
+    find: 'p_cycle_date: sendDay_(payload.cycleDate, login.state.cycleDate),', replace: 'p_cycle_date: payload.cycleDate || login.state.cycleDate,' },
   { name: 'the late notice does not name the side (#111)', where: 'app',
     find: '            late.push(tag + entry.vendor', replace: '            late.push(entry.vendor' }
 ];

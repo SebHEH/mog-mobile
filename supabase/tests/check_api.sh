@@ -352,6 +352,9 @@ check "v47 hq_stores archive: bad token refused"    200 'SESSION_EXPIRED' -X POS
 check "v47 helper: store_archive not exposed"       404 ''   -X POST "${J[@]}" -d '{"p_by":"x","p_slug":"nosuchstore","p_confirm":"x"}' "$(rpc store_archive)"
 check "v47 helper: store_unarchive not exposed"     404 ''   -X POST "${J[@]}" -d '{"p_by":"x","p_slug":"nosuchstore"}' "$(rpc store_unarchive)"
 
+# schema v48 (no new entry point: a vendor's old name in a count save and in the 10-second read)
+check "v48 helper: vendor_now not exposed"          404 ''   -X POST "${J[@]}" -d '{"p_slug":"rpr","p_name":"x"}' "$(rpc vendor_now)"
+
 echo "---"
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
