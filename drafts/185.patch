@@ -1,0 +1,118 @@
+diff --git a/template/index.html b/template/index.html
+index 04103a83539c40ace1503559411b201538fa800c..9ad8db9a37d399a65b789d89a7bb751e975a6058 100644
+--- a/template/index.html
++++ b/template/index.html
+@@ -3947,11 +3947,23 @@
+     }
+     // What still waits on this phone isn't in this answer yet: it stays on
+     // screen (audit #169), on the day it will be sent to.
++    waitingOnTop_();
++    return direct.snap;
++  }
++
++  function waitingOnTop_() {
+     for (const e of pendingSaves_()) {
+       applySavedCounts_(sendDay_(e.cycleDate, direct.snap.state.cycleDate),
+         e.items.map(function (i) { return { vendor: e.vendor, id: i.id, onHand: i.onHand }; }));
+     }
+-    return direct.snap;
++  }
++
++  // What this phone knows without asking: the last look, with what still waits
++  // here on top. Null before the first look.
++  function lookInputs_() {
++    if (direct.mode !== 'direct' || !direct.snap) return null;
++    waitingOnTop_();
++    return orderInputsFromSnapshot_(direct.snap);
+   }
+ 
+   // A change whose answer is the new snapshot. A count saved while it was out
+@@ -6020,6 +6032,12 @@
+       const data = await fetchVendorItems_(vendor);
+       if (state.countContext !== ctx) return;   // another list was opened meanwhile
+       vendor = ctx.vendor;   // its name of now (vendorRenamed_)
++      // The kept list can be older than the last look: the counts Today's card
++      // shows go in before it's drawn (audit #185).
++      const look = servedFromCache && lookInputs_();
++      if (look && look.vendorList.indexOf(vendor) >= 0) {
++        liveMergeCounts_(data.items, vendorItemsFromSnapshot_(look, vendor).items, {}, null);
++      }
+       state.countContext.items = data.items;
+       // Override picker context: the flag gates the day-picker card, the
+       // mult (0 = no pick) marks the chosen chip and drives the note.
+@@ -6056,7 +6074,7 @@
+       // computeSuggested can update suggestions live as the user types.
+       cacheTargetPars(state.countContext.items);
+       renderCount();
+-      if (servedFromCache) revalidateCountItems_(vendor);
++      if (servedFromCache) liveRefreshCount_();   // it calls revalidateOrderItems_ when the list itself changed
+     } catch (err) {
+       console.error('openCount error:', err);
+       if (state.countContext === ctx) renderError($('view-count'), () => openCount(ctx.vendor));
+@@ -8670,7 +8688,8 @@
+     // Safe because buildRecapLocally_ matches buildRecapSections_ on
+     // the server line-for-line; the two cache writers produce the
+     // same shape.
+-    const local = buildRecapLocally_();
++    const look = lookInputs_();   // the kept lists don't have what others counted (audit #183)
++    const local = look ? recapDataFromInputs_(look) : buildRecapLocally_();
+     if (local) {
+       state.cache.recap = local;
+       writeOfflineCache_(OFFLINE_SLOTS.RECAP, local, { date: todayStr_() });
+diff --git a/tests/audit_low_app.test.js b/tests/audit_low_app.test.js
+index ea22c30b36a2f4ed7db199cc6da061e453c5702e..209686377099104ebc2ac3bd0b6052bb35e68145 100644
+--- a/tests/audit_low_app.test.js
++++ b/tests/audit_low_app.test.js
+@@ -276,7 +276,7 @@ function keptCase(template) {
+   };
+   vm.createContext(ctx);
+   vm.runInContext(/\n {2}const direct = \{[\s\S]*?\n {2}\};/.exec(template)[0].replace('const direct', 'direct') + '\n' +
+-    slices(template, ['adoptSnapshot_', 'directCycleDate_', 'readVendorOfflineCache_', 'writeVendorOfflineCache_', 'isFreshVendor_', 'readOfflineCache_', 'writeOfflineCache_']), ctx);
++    slices(template, ['adoptSnapshot_', 'waitingOnTop_', 'directCycleDate_', 'readVendorOfflineCache_', 'writeVendorOfflineCache_', 'isFreshVendor_', 'readOfflineCache_', 'writeOfflineCache_']), ctx);
+   Object.assign(ctx.direct, { catalogVersion: 'c1', catalog: {}, mode: 'direct' });
+   const has = () => String(ctx.state.cache.vendorItems.Sysco) + '/' + String(ctx.readVendorOfflineCache_('Sysco')), out = [];
+   read('mon'); out.push(has());
+@@ -287,13 +287,15 @@ function keptCase(template) {
+ }
+ 
+ // The full order list, made on the phone from the kept lists (4 counted of 10 with no signal; the kept 9 is
+-// from before), or from the phone's own copy with no signal, else from the last one shown: what it orders, and
++// from before), or from the phone's own copy with no signal, else from the last one shown; from the last look
++// when there is one: what it orders, and
+ // that the server's is asked for after it.
+ async function fullListCase(template) {
+   const out = [];
+   const kept = { items: [{ name: 'Chopsticks', onHand: 4, targetPar: 10, suggestedQty: 9 }, { name: 'Not counted', onHand: null, targetPar: 10, suggestedQty: null }, { name: 'Enough', onHand: 10, targetPar: 10, suggestedQty: 1 }] };
+-  for (const [memory, waits, onLine] of [[true, 0, true], [false, 0, true], [false, 1, true], [false, 0, false]]) {
++  for (const [memory, waits, onLine, look] of [[true, 0, true], [false, 0, true], [false, 1, true], [false, 0, false], [true, 0, true, 'Ana 5']]) {
+     const ctx = {
++      lookInputs_: () => look || null, recapDataFromInputs_: from => ({ sections: [{ lines: [{ onHand: from, qty: 5 }] }] }),
+       navigator: { onLine }, pendingSaves_: () => Array(waits).fill({}), readVendorOfflineCache_: () => kept,
+       $: () => ({}), showView() {}, writeOfflineCache_() {}, readOfflineCache_: () => null, isFreshRecap_() {}, OFFLINE_SLOTS: {}, todayStr_: () => '', renderLoading() { out.push('waits'); },
+       renderRecap: d => { out.push(d.sections.map(s => s.lines.map(l => l.onHand + ' on hand, ' + l.qty)).join() || 'nothing'); }, revalidateRecapInBackground_: () => { out.push('asks'); },
+@@ -468,7 +470,7 @@ async function snapCase(template) {
+   const dir = /\n {2}const direct = \{[\s\S]*?\n {2}\};/.exec(template);
+   if (!dir) throw new Error('const direct not found');
+   vm.runInContext(dir[0].replace('const direct', 'direct') + '\n' +
+-    slices(template, ['adoptSnapshot_', 'directSnapshot_', 'directWrite_', 'sendDay_', 'applySavedCounts_', 'savedLately_', 'savedSince_', 'directOnce_', 'directExpire_', 'directInvalidate_', 'directCycleDate_', 'queueDay_']), ctx);
++    slices(template, ['adoptSnapshot_', 'waitingOnTop_', 'directSnapshot_', 'directWrite_', 'sendDay_', 'applySavedCounts_', 'savedLately_', 'savedSince_', 'directOnce_', 'directExpire_', 'directInvalidate_', 'directCycleDate_', 'queueDay_']), ctx);
+   const d = ctx.direct;
+   d.catalogVersion = 'c1'; d.catalog = { v: 1 };
+   const counts = [{ vendor: 'Sysco', id: 'A', onHand: 5 }, { vendor: 'Sysco', id: 'B', onHand: 2 }];
+@@ -721,7 +723,7 @@ async function suite(src) {
+       if (got !== want) bad('#167 a day picked under Override on the list of 12-24, on ' + day + ': ' + want, got);
+     }
+     const full = await fullListCase(template), retry = retryCase(template), review = reviewCase(template);
+-    if (full !== '4 on hand, 6 | asks | the last one shown on hand, 7 | asks | 4 on hand, 6 | asks | 4 on hand, 6 | asks') bad('the full order list: the quantity is the count\'s own, the server\'s list is asked for, and with no signal (a count waits, or the phone says so) a list not in memory comes from the phone\'s copy', full);
++    if (full !== '4 on hand, 6 | asks | the last one shown on hand, 7 | asks | 4 on hand, 6 | asks | 4 on hand, 6 | asks | Ana 5 on hand, 5 | asks') bad('the full order list: the quantity is the count\'s own, the server\'s list is asked for, and with no signal (a count waits, or the phone says so) a list not in memory comes from the phone\'s copy', full);
+     for (const [steps, want] of [['full saved', 'saved a, the full list'], ['full types saved', 'saved a'], ['full asks saved', 'saved a'], ['Baldor sheet saved', 'saved a'], ['Baldor later saved', 'saved a'], ['full refused', 'saveError'], ['Baldor refused', 'saveError'], ['full Baldor saved saved', 'saved a, saved a, Baldor'],
+                                  ['Baldor Capital saved saved', 'saved a, saved a, Capital'], ['full Adams saved', 'saved a'], ['full leaves saved', 'saved a'], ['leaves Baldor', 'Baldor']]) {
+       const got = await lastPressCase(template, steps);
+@@ -978,6 +980,7 @@ const CONTROLS = [
+   { name: 'a number the server refused keeps every card on Today shut', file: T, find: "if (state.currentView !== 'count' || await leaveAppScreen_()) openCount(vendor);", replace: 'if (await leaveAppScreen_()) openCount(vendor);' },
+   { name: 'another list opens over a number not saved', file: T, find: "if (state.currentView !== 'count' || await leaveAppScreen_()) openCount(vendor);", replace: 'openCount(vendor);' },
+   { name: 'the full order list opens over a number not saved', file: T, find: 'async () => { if (await leaveAppScreen_()) openRecap(); }', replace: 'openRecap' },
++  { name: '#183 the full order list starts from the kept lists', file: T, find: 'const look = lookInputs_();   // the kept lists', replace: 'const look = null;   // the kept lists' },
+   { name: 'the full order list doesn\'t open with no signal', file: T, find: ' || (offline && readVendorOfflineCache_(v.name));', replace: ';' },
+   { name: 'it starts from an old copy with the signal there', file: T, find: ' || (offline && readVendorOfflineCache_(v.name));', replace: ' || readVendorOfflineCache_(v.name);' },
+   { name: 'it looks only at what the phone says about the signal', file: T, find: 'const offline = navigator.onLine === false || pendingSaves_().length;', replace: 'const offline = navigator.onLine === false;' },

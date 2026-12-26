@@ -1,7 +1,8 @@
-# Cases and tried fixes for the audit's #166 to #172 (2026-12-25)
+# Cases, tried fixes and two drafts for the audit's #166 to #185 (2026-12-25 and 12-26)
 
 From the independent reviews of app v0.49.0; the entries are in `docs/MOG_Audit_2026_12_22.md`. Every script drives
-the built pages in Edge against `tests/fake_supabase.js`: no real PIN, no live data. Nothing here ships.
+the built pages in Edge against `tests/fake_supabase.js`: no real PIN, no live data. Nothing here ships
+as it is. **The two drafts to go on with are at the end: `185.patch`, then `v49.patch`.**
 
 ## Running one
 
@@ -48,21 +49,23 @@ Sources only; take one with `git cherry-pick -n <commit>`, then `python build.py
 - #166: only the server's half was tried, in the fake server. The rule and its traps are in
   `docs/MOG_SessionHandoff_2026_12_25.md` on `main`, "Where to start". #173: nothing tried yet.
 
-## Added 2026-12-26: `r3/` and `r4/`, for what app v0.50.0 left open (#178 to #183)
+## Added 2026-12-26: `r3/` to `r5/`, for what app v0.50.0 left open (#178 to #185)
 
 From the reviews of v0.50.0 (`docs/MOG_Audit_2026_12_22.md`). #166, #168, #169, most of #167 and two of #170 are
-fixed since v0.50.0, so their scripts above are all right there, and the two commits below are in it in another form.
+fixed since v0.50.0, so their scripts above are all right there, and the two commits above are in it in another form.
 Run them like the others: `node _preview/r3/s2_overtake.js rprfo .` (`ONLY=1` in front picks one case).
 
 | Audit | Script | wrong on v0.50.0 |
 |---|---|---|
 | #178, a slow save lands after the corrected number | `r3/s2_overtake` | #1 |
 | #179, the phone closes the app with the last save on its way; a number refused all evening, nothing pressed | `r3/s8_killed`; `r4/p2` (`CASES=closedon`) | #0, #1; printed only: the list is empty and nothing is said |
-| #180, "weren't ordered": of both sides at once; when it isn't so; before the answer; covered by the next error; 30 seconds | `r3/s3_more`; `r4/l1`; `r4/l6`; `r4/r_two`; `r4/n2` | #1, #2; #3; #2 (printed only); every "covered after"; #6 |
+| #180, "weren't ordered": of both sides at once; when it isn't so; before the answer; covered by the next error; 30 seconds | `r3/s3_more`; `r4/l1`; `r4/l6`; `r4/r_two`; `r4/n2`; `r4/q3` | #1; #3; #2 (printed only; its #1 compares the height of a list that starts empty, which is #183); every "covered after"; #6; #9 (printed only: said twice) |
 | #181, Review while someone else counts; opened with no signal over last night's number | `r3/s12_more`; `r4/n2`, `r4/n3` | #1 (its #4, the app opened anew with no signal, is as it's meant: it asks for the PIN); #5; #3, #4 |
-| #182, small ones | `r3/s3_cursor`, `r3/s9_longlist`, `r3/s8_scroll_names`, `r3/s13_mainvendor`, `r4/l4`, `r4/p3` (`CASES=gone`) | #0; #2, #3; #5; #0; #3 (printed only: the 4 is back); #0 |
-| #183, the full order list on a slow or no signal | `r4/l7` | #0, #1; a tried fix is `r4/fix_183.js`, both are ok with it |
+| #182, small ones | `r3/s3_cursor`, `r3/s9_longlist`, `r3/s8_scroll_names`, `r3/s13_mainvendor`, `r4/l4`, `r4/p3` (`CASES=gone`), `r5/g6_removed` (`b` as third argument) | #0; #2, #3, #4; #5; #0; #3 (printed only: the 4 is back); #0; its last case (printed only: "said: nothing") |
+| #183, the full order list on a slow or no signal | `r4/l7` | #0, #1; `185.patch` has the fix (it replaces `r4/fix_183.js`), both are ok with it |
+| #185, someone else counted an item and the list is opened after it: + replaces the number | `r4/o_open` | all six |
 
+`r5/c4_kept` is right on v0.50.0 and shows what it was before: after a rename another list took the vendor's items as its own.
 `s7_edges` #2 is a known limit (a look between midnight and the close). `s4_random` (counts, needs `mkfast.js` first:
 `node _preview/r3/mkfast.js .`, then `node _preview/r3/s4_random.js rprfo _preview/r3/fast 1 8`) and `r1_random`
 (the screen against a fresh sign-in, `SEEDS=1,2,3`) play random evenings; use them again after any change to how counts
@@ -70,19 +73,47 @@ are kept or sent. In `r1_random` seed 1 is #182's day picker. `r4/r_two` (last n
 happens to their two saves) and `r4/r_desk` (random evenings at a computer) want the same `mkfast.js` copy:
 `node _preview/r4/r_two.js rprfo _preview/r3/fast auto,later,back,review,card` and `node _preview/r4/r_desk.js rprfo _preview/r3/fast 1 8`.
 
-## Added 2026-12-26: `v49.patch`, a draft of schema v49 for #174
+## `185.patch`, a draft for #185 and #183 (an app release)
+
+Someone else has counted an item, Today's card says so, and the list is opened: that box is empty for up to 10
+seconds, and + replaces their number. Live at every store, and before v0.50.0 too. The patch changes
+`template/index.html` and gate `audit_low_app`: `lookInputs_()` gives the last look with what still waits on this
+phone on top. `openCount` puts its counts into the kept list before it's drawn, then reads again with
+`liveRefreshCount_` (the call it had drops an answer when only counts differ). The full order list starts from the
+last look too, which is #183.
+
+With it `r4/o_open` is right in all six cases and `r4/l7` in all three, `live_signed_in.js` 75 of 75 at `rprfo` and
+`rpr`, and all 68 gates pass. Tried before, and wrong: only a fresh read when the list opens (a slow signal, no
+signal), and the last look without what waits on the phone (a number counted with no signal was gone from its box).
+
+The third and fourth line want the cases in `_preview/` ("Running one", at the top):
+
+```
+git fetch -q origin && git show origin/drafts/audit-166-173:drafts/185.patch | git apply
+python build.py && node tests/run_all.js
+node _preview/r4/o_open.js rprfo . && node _preview/r4/l7.js rprfo .
+node .claude/skills/mog-deploy-workflow/scripts/live_signed_in.js rprfo .
+```
+
+**Not reviewed.** Still to do: the independent review, the six cases in `live_signed_in.js`, the version and the cache.
+
+## `v49.patch`, a draft of schema v49 for #174 (a schema file, no app release)
 
 A duplicate vendor removed and the other one given its name, on a day that is being counted: the number on the list
-that stays is ordered (decided 2026-12-26). **Not reviewed, not run on the real database.** In the patch:
-`supabase/schema_v49.sql`, `smoke_v49.sql` (15 rows), `plants_v49.json` (10 planted defects, all caught), one row of
-`smoke_v15.sql`, the stand-in, gate `vendor_rename`, and the lines in `check_api.sh`, the Blueprint, the file
-inventory and the migration doc. With it every smoke file passes in PGlite, and all 68 gates. Take it in Git Bash:
+that stays is ordered (decided 2026-12-26). **Reviewed 2026-12-26 (its three points are in), not run on the real
+database:** it needs the maintainer's go. In the patch: `supabase/schema_v49.sql`, `smoke_v49.sql` (15 rows),
+`plants_v49.json` (10 planted defects, all caught), one row of `smoke_v15.sql`, `run_pglite.mjs` (smoke v15's rows
+aren't skipped any more), the stand-in `tests/fake_supabase.js`, gate `vendor_rename`, and the lines in `check_api.sh`,
+the Blueprint, the file inventory and the migration doc. With it every smoke file passes in PGlite, and all 68 gates.
+Take it in Git Bash, with nothing uncommitted (git refuses otherwise):
 
 ```
 git fetch -q origin && git show origin/drafts/audit-166-173:drafts/v49.patch | git apply --3way
 python "$HOME/.claude/skills/project-logic-blueprint/scripts/render_blueprint_html.py" docs/MOG_LogicBlueprint.md
 npm ci && node supabase/tests/run_pglite.mjs && node tests/run_all.js
 ```
+
+Git may say "repository lacks the necessary blob to perform 3-way merge" and "Falling back to direct application": that's fine.
 
 How it works: right before the rename moves the counts, the two numbers of an item counted under both names change
 places, with who counted and when. The removed one's waits under the old name, and Undo changes them back.
@@ -99,6 +130,10 @@ A is the removed duplicate, typed 3. B is the one that stays, typed 7, then rena
 | A to B to C on the same day | by a removed one's number | by B's wherever it has one, and there every Undo is exact |
 | Only the capitals changed; the days before | right; the removed one's number | right; B's number, and none crosses days |
 | Counted under the old name after it | filed right, on the wrong list after Undo | right, also after Undo |
-| A new vendor under the old name, the same day | its list opens with the 7 and the night orders it | with the 3: #184, not part of this |
+| A new vendor under the old name the same day, or another one renamed to it | its list opens with the 7 and the night orders it | with the 3: #184, not part of this |
 
 A mark that makes Undo exact in every case was tried too (about 7 lines of SQL more) and left out.
+
+The review ran 560 random evenings with 5,858 renames and 727 Undos on v48 and the draft side by side: every rename as
+the rule says, no count lost, no other store touched. 6,900 counts under both names take 133 ms. Wrong in both: an
+item cleared on the list after the rename, then Undo, gets a number back.

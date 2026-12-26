@@ -37,10 +37,10 @@ index f0b6c2f490cf86b6e2ba7028d6065425adee7719..3b6b9f3ed50b4b64a5f49235095a765a
  | `mog_hq_apply(token, changes, links, libraries, lto)` (schema v14) | HQ page (New LTO, LTOs) | HQ token; the four-argument save, plus the LTO's record in the same transaction: `send` creates it (named, one concept) before its items name it (`mog.items.lto`), `more` adds stores, `end` / `rollback` / `standard` change its status; each store's change is one undoable `mog.change_log` entry; `mog.lto_stores` keeps each store's change, the vendors and backups the LTO added there. Refused: a moved version (`CONFLICT`), an LTO that isn't running, a store of another concept, a change at a store the action isn't about |
 diff --git a/supabase/schema_v49.sql b/supabase/schema_v49.sql
 new file mode 100644
-index 0000000000000000000000000000000000000000..ceb177bccce7caf7ddd49bdf6ec3fd31d1695bb4
+index 0000000000000000000000000000000000000000..d6eace29af4676e4c4ddfbb2fbecbc9cff7c5db7
 --- /dev/null
 +++ b/supabase/schema_v49.sql
-@@ -0,0 +1,257 @@
+@@ -0,0 +1,259 @@
 +-- =====================================================================
 +-- MOG on Supabase — schema v49   (run AFTER schema.sql and v2 to v48)
 +-- =====================================================================
@@ -58,11 +58,13 @@ index 0000000000000000000000000000000000000000..ceb177bccce7caf7ddd49bdf6ec3fd31
 +-- number. An item counted under only one of the two keeps that number, as
 +-- before. Every day's counts, like the rename itself.
 +--
-+-- A known limit, as before: Undo of the rename also takes along a number that
-+-- was counted only on the removed one's list; it ends on the renamed vendor's.
++-- Known limits: Undo of the rename also takes along a number that was counted
++-- only on the removed one's list; it ends on the renamed vendor's. As before,
++-- except for an item cleared again on the list that stays: v48 put both back.
 +--
 +-- Replaces (same signature): mog.editor_apply_ops (from v47).
-+-- Rollback: that function again from schema_v47.sql.
++-- Rollback: that function again from schema_v47.sql. A rename made since then
++-- is undone before that, not after: v47's Undo doesn't change the two back.
 +-- Running this file changes no row. Re-running is safe.
 +-- =====================================================================
 +
@@ -402,6 +404,21 @@ index 0000000000000000000000000000000000000000..35c6f077b23773b9df69dc92ac8afc75
 +    }
 +  ]
 +}
+diff --git a/supabase/tests/run_pglite.mjs b/supabase/tests/run_pglite.mjs
+index d4034063cfc2d842aa0cacf0a9ae43f49c60a7fe..dc251bcab00d64461a5f75e57e24cb1ddeda42eb 100644
+--- a/supabase/tests/run_pglite.mjs
++++ b/supabase/tests/run_pglite.mjs
+@@ -55,10 +55,6 @@ const LOCAL_FAIL_ROWS = {
+   }],
+   'smoke_v3.sql':  { why: V30_SYNC_CLOSED, rows: ['privileges: public key can call the new entry point'] },
+   'smoke_v8.sql':  { why: V30_SYNC_CLOSED, rows: ['privileges: the public key can call the switch (it needs the sync key)'] },
+-  'smoke_v15.sql': {
+-    why: 'schema_v47 drops a remembered name that says what HQ says too, on purpose; smoke_v47 checks that, its Undo and what else an Undo puts back (these rows passed against v15 to v46)',
+-    rows: ['rename: HQ\'s remembered name follows', 'undo: the old name comes back everywhere it went']
+-  },
+   'smoke_v17.sql': { why: V30_SYNC_CLOSED, rows: ['privileges: the public key can call HQ\'s Mark received and the close'] },
+   'smoke_v26.sql': { why: V30_SYNC_CLOSED, rows: ['anon: mog_hq_stores open; the rules, the manager PIN table and the trigger closed'] },
+   'smoke_v27.sql': { why: V30_SYNC_CLOSED, rows: ['anon: both stay open (the Sheets call them with the public key); mog.close_cycle stays closed'] }
 diff --git a/supabase/tests/smoke_v15.sql b/supabase/tests/smoke_v15.sql
 index 04c1a45e7259cc6ff45167e3782e2bc5797f6aed..926eeee6ceadff87a61561f6452ab92e6300a38f 100644
 --- a/supabase/tests/smoke_v15.sql
@@ -432,10 +449,10 @@ index 04c1a45e7259cc6ff45167e3782e2bc5797f6aed..926eeee6ceadff87a61561f6452ab92e
      (select vendor = 'B&T Distribution' from mog.quick_edits where slug = 'zztest15')
 diff --git a/supabase/tests/smoke_v49.sql b/supabase/tests/smoke_v49.sql
 new file mode 100644
-index 0000000000000000000000000000000000000000..704bd82c27d6a2ba0dbe49a2f80906e8beea1582
+index 0000000000000000000000000000000000000000..31c1775b5a48b7474e36dc3ef2bf81eb724ed381
 --- /dev/null
 +++ b/supabase/tests/smoke_v49.sql
-@@ -0,0 +1,195 @@
+@@ -0,0 +1,196 @@
 +-- =====================================================================
 +-- MOG schema v49 — smoke test (run AFTER schema_v49.sql)
 +-- =====================================================================
@@ -455,8 +472,9 @@ index 0000000000000000000000000000000000000000..704bd82c27d6a2ba0dbe49a2f80906e8
 +--   * removed and renamed in one save;
 +--   * privileges: the rename step isn't open to the public key.
 +--
-+-- Not covered: Undo for an item counted only on the removed one's list, the
-+-- known limit in schema_v49.sql.
++-- Not covered: Undo for an item with a number only on the removed one's list
++-- (never counted, or cleared again, on the other): the known limits in
++-- schema_v49.sql.
 +--
 +-- Rolls itself back, as smoke_v25 on do: every write happens inside one
 +-- inner block that ends by raising 'mog_smoke49_rollback', which undoes all
