@@ -1,6 +1,6 @@
 # MOG (Master Ordering Guide): Logic Blueprint
 
-`current_as_of: f77a02e (2026-12-25) · covers: Layers 1 to 3, owner-verified via the blueprint questionnaire`
+`current_as_of: aa0f9b6 (2026-12-26) · covers: Layers 1 to 3, owner-verified via the blueprint questionnaire`
 · maintained in `docs/MOG_LogicBlueprint.md`
 <!-- Regenerate the presentable HTML any time with:
      python "$HOME/.claude/skills/project-logic-blueprint/scripts/render_blueprint_html.py" docs/MOG_LogicBlueprint.md -->
@@ -274,8 +274,12 @@ naive rebuild silently loses.*
 - **R14. Counts entered while offline are queued, and none is ever lost or filed under the wrong day.**
   This is a hard requirement: never lose a user's counts to a bad connection. Each queued count carries
   the day it was counted on. One that arrives after its day was closed lands in that day, and the
-  server says so; it never leaks into the new day. The app then tells the user those counts weren't
-  ordered, instead of reporting them synced. Since app v0.35.0 (2026-11-15) the queue goes only to
+  server says so; a count that waited in the queue stays there and never reaches the new day. The app
+  then tells the user those counts weren't ordered, instead of reporting them synced. Since app v0.50.0
+  (audit #167) every typed number has its own day, on a list that stays open over midnight too. One
+  exception, on purpose: when the save of a list that is still open gets there only after the close,
+  the app puts its counts on the new day's list as well, so nobody types them again, and says both.
+  Since app v0.35.0 (2026-11-15) the queue goes only to
   Supabase: there is no Apps Script path, and a drain that starts before sign-in sends no PIN (an
   empty one would count against the store's lockout); it keeps its entries and runs again once signed
   in. Signing out keeps the queue on that phone (the app asks first when counts are waiting), and the
@@ -289,7 +293,7 @@ naive rebuild silently loses.*
   server takes only the current day and the 7 before it, and the store's own items (schema v32); a
   number no count can be (below 0, over 100000) is skipped, and the count before it stays (v44).
   *(Confirmed: the queue's `cycleDate`, `mog_save_counts2`'s `stale` answer and the drain's late
-  warning (2026-10-20); `drainSaveQueue_`, gate `offline_queue`; owner-confirmed hard requirement.)*
+  warning (2026-10-20); `drainSaveQueue_`, `flushDirtyToServer`, gate `offline_queue`; owner-confirmed hard requirement.)*
 - **R15. The store PIN gates the app and the editor; a separate master PIN gates destructive/admin
   actions.** After repeated wrong PINs the store locks out for a cooldown window. The store PIN is the
   store's street number: easy for anyone on shift, and paired with the hub picker it stops one store
