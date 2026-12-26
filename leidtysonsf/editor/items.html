@@ -159,12 +159,19 @@
     .pn-help { font-size: 12.5px; color: #5f5e5a; font-weight: 400; line-height: 1.45; }
     .pn-help b { color: #1f1e1b; }
     .pn-parrow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-    .pn-parrow input { width: 100px !important; }
+    .pn-parrow input[type="number"] { width: 100px; }
     .pn-seg { display: inline-flex; border: 1px solid rgba(0,0,0,0.18); border-radius: 10px; overflow: hidden; }
     .pn-seg label { display: flex; align-items: center; gap: 6px; height: 38px; padding: 0 12px; font-size: 13px; font-weight: 500; cursor: pointer; }
     .pn-seg label + label { border-left: 1px solid rgba(0,0,0,0.12); }
     .pn-seg label.on { background: var(--web-accent-soft, #e9f4ef); font-weight: 600; }
     .pn-seg input { margin: 0; accent-color: #1f1e1b; }
+    .pn-change { width: 100%; margin: 8px 0; border: 1px solid #e6e4dd; border-radius: 10px; border-spacing: 0; overflow: hidden; table-layout: fixed;
+                 text-align: center; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+    .pn-change th, .pn-change td { height: 30px; padding: 0; font-weight: 400; }
+    .pn-change tbody > tr > * { border-top: 1px solid #ecebe5; }
+    .pn-change tr > :first-child { width: 72px; padding-left: 10px; text-align: left; }
+    .pn-change tr > :nth-child(2) { width: 52px; border-right: 1px solid #ecebe5; }
+    .pn-change .chg { background: var(--web-accent-soft, #e9f4ef); color: #1f1e1b; font-weight: 700; }
     .pn-vendors { border: 1px solid #e6e4dd; border-radius: 12px; overflow: hidden; }
     .pn-vrow { display: flex; align-items: center; gap: 8px; padding: 9px 12px; }
     .pn-vrow + .pn-vrow { border-top: 1px solid #f0efea; }
@@ -2348,21 +2355,36 @@ l5 -255 100 0 99 0 0 260 0 260 120 0 120 0 0 80 0 80 -350 0 -350 0 0 -80z"/>
       if (next) openItem(next.id);
     }
 
+    function dayMult(d, i) { return Number((S.mults[d.vendor] || [])[i]) || 0; }
+    // What a full par orders on day i, by the shared order math's own rounding (OrderMath.gs, loaded as orderMath.js).
+    function fullPar(d, i) { return d.par === '' || dayMult(d, i) <= 0 ? '–' : computeSuggestedQty_(parseFloat(d.par), d.useMult, dayMult(d, i), 0) || 0; }
+    // While a par is being changed (or how it works, or the main vendor): the par
+    // and each day's amount, before and after. '' otherwise, and where there was no
+    // par to change: a new item, or one still to set up.
+    function parChange(d) {
+      var was = JSON.parse(S.base), now = d.par === '' ? '–' : Number(d.par), onlyPar = was.vendor === d.vendor && was.useMult === d.useMult;
+      if (was.par === '' || (onlyPar && Number(was.par) === now)) return '';
+      var cols = [[T('Par', 'Par'), Number(was.par), now]];
+      DAYS.forEach(function (day, i) { if (dayMult(was, i) > 0 || dayMult(d, i) > 0) cols.push([day, fullPar(was, i), fullPar(d, i)]); });
+      var differs = function (c) { return d.par !== '' && c[1] !== c[2]; };
+      var row = function (head, k) {
+        return '<tr><th scope="row">' + head + '</th>' + cols.map(function (c) { return '<td' + (k === 2 && differs(c) ? ' class="chg"' : '') + '>' + c[k] + '</td>'; }).join('') + '</tr>';
+      };
+      return '<table class="pn-change"><thead><tr><td></td>' + cols.map(function (c) { return '<th scope="col">' + c[0] + '</th>'; }).join('') + '</tr></thead><tbody>' +
+        row(T('Before', 'Antes'), 1) + row(T('After', 'Después'), 2) + '</tbody></table>' +
+        (onlyPar && d.par !== '' && cols.length > 1 && !cols.slice(1).some(differs)
+          ? T('The amounts stay the same: orders round up to whole units.', 'Las cantidades siguen igual: los pedidos se redondean hacia arriba a unidades enteras.') : '');
+    }
     function parPreview(d) {
-      if (!d.vendor) return T('Choose the vendor to see the amount on each order day.', 'Elige el proveedor para ver la cantidad de cada día de pedido.');
-      var par = parseFloat(d.par);
-      if (isNaN(par)) return T('Enter a par to see the amount on each order day.', 'Escribe un par para ver la cantidad de cada día de pedido.');
-      var mults = S.mults[d.vendor] || [], parts = [];
-      for (var i = 0; i < 7; i++) {
-        var m = Number(mults[i]) || 0;
-        if (m <= 0) continue;
-        // The shared order math's own rounding (OrderMath.gs, loaded as orderMath.js).
-        parts.push(DAYS[i] + ' ' + (computeSuggestedQty_(par, d.useMult, m, 0) || 0));
-      }
-      if (!parts.length) return T(d.vendor + ' has no delivery days yet, so it orders nothing.', d.vendor + ' todavía no tiene días de entrega, así que no pide nada.');
-      return (d.useMult ? T('Multiplied by the days each ' + d.vendor + ' delivery covers. ', 'Se multiplica por los días que cubre cada entrega de ' + d.vendor + '. ')
+      var change = parChange(d), v = esc(d.vendor);
+      if (!v) return T('Choose the vendor to see the amount on each order day.', 'Elige el proveedor para ver la cantidad de cada día de pedido.') + change;
+      if (d.par === '') return T('Enter a par to see the amount on each order day.', 'Escribe un par para ver la cantidad de cada día de pedido.') + change;
+      var parts = [];
+      DAYS.forEach(function (day, i) { if (dayMult(d, i) > 0) parts.push(day + ' ' + fullPar(d, i)); });
+      if (!parts.length) return T(v + ' has no delivery days yet, so it orders nothing.', v + ' todavía no tiene días de entrega, así que no pide nada.') + change;
+      return (d.useMult ? T('Multiplied by the days each ' + v + ' delivery covers. ', 'Se multiplica por los días que cubre cada entrega de ' + v + '. ')
                         : T('The same amount every order day. ', 'La misma cantidad cada día de pedido. ')) +
-        T('Full par on order days: ', 'Par completo en días de pedido: ') + '<b>' + esc(parts.join(' · ')) + '</b>';
+        T('Full par on order days: ', 'Par completo en días de pedido: ') + (change || '<b>' + parts.join(' · ') + '</b>');
     }
 
     function reviewCallout(it) {
