@@ -62,6 +62,8 @@ select slug, sunday, state, tries, sent, failed, detail from mog.unscanned_runs 
 
 ## Rollback (newest first; commit each step before the next)
 
+The par table's step, in the last block of this file, comes before these.
+
 **After every `git revert` below: `git checkout HEAD -- supabase ':!supabase/functions'`, `python build.py`, `node tests/run_all.js`, commit, push.** The first command keeps the schema files and lets the close's own code go back: the database keeps the files' functions, and every older app works on them. Without the files the next schema file would be made from an older version, `mog_save_counts2` from v44 for example, and take #166 back on the live database.
 
 1. App v0.50.0: `git revert --no-commit -X theirs aa0f9b6 111da44`.
@@ -156,7 +158,7 @@ The skills' commit and the docs commit that carries this file come on top of the
 
 ```
 First run git pull origin main, then read docs/MOG_CurrentState.md and "Where to start" in docs/MOG_SessionHandoff_2026_12_26.md.
-Done 12-26: app v0.50.0 and schema v48 are live at all 13 stores (what is counted on a renamed vendor's old list reaches the night's order; a count keeps the day it was typed on), and a new store set up from a library copies the order cutoffs. 68 gates, CI green. Manage, Items shows what a par is changing from, at the canary rprfo only: the other twelve get it once I've opened https://sebheh.github.io/mog-mobile/rprfo/#items and said yes (the handoff's last block).
+Done 12-26: app v0.50.0 and schema v48 are live at all 13 stores (what is counted on a renamed vendor's old list reaches the night's order; a count keeps the day it was typed on), and a new store set up from a library copies the order cutoffs. 68 gates, CI green. Manage, Items shows what a par is changing from, at every store. Nothing waits to ship.
 First read the night of 12-26, the first on schema v48; the handoff has the query.
 If Sunday 12-27, 8 AM ET has passed: read how Rosslyn FOH's email went (CurrentState, In flight, says how), then ask me about the other nine linked stores and about #115; never turn a store on without my yes. After that, #124 and the recap email's gold can go with a deploy of close.
 Then #185, live at every store: when someone else has counted an item and I open that list, the box is empty for up to 10 seconds, and + replaces their number. A fix (185.patch) is drafted on the branch drafts/audit-166-173: have it reviewed, then ship it as an app release, canary first.
@@ -174,35 +176,45 @@ Still waiting on me: Roll Play Fairfax's cutoffs and recipients, the TnY Rockvil
 
 ### What shipped
 
-- **Manage, Items, under the Par box** (`template/editor/Items.html`; canary `rprfo`, `2f7b360`). While the par, how it works (Per delivery day or Fixed amount) or the main vendor differs from the saved item, a small table shows the par and each order day's full amount, before and after, what differs marked in the store's colour. It goes with Save, with Cancel and when the old number is typed again.
+- **Manage, Items, under the Par box** (`template/editor/Items.html`; live at every store: canary `rprfo` `2f7b360`, the other twelve `3ed7479`). While the par, how it works (Per delivery day or Fixed amount) or the main vendor differs from the saved item, a small table shows the par and each order day's full amount, before and after, what differs marked in the store's colour. It goes with Save, with Cancel and when the old number is typed again.
 - A par that changes no day's amount says so: "The amounts stay the same: orders round up to whole units." The old par stays in view while the box is empty. An item that never had a par, and a new one, keep the line as it was.
 - **The switch next to the Par box is in one row again.** Its two round buttons had taken the box's width of 100 px.
 
 ### Decided on cards (don't ask again)
 
-- The look: the table, out of three versions shown.
+- The look: the table, out of three versions shown. He opened the canary, and it looked right: all stores.
 - The 180 pars at Roll Play Fairfax are his.
 
 ### Rollback (before the list above)
 
-`git revert --no-commit -X theirs 2f7b360`, `python build.py`, `node tests/run_all.js`, commit, push. There is no schema file in it.
+`git revert --no-commit -X theirs 3ed7479 2f7b360`, `python build.py`, `node tests/run_all.js`, commit, push. There is no schema file in it. Tried in a clone: the pages, the app and the tests equal the release before (`1db3644`).
 
 ### Validation
 
 ```
 run_all: ALL PASS (68 gates)      (the canary's commit, and the build for all thirteen)
-live_manage: OK (87 checks)       (rprfo, live; on the build before, 4 of the 7 new ones wrong)
-live_boot: OK                     (rprfo and its Items page)
+CI gates: success                 (2f7b360)
+live_manage: OK (87 checks)       (rprfo, tnytf, leidtysonsf, rpfairfax, live; on the build before, 4 of the 7 new ones wrong)
+live_boot: OK                     (the Items page of all 13 stores, the hub, HQ)
 ```
 
-Pictures of the panel in English and Spanish, green and gold, with seven order days and amounts of up to four digits. Not run: Safari.
+Pictures of the panel in English and Spanish, green and gold, with seven order days and amounts of up to four digits. All 13 pages on the web equal what was pushed. Not run: Safari.
 
 ### Outstanding (this block)
 
-1. **The other twelve stores,** after Sebastian has opened the canary: https://sebheh.github.io/mog-mobile/rprfo/#items (`docs/MOG_CurrentState.md`, In flight, has the steps).
+Nothing.
 
 ### Process lessons
 
 - **A picture shows what it shows, not what the script was told to do:** the first pictures meant to be Spanish were English, and the check for text wider than its cell passed on them. In Spanish it failed. [→ mog-deploy-workflow]
 
 **Skill gate:** no card. The one rule went in under his standing rule (fold a lesson in straight away and show him): a changed screen is looked at in Spanish too, with the longest numbers and all seven days (`mog-deploy-workflow`).
+
+### Commits (this block; the last one, with these docs, isn't listed)
+
+```
+3ed7479 Manage, Items at every store: the par's before and after while it's being changed (the twelve after the canary rprfo)
+e51255c docs: the par's before and after in Manage, Items is at the canary, the other twelve wait for a look; the...
+892ea15 Skills: a changed screen is looked at in Spanish too, with the longest numbers and all seven days
+2f7b360 Manage, Items at the canary rprfo: while a par is being changed, a table shows it and each order day's...
+```
