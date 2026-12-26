@@ -44,6 +44,7 @@ Per-store PWA and hub changes go through git → GitHub Pages auto-deploys (~1 m
 | Check what's staged | `git status` |
 | See what would push | `git log origin/main..HEAD --oneline` |
 | Wait until every store serves it and CI is green | `python .claude/skills/mog-deploy-workflow/scripts/wait_live.py --marker "{store}/sw.js=CACHE_VERSION = 'vN'"` |
+| The canary alone, when the commit for the rest is already made | `python .claude/skills/mog-deploy-workflow/scripts/wait_live.py --rev <canary commit> --marker "rprfo/sw.js=CACHE_VERSION = 'vN'"` |
 | The same after a canary (skip the canary's already-live file) | `python .claude/skills/mog-deploy-workflow/scripts/wait_live.py --marker "{store}/sw.js=CACHE_VERSION = 'vN'" --skip rprfo` |
 
 ---

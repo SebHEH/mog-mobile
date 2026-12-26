@@ -168,7 +168,9 @@ async function run(name, cases) {
     while (queue.length) {
       const one = queue.shift(), pages = [];
       try {
-        await one(async opts => { const T = await openPage(browser, slug, srv.base, opts || {}); pages.push(T); return T; }, say);
+        // On an older build a case can wait forever for something that never comes there (2026-12-26).
+        await Promise.race([one(async opts => { const T = await openPage(browser, slug, srv.base, opts || {}); pages.push(T); return T; }, say),
+                            sleep(240000).then(() => { throw new Error('not done after 4 minutes'); })]);
       } catch (e) {
         say(false, 'a case stopped', String(e.message || e).split('\n')[0] + ' ' + ((new RegExp(path.basename(process.argv[1]) + ':\\d+').exec(e.stack || '') || [''])[0]));
       }

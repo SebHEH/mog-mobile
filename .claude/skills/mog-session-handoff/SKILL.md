@@ -44,11 +44,11 @@ python .claude/skills/mog-session-handoff/scripts/handoff_facts.py
 
 The script here is now a thin wrapper over the canonical `~/.claude/skills/session-handoff/scripts/handoff_facts.py` (this script was born in MOG and got promoted/genericized on 2026-06-10). It prints today's date in filename form, today's existing handoff file(s) with the two legal collision moves — **MOG always picks UPDATE-IN-PLACE** (a script can't be tempted to bump the date to dodge a collision — that's the whole point) — the commits not yet on `origin/main` (your "Commits landed this session" block), and any uncommitted changes (so the handoff doesn't claim work shipped that's still dirty). It's read-only and never commits. Use its output as the factual spine; spend your judgment on the prose.
 
-**After a session that used helpers, check their reports against the audit before writing** (2026-12-24). One helper that worked on none of them reads every report and lists what is neither fixed nor logged, and what was logged wrongly: a point noted in passing is lost with the chat. That day it found twelve small ones, and one filed as small that was the main fault again (audit #163).
+**After a session that used helpers, check their reports against the audit before writing** (2026-12-24). `python .claude/skills/mog-session-handoff/scripts/helper_reports.py <folder>` writes every report of the session to a file and prints how many there were, from how many helpers (run it before the helpers who read the docs report, it counts those too): the docs take those numbers from there, never from memory (wrong on 2026-12-25 and again on 12-26). One helper that worked on none of them gets that folder, reads every report and lists what is neither fixed nor logged, and what was logged wrongly: a point noted in passing is lost with the chat. On 2026-12-24 it found twelve small ones, and one filed as small that was the main fault again (audit #163); on 12-26, 27 points of 149 that were in no document, one of them a wrong count at every store (#185).
 
 **After writing, have the docs read cold when the session was long or CurrentState was rewritten** (2026-12-24): helpers who didn't write them, one checking every claim against the code, git and the live tables, one playing the next session with only the opening prompt (a fresh clone, every command run, and the fix the handoff recommends tried there: on 2026-12-25 it covered less than the card said), and one more that tries to refute what they find. The writer had checked links, paths and commits; the readers still found 36 points, a rollback recipe that broke the gate runner among them.
 
-**Right before the last commit, read what changed live since the docs' facts were read** (2026-12-24): `mog.stores`, `mog.change_log`, `mog.library_log`, and correct the docs. That day two stores were made and set up while the handoff was being written: 13 closes that night, not 11.
+**Right before the last commit, read what changed live since the docs' facts were read** (2026-12-24): `mog.stores`, `mog.change_log`, `mog.library_log`, and correct the docs. That day two stores were made and set up while the handoff was being written: 13 closes that night, not 11. **A change written straight into the database leaves no row in those logs,** so read again every live number the docs state (pars, cutoffs, areas, recipients, counts of stores). On 2026-12-26 all 180 pars of Roll Play Fairfax went in that way during a release. `extensions.pg_stat_statements` has the statement (`query`) and when it first ran (`stats_since`).
 
 ## Date discipline (the script makes this call — this is the why)
 
@@ -102,7 +102,7 @@ Do **not** touch the blueprint for pure plumbing, deploy mechanics, UI/CSS, i18n
 Use this structure, in this order:
 
 ```markdown
-# Session Handoff — <Topic>
+# Session Handoff: <Topic>
 
 **Session date:** YYYY-MM-DD
 **Session focus:** <one sentence — what we set out to do>

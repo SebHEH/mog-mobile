@@ -3,8 +3,8 @@
 
 Every push from 10-29 on wrote this by hand (live_vN.sh). The rules it holds
 (docs/MOG_ProjectNotes.md, "Checking a Pages push is live"):
-  * a marker must exist only in the new build: it must be in the file at HEAD
-    and NOT in the same file at --base (default HEAD~1), or the check refuses,
+  * a marker must exist only in the new build: it must be in the file at --rev
+    (default HEAD) and NOT in it at --base (default the commit before), or it refuses,
     because a marker the old file also has reports "live" early (10-20:
     `it-panel` matched the old page's `edit-panel`);
   * every URL is fetched with a cache-busting query, every store at once;
@@ -18,8 +18,10 @@ Usage (from the repo root, after `git push`):
 
 A path with {store} expands to every store in stores.json; --skip SLUG leaves one
 out (the fan-out after a canary: the canary's old file already has the marker, so
-without it the check refuses; 2026-11-15). --base REV checks
-"not in the old file" against REV instead of HEAD~1 (use it when the marker
+without it the check refuses; 2026-11-15). --rev REV waits for that commit
+instead of HEAD: a canary, when the commit for the rest is already made
+(2026-12-26). --base REV checks
+"not in the old file" against REV instead of the commit before (use it when the marker
 landed a few commits back). --timeout is in minutes for Pages (default 10);
 --ci-timeout is in minutes for the CI run once Pages is live (default 30:
 GitHub has queued a gates run 20 minutes after the push, 2026-12-02). Exit 0 =
@@ -59,13 +61,15 @@ def fetch(url):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--marker', action='append', required=True, help='PATH=TEXT (PATH may contain {store})')
-    ap.add_argument('--base', default='HEAD~1', help='the old build to check the marker is NOT in (default HEAD~1)')
+    ap.add_argument('--rev', default='HEAD', help='the pushed commit to wait for (default HEAD)')
+    ap.add_argument('--base', help='the old build to check the marker is NOT in (default: the commit before --rev)')
     ap.add_argument('--timeout', type=float, default=10, help='minutes for Pages to serve the build (default 10)')
     ap.add_argument('--ci-timeout', type=float, default=30,
                     help='minutes for the CI gates run once Pages is live (default 30; GitHub can queue it late)')
     ap.add_argument('--skip', action='append', default=[],
                     help='a store {store} leaves out: the canary on a fan-out, whose old file already has the marker')
     a = ap.parse_args()
+    a.base = a.base or a.rev + '~1'
 
     with open(os.path.join(REPO, 'stores.json'), encoding='utf-8') as f:
         stores = [s['slug'] for s in json.load(f)]
@@ -81,19 +85,19 @@ def main():
         for p in ([path.replace('{store}', s) for s in stores] if '{store}' in path else [path]):
             checks.append((p, text))
 
-    # The marker has to be new: in HEAD, not in --base.
+    # The marker has to be new: in --rev, not in --base.
     refused = []
     for p, text in checks:
-        now, old = git('show', 'HEAD:' + p), git('show', a.base + ':' + p)
+        now, old = git('show', a.rev + ':' + p), git('show', a.base + ':' + p)
         if now.returncode != 0 or text not in now.stdout:
-            refused.append('%s: not in the committed file at HEAD' % p)
+            refused.append('%s: not in the committed file at %s' % (p, a.rev))
         elif old.returncode == 0 and text in old.stdout:
             refused.append('%s: already in %s, so it would read as live before the push lands' % (p, a.base))
     if refused:
         print('REFUSED, pick a marker only the new build has:\n  ' + '\n  '.join(refused))
         sys.exit(2)
 
-    sha = git('rev-parse', 'HEAD').stdout.strip()
+    sha = git('rev-parse', a.rev).stdout.strip()
     deadline = time.time() + a.timeout * 60
     waiting = list(checks)
     tries = 0
