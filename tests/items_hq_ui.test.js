@@ -15,6 +15,11 @@
 //   - counts: each pill's number on a small fixture, with no filter, a
 //     vendor filter and a search typed (redrawn while typing); every pill's
 //     number is the rows it shows
+//   - before: while a par is being changed (or how it works, or the main
+//     vendor) the panel shows the par and each day's amount before and
+//     after, by the order math's own rounding; what differs is marked, and
+//     a par that changes no amount says so; nothing to compare (nothing
+//     changed, no par before, a new item): the line as always (2026-12-26)
 //   - banner: "Showing inactive items…" (EN and ES) above the list on
 //     Inactive only
 //   - pass: HQ's passphrase Show/Hide button flips the input type (both
@@ -36,10 +41,11 @@ const { slices, sliceConst } = require('./slice_js.js');
 const SRC = file => F.source(null, file);
 const ITEMS = 'template/editor/Items.html';
 const HQ = 'template/hq/index.html';
+const MATH = slices(SRC('apps-script/OrderMath.gs'), ['computeSuggestedQty_']);
 const ITEM_FNS = ['T', 'esc', 'plural', 'icon', 'lc', 'byId', 'onVendor', 'backupsOf', 'needsSetup', 'review', 'hasReview',
   'inView', 'inViewAs', 'sortKeyOf', 'visible', 'listed', 'countView', 'clearFilters', 'chipsHtml', 'renderToolbar', 'renderHead',
   'parCell', 'rowHtml', 'renderTable', 'selectedIds', 'renderBulk', 'shortDate', 'renderLto', 'draftFrom', 'emptyDraft', 'markDirty',
-  'refreshMissing', 'ltoCallout', 'parPreview', 'reviewCallout', 'vendorsBlock', 'renderPanel', 'render', 'wire'];
+  'refreshMissing', 'ltoCallout', 'dayMult', 'fullPar', 'parChange', 'parPreview', 'reviewCallout', 'vendorsBlock', 'renderPanel', 'refreshPreview', 'renderPanelKeep', 'render', 'wire'];
 const PAGE_IDS = ['it-ltos', 'it-toolbar', 'it-viewnote', 'it-thead', 'it-tbody', 'it-foot', 'it-bulk', 'it-panel', 'it-add-btn', 'it-chips'];
 const DEFAULT_KEYS = ['q', 'view', 'vendor', 'onOff', 'area'];
 
@@ -57,7 +63,7 @@ function loadItems(src, es) {
   const ctx = { console, JSON, document, window: {}, calls: [] };
   vm.createContext(ctx);
   vm.runInContext('var ES = ' + !!es + ';\n' + ['DAYS', 'ICON', 'VIEWS', 'S'].map(n => sliceConst(src, n)).join('\n') +
-    '\nfunction mgeSetLeaveGuard_() {}\nfunction computeSuggestedQty_(par) { return par; }\nfunction openAdd() {}' +
+    '\nfunction mgeSetLeaveGuard_() {}\n' + MATH + '\nfunction openAdd() {}' +
     '\nfunction del() { calls.push("del"); }\n' + slices(src, ITEM_FNS), ctx, { filename: ITEMS });
   const it = (id, name, vendor, extra) => Object.assign({ id, name, pack: 'CS', vendor, eligibleVendors: vendor ? [vendor] : [],
     storageArea: 'Walk-in', hasArea: true, par: 2, useMult: true, active: true }, extra || {});
@@ -212,6 +218,47 @@ function problems(srcOf) {
     if (!same(typed, { active: 1, setup: 1, review: 0, inactive: 1 })) fail('counts', 'while typing "ri" the pills say ' + JSON.stringify(typed));
   });
 
+  // ---- before ----
+  run('before', () => {
+    // The table as text, a marked cell in brackets, and what is said under it.
+    const read = html => {
+      const t = /<table class="pn-change">(.*?)<\/table>([^<]*)/.exec(html);
+      return t ? t[1].split('</tr>').slice(0, -1).map(r => r.replace(/<td class="chg">([^<]*)/g, '<td>[$1]').replace(/<\/t[dh]>/g, ' ').replace(/<[^>]*>/g, '').trim()).concat(t[2]).join(' / ') : 'none';
+    };
+    for (const es of [false, true]) {
+      const P = loadItems(items, es), S = P.S, pn = P.els['it-panel'], line = P.els['pn-preview'] = element('pn-preview');
+      const w = (en, sp) => (es ? sp : en), is = (what, got, want) => { if (got !== want) fail('before', (es ? 'ES ' : 'EN ') + what + ': ' + got + ', want ' + want); };
+      S.mults = { Sysco: [1, 1, 0, 1.5, 0, 0, 0], Amazon: [0, 2, 0, 0, 1, 0, 0], 'A & <B>': [1, 0, 0, 0, 0, 0, 0] };
+      P.ctx.wire();
+      const open = id => { S.panel = { mode: 'edit', id }; S.draft = P.ctx.draftFrom(P.ctx.byId(id)); S.base = JSON.stringify(S.draft); P.ctx.renderPanel(); return pn.innerHTML; };
+      const type = v => { pn.listeners.input({ target: { id: 'pn-par', value: v } }); return line.innerHTML; };
+      const days = w('Mon Tue Thu', 'Lun Mar Jue'), amounts = (a, b, c) => '<b>' + days.split(' ').map((d, i) => d + ' ' + [a, b, c][i]).join(' · ') + '</b>';
+      const head = 'Par ' + days + ' / ' + w('Before', 'Antes') + ' 2 2 2 3 / ' + w('After ', 'Después ');
+
+      const opened = open('ITEM-0001');   // Lime, par 2, Sysco
+      is('nothing changed yet', read(opened), 'none');
+      if (opened.indexOf(amounts(2, 2, 3)) < 0) fail('before', 'nothing changed yet: the line is gone');
+      is('par 2 to 1.5, no amount changes', read(type('1.5')), head + '[1.5] 2 2 3 / ' + w('The amounts stay the same: orders round up to whole units.',
+        'Las cantidades siguen igual: los pedidos se redondean hacia arriba a unidades enteras.'));
+      is('par 2 to 1', read(type('1')), head + '[1] [1] [1] [2] / ');
+      is('the box empty', read(type('')), head + '– – – – / ');
+      is('2.0 is 2', read(type('2.0')), 'none');
+      if (line.innerHTML.indexOf(amounts(2, 2, 3)) < 0) fail('before', 'back at 2: the line is not back');
+      pn.listeners.change({ target: { name: 'pn-mode', value: '0' } });
+      is('Fixed amount', read(pn.innerHTML), head + '2 2 2 [2] / ');
+
+      open('ITEM-0008');   // Mint, par 2, Amazon; Sysco as a backup
+      pn.listeners.click({ target: { closest: () => ({ id: '', getAttribute: k => (k === 'data-main' ? 'Sysco' : null) }) } });
+      is('another main vendor', read(pn.innerHTML), w('Par Mon Tue Thu Fri / Before 2 – 4 – 2 / After 2 [2] [2] [3] [–] / ', 'Par Lun Mar Jue Vie / Antes 2 – 4 – 2 / Después 2 [2] [2] [3] [–] / '));
+
+      open('ITEM-0003');   // Brisket, no par yet
+      is('the first par', read(type('3')) + line.innerHTML.slice(line.innerHTML.indexOf('<b>')), 'none' + amounts(3, 3, 5));
+      S.panel = { mode: 'add' }; S.draft = P.ctx.emptyDraft(); S.draft.vendor = 'A & <B>'; S.base = JSON.stringify(P.ctx.emptyDraft());
+      is('a new item', read(type('3')), 'none');
+      if (line.innerHTML.indexOf('A &amp; &lt;B&gt;') < 0) fail('before', 'a vendor\'s name goes into the page as it is');
+    }
+  });
+
   // ---- banner ----
   run('banner', () => {
     if (!/<div id="it-toolbar"><\/div>\s*<div id="it-viewnote" class="it-note" role="status" hidden><\/div>\s*<div class="it-card">/.test(items))
@@ -282,7 +329,7 @@ if (main.length) {
   console.log(`FAIL  ${main.length} problem(s):`);
   for (const p of main.slice(0, 20)) console.log('      ' + p);
 } else {
-  console.log('PASS  Delete item in its own section, Clear filters, the pills\' counts, the inactive note, HQ\'s Show passphrase and width on a phone');
+  console.log('PASS  Delete item in its own section, Clear filters, the pills\' counts, a par before and after, the inactive note, HQ\'s Show passphrase and width on a phone');
 }
 
 const CONTROLS = [
@@ -306,6 +353,28 @@ const CONTROLS = [
     replace: "      return S.items.filter(function (it) { return v === 'active' ? it.active : v === 'inactive' ? !it.active : v === 'setup' ? needsSetup(it) : hasReview(it); }).length;" },
   { name: 'the pills not redrawn while typing', scenario: 'counts', file: ITEMS,
     find: " document.getElementById('it-chips').innerHTML = chipsHtml(); }", replace: ' }' },
+  { name: 'no before and after while a par is typed', scenario: 'before', file: ITEMS,
+    find: "(change || '<b>' + parts.join(' · ') + '</b>')", replace: "'<b>' + parts.join(' · ') + '</b>'" },
+  { name: 'the old par gone once the box is empty', scenario: 'before', file: ITEMS,
+    find: "'Escribe un par para ver la cantidad de cada día de pedido.') + change;", replace: "'Escribe un par para ver la cantidad de cada día de pedido.');" },
+  { name: 'the old amounts worked out from the new par', scenario: 'before', file: ITEMS,
+    find: 'cols.push([day, fullPar(was, i), fullPar(d, i)]);', replace: 'cols.push([day, fullPar(d, i), fullPar(d, i)]);' },
+  { name: 'the amounts not rounded up', scenario: 'before', file: ITEMS,
+    find: 'computeSuggestedQty_(parseFloat(d.par), d.useMult, dayMult(d, i), 0) || 0;', replace: 'parseFloat(d.par) * (d.useMult ? dayMult(d, i) : 1);' },
+  { name: 'a changed amount not marked', scenario: 'before', file: ITEMS,
+    find: "(k === 2 && differs(c) ? ' class=\"chg\"' : '')", replace: "''" },
+  { name: 'an empty box marked as a change', scenario: 'before', file: ITEMS,
+    find: "return d.par !== '' && c[1] !== c[2];", replace: 'return c[1] !== c[2];' },
+  { name: '"stay the same" said when they don\'t', scenario: 'before', file: ITEMS,
+    find: ' && !cols.slice(1).some(differs)', replace: '' },
+  { name: 'a day that only the old vendor delivers left out', scenario: 'before', file: ITEMS,
+    find: 'if (dayMult(was, i) > 0 || dayMult(d, i) > 0)', replace: 'if (dayMult(d, i) > 0)' },
+  { name: '2.0 taken for a change from 2', scenario: 'before', file: ITEMS,
+    find: '(onlyPar && Number(was.par) === now)', replace: '(onlyPar && was.par === d.par)' },
+  { name: 'a before and after for a first par', scenario: 'before', file: ITEMS,
+    find: "if (was.par === '' || (onlyPar", replace: 'if ((onlyPar' },
+  { name: 'a vendor\'s name as markup', scenario: 'before', file: ITEMS,
+    find: 'v = esc(d.vendor);', replace: 'v = d.vendor;' },
   { name: 'the inactive note on every view', scenario: 'banner', file: ITEMS,
     find: "      note.hidden = S.view !== 'inactive';", replace: '      note.hidden = false;' },
   { name: 'no inactive note', scenario: 'banner', file: ITEMS,

@@ -17,8 +17,9 @@
 //   notes   Apply on a phone's change for one day, on a page opened a while ago
 //           (audit #158, 2026-12-25), and one that can't be applied (#164)
 //   import  "Imported" closed, then a save, over someone else's change (#163)
+//   par     a par being typed: it and each day's amount, before and after (2026-12-26)
 // A change it doesn't cover: add a case here, or run a list of your own (drive.js).
-// A passing run ends "live_manage: OK (80 checks)", in about a minute.
+// A passing run ends "live_manage: OK (87 checks)", in about a minute.
 const { run, sleep } = require('./drive.js');
 
 const RAMEKINS = 'ITEM-0034', CHOPSTICKS = 'ITEM-0042', NAPKINS = 'ITEM-0050';
@@ -512,6 +513,32 @@ CASES.push(async (open, say) => {
   say(/^Dismiss .* OK$/.test(await asks(f)) && !/Cancel/.test(await asks(f)), 'notes: a Dismiss with no answer: one button', '"' + (await asks(f)) + '"');
   T.fail = null; await T.answer(f, 'OK'); await f.click('[data-apply]'); await sleep(300);
   say(/Cancel Apply$/.test(await asks(f)), '   the question after it has both', '"' + (await asks(f)) + '"');
+});
+
+// ---- par ----
+// The table while a par is being typed, as text, what differs with a star.
+const change = f => f.evaluate(() => {
+  const t = document.querySelector('#pn-preview .pn-change');
+  return t ? Array.from(t.rows).map(r => Array.from(r.cells).map(c => (c.className === 'chg' ? '*' : '') + c.textContent).join(' ').trim()).join(' / ') : 'none';
+});
+CASES.push(async (open, say) => {
+  const [T, f] = await inApp(open, 'items');
+  await openItem(f, CHOPSTICKS);
+  const line = () => f.evaluate(() => document.getElementById('pn-preview').textContent), was = await line();
+  const rows = after => 'Par Mon Tue Wed Thu Fri Sat Sun / Before 1 1 1 1 1 1 1 1 / After ' + after;
+  say((await change(f)) === 'none' && /Mon 1 · Tue 1/.test(was), 'par: an item just opened: the line as always', was);
+  await f.fill('#pn-par', '3');
+  say((await change(f)) === rows('*3 *3 *3 *3 *3 *3 *3 *3'), '   a par typed: before and after, what differs marked', await change(f));
+  await f.fill('#pn-par', '0.5');
+  say((await change(f)) === rows('*0.5 1 1 1 1 1 1 1') && /The amounts stay the same/.test(await line()), '   one that changes no amount says so', await change(f));
+  await f.fill('#pn-par', '');
+  say((await change(f)) === rows('– – – – – – – –'), '   the box empty: the old ones stay', await change(f));
+  await f.click('#pn-cancel');
+  say((await change(f)) === 'none' && (await line()) === was, '   Cancel: the line again', await line());
+  await f.fill('#pn-par', '3'); await press(f, 'pn-save'); await said(f);
+  say((await change(f)) === 'none' && /Mon 3 · Tue 3/.test(await line()) && item(T, CHOPSTICKS).par === 3, '   saved: the line, with the new amounts', await line());
+  const wide = await f.evaluate(() => Math.max(...Array.from(document.querySelectorAll('input[name="pn-mode"]')).map(x => x.offsetWidth)));
+  say(wide < 20, '   the two round buttons keep their own width', wide + ' px');
 });
 
 run('live_manage', CASES);
