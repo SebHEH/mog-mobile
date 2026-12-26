@@ -149,7 +149,7 @@ def main(argv):
     for path in paths:
         actions, layer, verify = classify(path)
         needed |= actions
-        canary |= BUILD in actions and layer != "HQ"
+        canary |= BUILD in actions and layer != "HQ" and not path.startswith("hq/")
         print("  - {}  ->  {} [{}]".format(path, ", ".join(a for a in ORDER if a in actions), layer))
         if verify:
             print("      VERIFY: " + verify)
