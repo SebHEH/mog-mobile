@@ -258,7 +258,8 @@ const SCENARIOS = {
     if (JSON.stringify(s.tables) !== JSON.stringify(before) || s.changeLog.length !== 2) bad('one Undo doesn\'t empty the store again', JSON.stringify(s.tables).slice(0, 200));
   },
   async pars(src, bad) {
-    const sb = world(), o = await openSetup(src, sb);
+    const sb = world(); sb.stores.get('rpr').tables.vendors.forEach(v => { v.cutoff = '15:00'; });
+    const o = await openSetup(src, sb);
     o.set('data-sufrom', 'rpnew', 'rpr'); o.set('data-sucopy', 'rpnew|pars', true); o.set('data-sucopy', 'rpnew|days', false);
     await o.press('data-suday', 'rpnew|zed farms');   // Monday, at this store only
     await o.press('id', 'su-next');
@@ -272,19 +273,22 @@ const SCENARIOS = {
     const t = sb.stores.get('rpnew').tables;
     if (t.items.map(i => i.name + '=' + i.par).join() !== 'Lime=3,Salt=2,Mint=6,Rice=null,Yuzu=null,Dough=null,House sauce=null,Zest=null') bad('pars', t.items.map(i => i.name + '=' + i.par).join());
     if (t.vendors.find(v => v.name === 'Zed Farms').mults.join('') !== '0000007') bad('the day set by hand', JSON.stringify(t.vendors));
+    if (t.vendors.some(v => v.cutoff)) bad('days not ticked, and a cutoff came', JSON.stringify(t.vendors));
   },
   async nothing(src, bad) {
-    const sb = world(), o = await openSetup(src, sb);
+    const sb = world(); sb.stores.get('rpnewf').tables.vendors[0].cutoff = '11:30';
+    const o = await openSetup(src, sb);
     o.set('data-sufrom', 'rpnew', 'none');
     if (/Same days as Rosslyn/.test(o.text('su-vendors'))) bad('"Nothing" still copies days');
-    if (!/Nothing, except days this store's other side has/.test(o.text('su-copy-in'))) bad('"Nothing" doesn\'t say the other side\'s days still come', o.text('su-copy-in'));
+    if (!/Nothing, except days and cutoffs this store's other side has/.test(o.text('su-copy-in'))) bad('"Nothing" doesn\'t say the other side\'s days still come', o.text('su-copy-in'));
     await o.press('id', 'su-next'); o.set('id', 'su-seen', true); await o.press('id', 'su-save');
     const t = sb.stores.get('rpnew').tables;
+    if (t.vendors.map(v => v.name + ' ' + (v.cutoff || 'none')).join() !== 'Sysco 11:30,B&T none,Transfer (Rosslyn) none,Zed Farms none') bad('the other side\'s cutoff doesn\'t come with its days, or one is made up', JSON.stringify(t.vendors));
     if (t.items.length !== 8 || t.areas.length || t.pickRows.length) bad('"Nothing" copied something', JSON.stringify([t.items.length, t.areas, t.pickRows]));
   },
   async guess(src, bad) {
     const sb = world(), r = sb.stores.get('rpr').tables, zero = v => v.mults.every(m => !m);
-    r.vendors.push({ name: 'Transfer', mults: day(2), cutoff: null }, { name: 'Zed Farm Supply', mults: day(4), cutoff: null });
+    r.vendors.push({ name: 'Transfer', mults: day(2), cutoff: '09:00' }, { name: 'Zed Farm Supply', mults: day(4), cutoff: '10:00' });
     Object.assign(r.vendors.find(v => v.name === 'B&T'), { mults: [1.5, 0, 0, 2.5, 0, 0, 0], cutoff: '15:00' });
     // Zest twice there, and one of the two under a vendor that is only a guess for Zed Farms.
     r.items.push(item(6, 'Zest', 'Zed Farm Supply', ['Zed Farm Supply'], 5, 'EA'), item(7, 'Zest', 'B&T', ['B&T'], 9, 'EA'));
@@ -292,20 +296,25 @@ const SCENARIOS = {
     const o = await openSetup(src, sb);
     o.set('data-sufrom', 'rpnew', 'rpr'); o.set('data-sucopy', 'rpnew|pars', true);
     if (!/Rosslyn BOH's “Transfer” \(Thu\) only has a close name: not copied/.test(o.text('su-vendors'))) bad('step 3 doesn\'t name the vendor with a close name', o.text('su-vendors'));
+    if (!/Delivers Tuesday and Friday\. Order cutoff 15:00, as at Rosslyn BOH\. Same days as Rosslyn BOH/.test(o.text('su-vendors'))) bad('step 3 doesn\'t show the cutoff that comes', o.text('su-vendors'));
     await o.press('id', 'su-next');
     let L = looks(o);
     if (!/No delivery day: Transfer \(Rosslyn\) \(Rosslyn BOH's “Transfer” \(Thu\) only has a close name: not copied\), Zed Farms/.test(L)) bad('a day from a guessed vendor isn\'t left empty, by name', L);
     if (!/A guess by name, check it: the count order for Zed Farms comes from “Zed Farm Supply” at Rosslyn BOH/.test(L)) bad('places read from a guessed vendor aren\'t named', L);
-    if (!/copied as they are: B&T \(Rosslyn BOH: ordered Mon ×1\.5, Thu ×2\.5\)/.test(L) || !/Order cutoff not copied: B&T \(15:00 at Rosslyn BOH\)/.test(L)) bad('multipliers set by hand, or a cutoff left behind, aren\'t named', L);
+    if (!/copied as they are: B&T \(Rosslyn BOH: ordered Mon ×1\.5, Thu ×2\.5\)/.test(L)) bad('multipliers set by hand aren\'t named', L);
+    if (!/Order cutoffs, copied along with the days: B&T \(15:00 at Rosslyn BOH\)\./.test(o.text('su-preview')) || /cutoff/i.test(L)) bad('the last step doesn\'t say which cutoffs come', o.text('su-preview'));
     if (!/lists it twice: Rice, Zest/.test(L)) bad('a par picked by a guessed vendor', L);
     o.set('id', 'su-seen', true); await o.press('id', 'su-save');
     const t = sb.stores.get('rpnew').tables, v = n => t.vendors.find(x => x.name === n);
     if (!zero(v('Transfer (Rosslyn)')) || !zero(v('Zed Farms'))) bad('a day taken from another vendor', JSON.stringify(t.vendors));
     if (v('B&T').mults.join() !== '1.5,0,0,2.5,0,0,0') bad('multipliers set by hand', JSON.stringify(v('B&T')));
-    // A day changed by hand: the usual multipliers for those days.
-    const p = await openSetup(src, world2());
+    if (v('B&T').cutoff !== '15:00' || t.vendors.some(x => x.cutoff && x.name !== 'B&T')) bad('the cutoff doesn\'t come with the days, or comes from another vendor', JSON.stringify(t.vendors));
+    // A day changed by hand: the usual multipliers for those days, and the cutoff stays.
+    const late = world2(); late.stores.get('rpr').tables.vendors.find(x => x.name === 'B&T').cutoff = '15:00';
+    const p = await openSetup(src, late);
     p.set('data-sufrom', 'rpnew', 'rpr'); await p.press('data-suday', 'rpnew|b&t');
     if (p.T.S.setupPlan[0].look.days.find(x => x.name === 'B&T').hand || !p.T.S.setupPlan[0].out.ops.some(x => x.t === 'vendors' && x.after.name === 'B&T' && x.after.mults.every(m => m === Math.round(m)))) bad('days changed by hand keep the copied multipliers');
+    if (!p.T.S.setupPlan[0].out.ops.some(x => x.t === 'vendors' && x.after.name === 'B&T' && x.after.cutoff === '15:00') || !/Order cutoff 15:00, as at Rosslyn BOH/.test(p.text('su-vendors'))) bad('days changed by hand drop the cutoff, or nobody says it stays', p.text('su-vendors'));
     // A store that has items: the name it's guessed to have, and a next vendor.
     const q = await openSetup(src, world2());
     await q.press('data-tile', 'rpnew'); q.set('id', 'su-have', true); await q.press('data-tile', 'rpr'); await q.press('id', 'su-next');
@@ -526,6 +535,9 @@ const CONTROLS = [
   { name: 'a day from a guess', on: 'guess', find: "return at(true) || {", replace: "return at(false) || {" },
   { name: 'a par by a guess', on: 'guess', file: CEF, find: "all.find(x => sure && ", replace: "all.find(x => " },
   { name: 'the usual multipliers over those set by hand', on: 'guess', find: "mults: d.mults || usual", replace: "mults: usual" },
+  { name: 'the cutoff not copied', on: 'guess', find: "cutoff: d.cutoff || ''", replace: "cutoff: ''" },
+  { name: 'a day changed by hand drops the cutoff', on: 'guess', find: "return { days: set, cutoff: got.cutoff, cutAt: got.cutAt };", replace: "return { days: set };" },
+  { name: 'the copied cutoffs unsaid', on: 'guess', find: "if (cut.length) says", replace: "if (false) says" },
   { name: 'a guessed vendor unnamed', on: 'guess', find: "if (c.how === 'close') guess", replace: "if (false) guess" },
   { name: 'the next vendor unnamed', on: 'guess', find: "if (k.next.length)", replace: "if (false)" },
   { name: 'items without a par unnamed', on: 'pars', find: "copied.pars && copied.noPar.length", replace: "false" },
