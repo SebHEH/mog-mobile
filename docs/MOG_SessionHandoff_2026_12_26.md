@@ -101,7 +101,7 @@ live_update: OK to v99 by itself      (rpr)
 ## Outstanding (carry forward)
 
 1. **The four of "Where to start",** then #178 and #179.
-2. **Roll Play Fairfax's 180 pars** went in on 12-26 at 6:48 AM ET, straight into the database and not from a MOG session: ask Sebastian whether they're his. He was setting the store up himself that morning (areas, HEH's stock); still open there, read 8:40 AM ET: the cutoffs and the recipients ([docs/MOG_CurrentState.md](MOG_CurrentState.md), In flight).
+2. **Roll Play Fairfax:** the 180 pars that went in on 12-26 at 6:48 AM ET are Sebastian's (his answer that morning). He is setting the store up himself (areas, HEH's stock); still open there, read 9:24 AM ET: the cutoffs and the recipients ([docs/MOG_CurrentState.md](MOG_CurrentState.md), In flight).
 3. **TnY Rockville's pick sheet:** above.
 4. **#111 on a real phone, once** (Sebastian): count at BOH in airplane mode, tap FOH, signal back on: "Offline counts from BOH synced".
 5. **With the next deploy of `close`:** #124 (the draft is on `drafts/audit-lows-2026-12-22`; then delete that branch) and the recap email's new gold. Best after Sunday's email has been read.
@@ -156,12 +156,53 @@ The skills' commit and the docs commit that carries this file come on top of the
 
 ```
 First run git pull origin main, then read docs/MOG_CurrentState.md and "Where to start" in docs/MOG_SessionHandoff_2026_12_26.md.
-Done 12-26: app v0.50.0 and schema v48 are live at all 13 stores (what is counted on a renamed vendor's old list reaches the night's order; a count keeps the day it was typed on), and a new store set up from a library copies the order cutoffs. 68 gates, CI green. Nothing waits to ship.
+Done 12-26: app v0.50.0 and schema v48 are live at all 13 stores (what is counted on a renamed vendor's old list reaches the night's order; a count keeps the day it was typed on), and a new store set up from a library copies the order cutoffs. 68 gates, CI green. Manage, Items shows what a par is changing from, at the canary rprfo only: the other twelve get it once I've opened https://sebheh.github.io/mog-mobile/rprfo/#items and said yes (the handoff's last block).
 First read the night of 12-26, the first on schema v48; the handoff has the query.
 If Sunday 12-27, 8 AM ET has passed: read how Rosslyn FOH's email went (CurrentState, In flight, says how), then ask me about the other nine linked stores and about #115; never turn a store on without my yes. After that, #124 and the recap email's gold can go with a deploy of close.
 Then #185, live at every store: when someone else has counted an item and I open that list, the box is empty for up to 10 seconds, and + replaces their number. A fix (185.patch) is drafted on the branch drafts/audit-166-173: have it reviewed, then ship it as an app release, canary first.
 Then #174, which I decided: when a duplicate vendor is removed and the other one gets its name on a day that is being counted, the number on the list that stays is ordered. Its schema file (v49.patch, same branch) is drafted, tested and reviewed: ask me for my go for that file. No app release.
 Then ask me about #178 and #179, a count replaced or lost on a weak signal.
 Never run a setup yourself, and never make up a par or a delivery day. P2 of the HQ audit waits for my go. Both scheduled tasks on this computer stay off.
-Still waiting on me: whether the 180 pars that went in at Roll Play Fairfax on 12-26 at 6:48 AM are mine, its cutoffs and recipients, the TnY Rockville pick sheet (https://claude.ai/artifact/TeScSgERAirnivhYne6jEE), and #111 tried once on a real phone.
+Still waiting on me: Roll Play Fairfax's cutoffs and recipients, the TnY Rockville pick sheet (https://claude.ai/artifact/TeScSgERAirnivhYne6jEE), and #111 tried once on a real phone.
 ```
+
+---
+
+## Later session: a par's before and after in Manage, Items (12-26, 8:55 AM ET on)
+
+**Asked for:** Sebastian, with a picture of an item's panel: to see what a par is changing from while he adjusts it. The opening prompt and the Outstanding list above are up to date with this block.
+
+### What shipped
+
+- **Manage, Items, under the Par box** (`template/editor/Items.html`; canary `rprfo`, `2f7b360`). While the par, how it works (Per delivery day or Fixed amount) or the main vendor differs from the saved item, a small table shows the par and each order day's full amount, before and after, what differs marked in the store's colour. It goes with Save, with Cancel and when the old number is typed again.
+- A par that changes no day's amount says so: "The amounts stay the same: orders round up to whole units." The old par stays in view while the box is empty. An item that never had a par, and a new one, keep the line as it was.
+- **The switch next to the Par box is in one row again.** Its two round buttons had taken the box's width of 100 px.
+
+### Decided on cards (don't ask again)
+
+- The look: the table, out of three versions shown.
+- The 180 pars at Roll Play Fairfax are his.
+
+### Rollback (before the list above)
+
+`git revert --no-commit -X theirs 2f7b360`, `python build.py`, `node tests/run_all.js`, commit, push. There is no schema file in it.
+
+### Validation
+
+```
+run_all: ALL PASS (68 gates)      (the canary's commit, and the build for all thirteen)
+live_manage: OK (87 checks)       (rprfo, live; on the build before, 4 of the 7 new ones wrong)
+live_boot: OK                     (rprfo and its Items page)
+```
+
+Pictures of the panel in English and Spanish, green and gold, with seven order days and amounts of up to four digits. Not run: Safari.
+
+### Outstanding (this block)
+
+1. **The other twelve stores,** after Sebastian has opened the canary: https://sebheh.github.io/mog-mobile/rprfo/#items (`docs/MOG_CurrentState.md`, In flight, has the steps).
+
+### Process lessons
+
+- **A picture shows what it shows, not what the script was told to do:** the first pictures meant to be Spanish were English, and the check for text wider than its cell passed on them. In Spanish it failed. [→ mog-deploy-workflow]
+
+**Skill gate:** no card. The one rule went in under his standing rule (fold a lesson in straight away and show him): a changed screen is looked at in Spanish too, with the longest numbers and all seven days (`mog-deploy-workflow`).
